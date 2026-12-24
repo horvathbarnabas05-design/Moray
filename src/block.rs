@@ -69,6 +69,17 @@ impl Blocker {
         Ok(fs::write(&self.allowed_file, lines.join("\n"))?)
     }
 
+    /// Takes the ads out of YouTube's own data, except on hosts where the user allowed them.
+    pub fn youtube_script(&self) -> String {
+        let youtube =
+            |host: &&String| host.ends_with("youtube.com") || host.ends_with("youtube-nocookie.com");
+        let allowed: Vec<String> = self.allowed.borrow().iter().filter(youtube).cloned().collect();
+        format!(
+            "if (/(^|\\.)youtube(-nocookie)?\\.com$/.test(location.hostname) && !{allowed:?}.includes(location.hostname)) {{\n{}}}",
+            include_str!("../ui/youtube.js")
+        )
+    }
+
     /// CSS that hides what the lists name for this site.
     pub fn site_css(&self, page: &str) -> String {
         let engine = self.engine.borrow();
@@ -187,6 +198,10 @@ mod tests {
         assert_eq!(blocker.site_css(page), ".promo{display:none!important}");
         assert_eq!(blocker.names_css(page, &names, &[]), ".banner{display:none!important}");
         assert_eq!(blocker.names_css("https://quiet.test/", &names, &[]), "");
+
+        blocker.toggle("https://www.youtube.com/watch?v=1")?;
+        assert!(blocker.youtube_script().contains(r#"!["www.youtube.com"].includes"#));
+        blocker.toggle("https://www.youtube.com/")?;
 
         blocker.toggle(page)?;
         assert!(!blocker.blocks(ad, page, "script") && blocker.site_css(page).is_empty());

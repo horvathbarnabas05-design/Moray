@@ -44,8 +44,8 @@ use tao::{
     window::{Fullscreen, Icon, Window, WindowBuilder},
 };
 use webview2_com::{
-    AcceleratorKeyPressedEventHandler, ContainsFullScreenElementChangedEventHandler,
-    DownloadStartingEventHandler, FindStartCompletedHandler,
+    AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
+    ContainsFullScreenElementChangedEventHandler, DownloadStartingEventHandler, FindStartCompletedHandler,
     Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_DOWNLOAD_STATE, COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS, COREWEBVIEW2_KEY_EVENT_KIND,
         COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
@@ -60,7 +60,7 @@ use webview2_com::{
         ICoreWebView2Environment, ICoreWebView2Environment15,
     },
     NewWindowRequestedEventHandler, SourceChangedEventHandler, TrySuspendCompletedHandler,
-    WebResourceRequestedEventHandler, take_pwstr,
+    WebMessageReceivedEventHandler, WebResourceRequestedEventHandler, take_pwstr,
 };
 use windows::{
     Win32::Foundation::HWND,
@@ -241,6 +241,8 @@ struct Browser {
     settings: Settings,
     settings_file: PathBuf,
     downloads: Downloads,
+    /// What to remove from each view when the user switches blocking on or off.
+    youtube_scripts: Rc<RefCell<HashMap<TabId, String>>>,
     blocker: Rc<Blocker>,
     password_file: PathBuf,
     extra_bar: Option<ExtraBar>,
@@ -314,6 +316,7 @@ impl Browser {
             settings,
             settings_file,
             downloads: Downloads::default(),
+            youtube_scripts: Rc::default(),
             blocker,
             password_file,
             extra_bar: None,
@@ -403,6 +406,7 @@ impl Browser {
             .with_environment(self.environment.clone())
             .with_incognito(self.private)
             .with_initialization_script(include_str!("../ui/typed.js"))
+            .with_initialization_script(include_str!("../ui/names.js"))
             .with_visible(false)
             .with_focused(false)
             .with_hotkeys_zoom(true)
@@ -414,9 +418,12 @@ impl Browser {
             .build_as_child(&self.window)?;
         attach_shortcuts(&view, &self.proxy)?;
         attach_page_events(&view, id, &self.proxy)?;
+        attach_page_names(&view, id, &self.proxy)?;
         attach_new_windows(&view, &self.proxy)?;
         attach_downloads(&view, id, self.downloads.clone())?;
         attach_blocker(&view, self.blocker.clone(), main_url)?;
+        self.youtube_scripts.borrow_mut().remove(&id); // of an earlier view of this tab
+        self.set_youtube_script(id, &view)?;
         view.load_url(url)?; // last, so the blocker sees the very first request
         Ok(view)
     }
@@ -444,7 +451,9 @@ impl Browser {
                 if let Some(tab) = self.tabs.get_mut(id) {
                     tab.loading = loading;
                 }
-                self.hide_ads(id, loading)?;
+                if loading {
+                    self.hide_ads(id)?;
+                }
             }
             UserEvent::Fullscreen(id, fullscreen) => {
                 if let Some(tab) = self.tabs.get_mut(id) {
@@ -468,7 +477,7 @@ impl Browser {
                 }
             }
             UserEvent::PageNames(id, names) => {
-                // Pages that failed to answer send an empty string.
+                // A page can send anything here, but the answer is only ever CSS for that page.
                 if let (Some(view), Ok((classes, ids))) =
                     (self.views.get(&id), serde_json::from_str::<(Vec<String>, Vec<String>)>(&names))
                 {
@@ -478,6 +487,9 @@ impl Browser {
             UserEvent::Ui(UiCommand::ToggleBlocking) => {
                 if let Some(view) = self.active_view() {
                     self.blocker.toggle(&view.url()?)?;
+                    for (id, view) in &self.views {
+                        self.set_youtube_script(*id, view)?;
+                    }
                     view.reload()?;
                 }
             }
@@ -640,20 +652,30 @@ impl Browser {
         self.focus_page()
     }
 
-    /// Hides ad slots: site rules as the page starts, general rules once it is loaded.
-    // ponytail: elements added later, while scrolling, are not looked at again;
-    // a MutationObserver would catch them at some cost on every page.
-    fn hide_ads(&self, id: TabId, loading: bool) -> Result<()> {
+    /// Hides what the lists name for this site. General rules follow as `names.js` reports.
+    fn hide_ads(&self, id: TabId) -> Result<()> {
         let Some(view) = self.views.get(&id) else { return Ok(()) };
-        let page = view.url()?;
-        if loading {
-            return add_css(view, &self.blocker.site_css(&page));
-        }
-        if page != BLANK && self.blocker.is_on(&page) {
-            let proxy = self.proxy.clone();
-            view.evaluate_script_with_callback(include_str!("../ui/names.js"), move |names| {
-                post(&proxy, UserEvent::PageNames(id, names));
-            })?;
+        add_css(view, &self.blocker.site_css(&view.url()?))
+    }
+
+    /// Puts `youtube.js` into every page that `view` loads from now on, in place of the last one.
+    fn set_youtube_script(&self, id: TabId, view: &WebView) -> Result<()> {
+        let webview = view.webview();
+        let old = self.youtube_scripts.borrow_mut().remove(&id);
+        let scripts = self.youtube_scripts.clone();
+        let added =
+            AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |result, script| {
+                result?;
+                scripts.borrow_mut().insert(id, script);
+                Ok(())
+            }));
+        // SAFETY: the webview is live, we are on its thread, and the strings outlive the calls.
+        unsafe {
+            if let Some(old) = old {
+                webview.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(old))?;
+            }
+            webview
+                .AddScriptToExecuteOnDocumentCreated(&HSTRING::from(self.blocker.youtube_script()), &added)?;
         }
         Ok(())
     }
@@ -1087,6 +1109,25 @@ fn attach_new_windows(view: &WebView, proxy: &EventLoopProxy<UserEvent>) -> Resu
     }));
     // SAFETY: the webview is live and we are on its thread.
     unsafe { view.webview().add_NewWindowRequested(&handler, &mut 0)? };
+    Ok(())
+}
+
+/// Listens to `names.js`. This is not the command channel of our own tab strip.
+fn attach_page_names(view: &WebView, id: TabId, proxy: &EventLoopProxy<UserEvent>) -> Result<()> {
+    let proxy = proxy.clone();
+    let handler = WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let mut names = PWSTR::null();
+        // SAFETY: the out-pointer is a valid local; `take_pwstr` frees the string once.
+        let names = unsafe {
+            args.WebMessageAsJson(&mut names)?;
+            take_pwstr(names)
+        };
+        post(&proxy, UserEvent::PageNames(id, names));
+        Ok(())
+    }));
+    // SAFETY: the webview is live and we are on its thread.
+    unsafe { view.webview().add_WebMessageReceived(&handler, &mut 0)? };
     Ok(())
 }
 
