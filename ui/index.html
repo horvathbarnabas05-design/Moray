@@ -3,22 +3,24 @@
 <meta charset="utf-8">
 <title>Moray UI</title>
 <style>
-  /* One calm surface. The open tab and the address lie in it a shade deeper; nothing has a frame. */
+  /* The metal of the logo: near-black and silver, violet where something is on.
+     One thing shines: the edge of the open tab, from silver to violet. */
   :root {
     color-scheme: light dark;
-    --river: #0f3d44;
-    --on-river: #c3d9d7;
-    --face: light-dark(#edf2f0, #172322);
-    --field: light-dark(#d8e2df, #2a3a38);
-    --raised: light-dark(#fff, #22302f);
-    --edge: light-dark(#7d9294, #5d7476); /* 3:1, so that fields stand out */
-    --text: light-dark(#17302f, #e3ecea);
-    --dim: light-dark(#4a605e, #a3b6b3);
-    --accent: light-dark(#8a5700, #f2b33d);
-    --mark: #f2b33d;
+    --river: #5a24cf;
+    --on-river: #fff;
+    --face: light-dark(#eeedf2, #0c0b11);
+    --field: light-dark(#dbd8e3, #211e2c);
+    --raised: light-dark(#fff, #17151f);
+    --edge: light-dark(#7c778d, #716b86); /* 3:1, so that fields stand out */
+    --text: light-dark(#1b1826, #eae8f0);
+    --dim: light-dark(#56516a, #aba6bb);
+    --accent: light-dark(#5a24cf, #a98bf5);
+    --mark: light-dark(#5a24cf, #a98bf5);
   }
-  .private { color-scheme: dark; --river: #35204a; --on-river: #dccdeb; --face: #2a1b38;
-    --field: #442f59; --raised: #3a2850; --edge: #7f6a94; --text: #efe6f7; --dim: #b19fc2; --accent: #cba6ff; --mark: #cba6ff }
+  /* Ice, so that nobody takes it for the violet of the others. */
+  .private { color-scheme: dark; --river: #0b4a66; --on-river: #d9f1fd; --face: #0c1f2b;
+    --field: #1b3646; --raised: #142a38; --edge: #61869a; --text: #e6f2f8; --dim: #9dbccb; --accent: #7fd0f5; --mark: #7fd0f5 }
   * { box-sizing: border-box }
   ::selection { background: var(--accent); color: var(--face) }
   body { margin: 0; height: 100vh; overflow: clip; accent-color: var(--accent); caret-color: var(--accent); scrollbar-color: var(--edge) transparent; user-select: none; background: var(--face); color: var(--text);
@@ -52,6 +54,7 @@
   .tab:hover { background: color-mix(in srgb, var(--field) 45%, transparent) }
   .tab.active { min-width: 110px; background: var(--field) }
   .tab:not(.active, :hover) + .tab:not(.active, :hover)::before { content: ""; position: absolute; left: -2px; height: 14px; border-left: 1px solid color-mix(in srgb, var(--text) 18%, transparent) }
+  .tab.active::after { content: ""; position: absolute; inset: auto 9px 0; height: 2px; background: linear-gradient(90deg, var(--text), var(--mark)); pointer-events: none }
   .name { min-width: 0; height: 100%; padding: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
   .name::after { content: ""; position: absolute; inset: 0; border-radius: 9px }
   .name:hover:enabled, .name:active:enabled { background: none }
@@ -85,7 +88,7 @@
   #app span { flex: none; max-width: 50vw; overflow: hidden; direction: rtl; text-overflow: ellipsis; color: var(--dim) }
   #app .open { padding: 0 8px; border-radius: 6px; background: #b3261e; color: #fff }
   #app button { width: 34px; height: 30px; flex: none; padding: 0 }
-  #private, #update { flex: none; margin: auto 4px; padding: 4px 12px; border-radius: 10px; background: var(--mark); color: var(--river); font-weight: 600 }
+  #private, #update { flex: none; margin: auto 4px; padding: 4px 12px; border-radius: 10px; background: var(--mark); color: var(--face); font-weight: 600 }
   #update:hover:enabled { background: color-mix(in srgb, #fff 25%, var(--mark)) }
 
   /* The address is in the middle of the window, whatever stands beside it. */
@@ -97,7 +100,7 @@
   #bar #field { position: relative; gap: 0; height: 32px; border-radius: 10px; background: var(--field); overflow: hidden }
   #field:hover { background: color-mix(in srgb, var(--text) 5%, var(--field)) }
   #field:focus-within:has(#address:focus) { outline: 2px solid var(--accent); outline-offset: -2px }
-  /* It moves only while a page loads. */
+  /* It moves only while a page loads. One plain colour: a moving gradient made the start slower. */
   .busy::after { content: ""; position: absolute; left: 0; bottom: 0; width: 30%; height: 2px; background: var(--accent); animation: flow 1.1s ease-in-out infinite }
   @keyframes flow { from { transform: translateX(-100%) } to { transform: translateX(334%) } }
   @media (prefers-reduced-motion: reduce) { .busy::after { width: 100%; animation: none } }
@@ -194,14 +197,17 @@
 
   /* The start page: what you keep, and nothing else that calls for attention. */
   #start { height: 100%; display: flex; flex-direction: column; background: var(--face) }
+  #logo { flex: none; width: 104px; height: 104px; margin: clamp(12px, 6vh, 56px) auto 0; stroke: none }
+  .pictured #logo { display: none }
+  @media (max-height: 560px) { #logo { display: none } }
   #lists { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-    gap: 0 40px; align-content: start; width: 100%; max-width: 880px; margin: 0 auto; padding: clamp(20px, 7vh, 64px) 32px 20px }
+    gap: 0 40px; align-content: start; width: 100%; max-width: 880px; margin: 0 auto; padding: clamp(16px, 4vh, 36px) 32px 20px }
   h2 { margin: 0 0 8px 12px; font: 600 18px "Segoe UI Variable Display", "Segoe UI", sans-serif }
   #lists section { margin-bottom: 28px }
   #lists .wide { grid-column: 1 / -1 }
   #favourites { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px }
   .favourite { padding: 12px 6px 10px; border-radius: 12px; text-align: center }
-  .favourite .favicon { display: grid; place-items: center; width: 60px; height: 60px; margin: 0 auto 8px; border-radius: 15px; background: var(--raised);
+  .favourite .favicon { display: grid; place-items: center; width: 60px; height: 60px; margin: 0 auto 8px; border-radius: 14px; background: var(--raised); box-shadow: inset 0 1px color-mix(in srgb, var(--text) 16%, transparent);
     font: 600 24px "Segoe UI Variable Display", "Segoe UI", sans-serif; color: var(--accent) }
   .favourite .favicon img { width: 32px; height: 32px; object-fit: contain; filter: drop-shadow(0 0 1px var(--text)) }
   .favourite span:last-child { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
@@ -342,6 +348,7 @@
     <p id="none" hidden>Nincs ilyen lap.</p>
   </div>
   <div id="start" hidden>
+    <svg id="logo" viewBox="0 0 256 256" aria-hidden="true"><defs><linearGradient id="sa" gradientUnits="userSpaceOnUse" x1="6" y1="128" x2="70" y2="80"><stop offset="0" style="stop-color: light-dark(#5d586e, #8d86a6)"/><stop offset="1" style="stop-color: light-dark(#9a989e, #e9e7ef)"/></linearGradient><linearGradient id="sb" gradientUnits="userSpaceOnUse" x1="6" y1="128" x2="64" y2="206"><stop offset="0" style="stop-color: light-dark(#484557, #6d6884)"/><stop offset="1" style="stop-color: light-dark(#636069, #96929f)"/></linearGradient><linearGradient id="sc" gradientUnits="userSpaceOnUse" x1="56" y1="58" x2="128" y2="150"><stop offset="0" style="stop-color: light-dark(#a1a0a4, #f4f3f8)"/><stop offset="1" style="stop-color: light-dark(#7c7983, #bcb8c6)"/></linearGradient><linearGradient id="sd" gradientUnits="userSpaceOnUse" x1="80" y1="120" x2="128" y2="250"><stop offset="0" style="stop-color: light-dark(#5c5964, #8b8797)"/><stop offset="1" style="stop-color: light-dark(#473b6e, #6b5aa6)"/></linearGradient><linearGradient id="se" gradientUnits="userSpaceOnUse" x1="86" y1="120" x2="58" y2="206"><stop offset="0" style="stop-color: light-dark(#474450, #6b6779)"/><stop offset="1" style="stop-color: light-dark(#5b5863, #8a8696)"/></linearGradient><linearGradient id="sn" gradientUnits="userSpaceOnUse" x1="128" y1="6" x2="118" y2="118"><stop offset="0" style="stop-color: light-dark(#705ca2, #a98bf5)"/><stop offset="1" style="stop-color: light-dark(#9d9ca1, #eeecf4)"/></linearGradient><linearGradient id="va" gradientUnits="userSpaceOnUse" x1="6" y1="128" x2="70" y2="80"><stop offset="0" stop-color="#c3adff"/><stop offset="1" stop-color="#8b57f7"/></linearGradient><linearGradient id="vb" gradientUnits="userSpaceOnUse" x1="6" y1="128" x2="64" y2="206"><stop offset="0" stop-color="#6a35dc"/><stop offset="1" stop-color="#5320c6"/></linearGradient><linearGradient id="vc" gradientUnits="userSpaceOnUse" x1="56" y1="58" x2="128" y2="150"><stop offset="0" stop-color="#9a68ff"/><stop offset="1" stop-color="#6c35e6"/></linearGradient><linearGradient id="vd" gradientUnits="userSpaceOnUse" x1="80" y1="120" x2="128" y2="250"><stop offset="0" stop-color="#4a1bb6"/><stop offset="1" stop-color="#5a2bd2"/></linearGradient><linearGradient id="ve" gradientUnits="userSpaceOnUse" x1="86" y1="120" x2="58" y2="206"><stop offset="0" stop-color="#4318ac"/><stop offset="1" stop-color="#5422c8"/></linearGradient><linearGradient id="vn" gradientUnits="userSpaceOnUse" x1="128" y1="6" x2="118" y2="118"><stop offset="0" stop-color="#7d49ee"/><stop offset="1" stop-color="#5a27cf"/></linearGradient></defs><path fill="#8a55f5" d="M231.7 150.0A106 106 0 0 1 150.0 231.7A125.1 125.1 0 0 0 231.7 150.0Z"/><path fill="#8a55f5" d="M106.0 231.7A106 106 0 0 1 24.3 150.0A125.1 125.1 0 0 0 106.0 231.7Z"/><path fill="#8a55f5" d="M24.3 106.0A106 106 0 0 1 106.0 24.3A125.1 125.1 0 0 0 24.3 106.0Z"/><path fill="#8a55f5" d="M150.0 24.3A106 106 0 0 1 231.7 106.0A125.1 125.1 0 0 0 150.0 24.3Z"/><path fill="url(#sa)" stroke="url(#sa)" stroke-width=".7" stroke-linejoin="round" d="M53 53Q51 120 6 128H74Z"/><path fill="url(#sb)" stroke="url(#sb)" stroke-width=".7" stroke-linejoin="round" d="M6 128Q51 136 53 210L74 128Z"/><path fill="url(#se)" stroke="url(#se)" stroke-width=".7" stroke-linejoin="round" d="M74 128L53 210Q89 172 92 134Z"/><path fill="url(#sc)" stroke="url(#sc)" stroke-width=".7" stroke-linejoin="round" d="M53 53L128 130V155.4L92 134L74 128Z"/><path fill="url(#sd)" stroke="url(#sd)" stroke-width=".7" stroke-linejoin="round" d="M92 134L128 155.4V250Q121 170 92 134Z"/><path fill="url(#sn)" stroke="url(#sn)" stroke-width=".7" stroke-linejoin="round" d="M128 6Q125 84 110 100.5L128 119Z"/><g transform="translate(256 0) scale(-1 1)"><path fill="url(#va)" stroke="url(#va)" stroke-width=".7" stroke-linejoin="round" d="M53 53Q51 120 6 128H74Z"/><path fill="url(#vb)" stroke="url(#vb)" stroke-width=".7" stroke-linejoin="round" d="M6 128Q51 136 53 210L74 128Z"/><path fill="url(#ve)" stroke="url(#ve)" stroke-width=".7" stroke-linejoin="round" d="M74 128L53 210Q89 172 92 134Z"/><path fill="url(#vc)" stroke="url(#vc)" stroke-width=".7" stroke-linejoin="round" d="M53 53L128 130V155.4L92 134L74 128Z"/><path fill="url(#vd)" stroke="url(#vd)" stroke-width=".7" stroke-linejoin="round" d="M92 134L128 155.4V250Q121 170 92 134Z"/><path fill="url(#vn)" stroke="url(#vn)" stroke-width=".7" stroke-linejoin="round" d="M128 6Q125 84 110 100.5L128 119Z"/></g></svg>
     <div id="lists"></div>
     <div id="customise" hidden>
       <label><input type="checkbox" name="favourites"> Könyvjelzők</label>

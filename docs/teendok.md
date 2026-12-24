@@ -52,5 +52,6 @@ Safari-szerű kinézet és működés (a motor marad WebView2):
 36. ~~Új kinézet: egybefüggő felület, fent a cím, alatta végig a lapok~~ ✔
 37. ~~Új név: Moray~~ ✔ (a korábbi Hellbender adatai az első indításkor átköltöznek)
 38. ~~Új logó: M és iránytűcsillag egy testben, ezüst és lila fém~~ ✔
+39. ~~Stílus a logó színeiben: fekete, ezüst, lila; a privát ablak jégkék~~ ✔
 
 Nyitott: nincs digitális aláírás. Egy megnyitott helyi HTML-fájl képei és keretei hálózati megosztásra mutathatnak, ezt nem vizsgáltuk.
