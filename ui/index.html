@@ -7,7 +7,7 @@
      tab a stone in it, and tabs that sleep sink below the surface. */
   :root {
     color-scheme: light dark;
-    --river: #0f3d44; /* also in main.rs, for the title bar */
+    --river: #0f3d44;
     --on-river: #c3d9d7;
     --deep: #8db1ae;
     --face: light-dark(#e6edeb, #121c1e);
@@ -33,9 +33,22 @@
   svg { display: block; width: 18px; height: 18px; margin: auto; fill: none; stroke: currentColor; stroke-width: 1.7;
     stroke-linecap: round; stroke-linejoin: round; pointer-events: none }
 
-  #strip { flex: none; display: flex; height: 40px; padding: 4px 8px 0; gap: 2px; color: var(--on-river); overflow: hidden }
+  /* The strip is the title bar too: its empty parts move the window, like any title bar. */
+  #strip { flex: none; display: flex; height: 40px; padding: 4px 0 0; gap: 2px; color: var(--on-river); overflow: hidden; app-region: drag }
+  #strip button, .tab, #top-edge { app-region: no-drag }
+  .maximised #strip { padding-top: 0 } /* tabs reach the edge of the screen, where they are easy to hit */
+  #top-edge { position: absolute; z-index: 2; inset: 0 0 auto; height: 4px; cursor: ns-resize }
+  .maximised #top-edge { display: none }
+  #logo { width: 20px; height: 20px; flex: none; margin: auto 8px auto 12px; fill: var(--mark); stroke: none }
+  #space { flex: 1 0 48px }
+  #window { flex: none; display: flex; margin-top: -4px }
+  .maximised #window { margin-top: 0 }
+  #window button { width: 46px; padding: 0; border-radius: 0 }
+  #window svg { width: 12px; height: 12px; stroke-width: 1 }
+  #window #close:hover { background: #c42b1c; color: #fff }
+  #window #close:active { background: #9f2317; color: #fff }
   #strip :focus-visible { outline-color: var(--mark) }
-  #tabs { display: flex; min-width: 0; gap: 2px }
+  #tabs { display: flex; min-width: 0; gap: 2px; overflow: hidden }
   .tab { display: flex; align-items: center; flex: 0 1 220px; min-width: 36px; width: 220px; border-radius: 11px 11px 0 0 }
   .tab:hover { background: color-mix(in srgb, var(--on-river) 12%, transparent) }
   .tab.active { background: var(--face); color: var(--text); min-width: 90px }
@@ -66,8 +79,8 @@
   .dragged { z-index: 1; position: relative; opacity: .9 }
   .close svg { width: 12px; height: 12px; stroke-width: 2.2 }
   .tab:not(.active):not(:hover) .close { opacity: .75 }
-  #new { width: 32px; height: 30px; flex: none; padding: 0 }
-  #private, #update { flex: none; margin: auto 4px auto auto; padding: 4px 12px; border-radius: 10px; background: var(--mark); color: var(--river); font-weight: 600 }
+  #new { width: 32px; height: 30px; flex: none; margin: auto 0; padding: 0 }
+  #private, #update { flex: none; margin: auto 4px; padding: 4px 12px; border-radius: 10px; background: var(--mark); color: var(--river); font-weight: 600 }
   #update:hover:enabled { background: color-mix(in srgb, #fff 25%, var(--mark)) }
 
   #bar { flex: none; display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 8px; background: var(--face) }
@@ -147,14 +160,25 @@
   <symbol id="i-hide" viewBox="0 0 20 20"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4M7.500 7.500l5 5M12.500 7.500l-5 5"/></symbol>
   <symbol id="i-memory" viewBox="0 0 20 20"><rect x="5" y="5" width="10" height="10" rx="1.500"/><path d="M8 5V2.500M12 5V2.500M8 17.500V15M12 17.500V15M5 8H2.500M5 12H2.500M17.500 8H15M17.500 12H15"/></symbol>
   <symbol id="i-close" viewBox="0 0 12 12"><path d="m2 2 8 8M10 2l-8 8"/></symbol>
+  <symbol id="i-minimise" viewBox="0 0 12 12"><path d="M1 6.500h10"/></symbol>
+  <symbol id="i-maximise" viewBox="0 0 12 12"><rect x="1.500" y="1.500" width="9" height="9" rx="1"/></symbol>
+  <symbol id="i-restore" viewBox="0 0 12 12"><rect x="1.500" y="3.500" width="7" height="7" rx="1"/><path d="M3.500 1.500h6a1 1 0 0 1 1 1v6"/></symbol>
   <symbol id="i-off" viewBox="0 0 20 20"><path d="M10 2.500 16 4.700v4.500c0 3.900-2.500 6.800-6 8.300-3.500-1.500-6-4.400-6-8.300V4.700zM3 17 17 3"/></symbol>
   <symbol id="i-mark" viewBox="28 18 212 216"><path fill-rule="evenodd" d="M28 40L82 18V92C93 83 107 79 122 79C164 79 194 107 194 148L230 168.800C238 173.500 241 183 238 193L230 216C226 228 217 234 204 234H132C119 234 110 228 106 216L98 193C95 183 98 173.500 106 168.800L142 148C142 137 133 130 119 130C98 130 82 143 82 164V234H28Z M118 184L148 197C146 206 138 210 130 207C122 204 117 195 118 184Z M218 184L188 197C190 206 198 210 206 207C214 204 219 195 218 184Z"/></symbol>
 </svg>
+<div id="top-edge"></div>
 <div id="strip">
+  <svg id="logo" aria-hidden="true"><use href="#i-mark"/></svg>
   <div id="tabs"></div>
   <button id="new" title="Új lap (Ctrl+T)&#10;Jobb gomb: bezárt lap visszahozása (Ctrl+Shift+T)" aria-label="Új lap"><svg aria-hidden="true"><use href="#i-plus"/></svg></button>
+  <div id="space"></div>
   <button id="update" title="Megnyitja a letöltés oldalát" hidden></button>
   <span id="private" title="Az előzmények, a sütik és a belépések a privát ablakok bezárásakor elvesznek" hidden>Privát</span>
+  <div id="window">
+    <button id="minimise" title="Kis méret" aria-label="Kis méret"><svg aria-hidden="true"><use href="#i-minimise"/></svg></button>
+    <button id="maximise"><svg aria-hidden="true"><use/></svg></button>
+    <button id="close" title="Bezárás" aria-label="Bezárás"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+  </div>
 </div>
 <form id="bar">
   <button type="button" id="back" title="Vissza (Alt+←)" aria-label="Vissza"><svg aria-hidden="true"><use href="#i-back"/></svg></button>
@@ -287,6 +311,10 @@
   window.render = state => {
     document.documentElement.classList.toggle('private', state.private)
     $('private').hidden = !state.private
+    document.documentElement.classList.toggle('maximised', state.maximised)
+    $('maximise').title = state.maximised ? 'Előző méret' : 'Teljes méret'
+    $('maximise').setAttribute('aria-label', $('maximise').title)
+    $('maximise').querySelector('use').setAttribute('href', state.maximised ? '#i-restore' : '#i-maximise')
     const strip = JSON.stringify([state.tabs, state.active])
     if (strip !== drawn && !drag?.moved) { // redrawing mid-click would swallow the click
       drawn = strip
@@ -321,6 +349,7 @@
         box.append(close)
         return box
       }))
+      $('tabs').querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
       for (const id of icons.keys()) if (!state.tabs.some(tab => tab.id === id)) icons.delete(id)
     }
     if (state.active !== active) editing = false
@@ -538,6 +567,10 @@
 
   $('star').onclick = () => send('toggle_bookmark')
   $('shield').onclick = () => send('toggle_blocking')
+  $('minimise').onclick = () => send('minimise')
+  $('maximise').onclick = () => send('toggle_maximised')
+  $('close').onclick = () => send('close_window')
+  $('top-edge').onpointerdown = event => { if (event.button === 0) send('resize_top') }
   $('new').onclick = () => send('new_tab')
   $('new').oncontextmenu = event => { event.preventDefault(); send('reopen_tab') }
   for (const id of ['back', 'forward', 'reload']) $(id).onclick = () => send(id)

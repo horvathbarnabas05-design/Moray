@@ -26,5 +26,6 @@ Biztonsági átnézés (2026-12-24):
 16. ~~Hálózati megosztás címe (`file://gép/…`) nem nyílik meg, mert elküldené a Windows-bejelentkezés adatait~~ ✔
 17. ~~„Nem biztonságos” jelzés a titkosítatlan oldalakon~~ ✔
 18. ~~A program csak a Windows saját DLL-jeit tölti be, és nem kell hozzá Visual C++ csomag~~ ✔
+19. ~~Cím nélküli ablak: logó, lapok és ablakgombok egy sorban~~ ✔
 
 Nyitott: nincs digitális aláírás. Egy megnyitott helyi HTML-fájl képei és keretei hálózati megosztásra mutathatnak, ezt nem vizsgáltuk.

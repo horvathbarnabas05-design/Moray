@@ -19,7 +19,6 @@ tao = "0.38"
 url = "2"
 webview2-com = "0.39"
 windows = { version = "0.62", features = [
-    "Win32_Graphics_Dwm",
     "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",

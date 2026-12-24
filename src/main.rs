@@ -46,7 +46,7 @@ use tao::{
     event::{Event, StartCause, WindowEvent},
     event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy},
     platform::windows::{IconExtWindows, WindowExtWindows},
-    window::{Fullscreen, Icon, Window, WindowBuilder},
+    window::{Fullscreen, Icon, ResizeDirection, Window, WindowBuilder},
 };
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
@@ -72,7 +72,6 @@ use webview2_com::{
 use windows::{
     Win32::Foundation::HWND,
     Win32::Foundation::POINT,
-    Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DwmSetWindowAttribute},
     Win32::System::Com::IStream,
     Win32::UI::{
         Controls::Dialogs::{
@@ -107,9 +106,6 @@ const MAX_ROWS: usize = 9;
 const MEMORY_ROWS: usize = 8;
 /// Bookmarks, and as many recent pages, on the start page.
 const START_ROWS: usize = 8;
-/// The colour of the tab strip, `--river` in `ui/index.html`, and the text on it, as 0xBBGGRR.
-const TITLE_BAR: (u32, u32) = (0x44_3d_0f, 0xd7_d9_c3);
-const PRIVATE_TITLE_BAR: (u32, u32) = (0x4a_20_35, 0xeb_cd_dc);
 /// Replaces wry's defaults, which switch SmartScreen off and let pages start sound on their own.
 /// These two only keep Edge's own menus off web pages.
 const ENGINE_SWITCHES: &str = "--disable-features=msWebOOUI,msPdfOOUI";
@@ -222,6 +218,11 @@ enum UiCommand {
     ToggleReader,
     ShowUpdate,
     Settings(Settings),
+    Minimise,
+    ToggleMaximised,
+    CloseWindow,
+    /// The upper edge of the window was grabbed; Windows handles the other three itself.
+    ResizeTop,
 }
 
 /// The line that can open under the address bar.
@@ -272,6 +273,7 @@ struct UiState<'a> {
     blocking: bool,
     bookmarked: bool,
     private: bool,
+    maximised: bool,
 }
 
 /// What an empty tab shows.
@@ -327,6 +329,7 @@ struct Browser {
     fullscreen: bool,
     /// Then no tab is shown, so the active one can sleep too.
     minimised: bool,
+    maximised: bool,
     /// Leaves no trace: the engine keeps nothing on disk, and we store nothing
     /// unless the user asks for it, such as a bookmark or a password.
     private: bool,
@@ -363,6 +366,7 @@ impl Browser {
             .with_window_icon(Icon::from_resource(1, None).ok())
             .with_inner_size(LogicalSize::new(1280.0, 860.0))
             .with_min_inner_size(LogicalSize::new(480.0, 320.0))
+            .with_decorations(false) // the tab strip is the title bar
             .build(event_loop)?;
         let proxy = event_loop.create_proxy();
 
@@ -417,6 +421,7 @@ impl Browser {
             shown: None,
             fullscreen: false,
             minimised: false,
+            maximised: false,
             private,
             settings,
             settings_file,
@@ -440,7 +445,7 @@ impl Browser {
         Ok(browser)
     }
 
-    /// Colours the title bar, the tab strip and, through the shared profile, every page.
+    /// Colours the tab strip and, through the shared profile, every page.
     fn apply_theme(&self) -> Result<()> {
         let (window, pages) = match self.settings.theme {
             Theme::Auto => (None, wry::Theme::Auto),
@@ -448,12 +453,6 @@ impl Browser {
             Theme::Dark => (Some(tao::window::Theme::Dark), wry::Theme::Dark),
         };
         self.window.set_theme(window);
-        let (bar, text) = if self.private { PRIVATE_TITLE_BAR } else { TITLE_BAR };
-        for (attribute, colour) in [(DWMWA_CAPTION_COLOR, bar), (DWMWA_TEXT_COLOR, text)] {
-            // Windows 10 cannot do this and keeps its own colours.
-            // SAFETY: the pointer and the size describe a live `u32`, and the window is alive.
-            let _ = unsafe { DwmSetWindowAttribute(self.hwnd(), attribute, (&raw const colour).cast(), 4) };
-        }
         Ok(self.ui.set_theme(pages)?)
     }
 
@@ -805,6 +804,10 @@ impl Browser {
             UserEvent::Ui(UiCommand::Forward) => {
                 self.active_view().map_or(Ok(()), WebView::go_forward)?;
             }
+            UserEvent::Ui(UiCommand::Minimise) => self.window.set_minimized(true),
+            UserEvent::Ui(UiCommand::ToggleMaximised) => self.window.set_maximized(!self.maximised),
+            UserEvent::Ui(UiCommand::CloseWindow) => return Ok(false),
+            UserEvent::Ui(UiCommand::ResizeTop) => self.window.drag_resize_window(ResizeDirection::North)?,
             UserEvent::Ui(UiCommand::Reload) => self.active_view().map_or(Ok(()), WebView::reload)?,
         }
         self.sync()?;
@@ -1196,9 +1199,9 @@ impl Browser {
 
     fn resized(&mut self) -> Result<()> {
         self.layout()?;
-        let minimised = self.window.is_minimized();
-        if minimised != self.minimised {
-            self.minimised = minimised;
+        let (minimised, maximised) = (self.window.is_minimized(), self.window.is_maximized());
+        if (minimised, maximised) != (self.minimised, self.maximised) {
+            (self.minimised, self.maximised) = (minimised, maximised);
             self.sync()?;
         }
         Ok(())
@@ -1264,6 +1267,7 @@ impl Browser {
             update: self.update.as_deref(),
             blocking: self.blocker.is_on(&url),
             private: self.private,
+            maximised: self.maximised,
             bookmarked: self.store.is_bookmarked(&url)?,
             tabs: self
                 .tabs
