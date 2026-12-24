@@ -21,6 +21,8 @@ Könnyű böngésző Windowsra. A keret Rustban készült, az oldalakat a Window
 - **Lapcsoportok:** elnevezett csoportok, például Munka és Suli; a fülsávban mindig csak az egyik látszik. Létrehozás a fülek menüjéből vagy a lapáttekintésből.
 - **Olvasólista:** a „Mentés későbbre” bezárja a lapot, és a kezdőlapra teszi a címét. Megnyitáskor lekerül onnan.
 - **Adatvédelem:** a megnyitott oldalba ágyazott más webhelyek nem kapnak és nem hagynak sütit, a linkekről pedig lekerülnek a követőkódok (`utm_…`, `fbclid`, `gclid` és társaik). A pajzs mindkettőt kikapcsolja az adott oldalon, a sütiket a következő indítástól.
+- **Kép a képben:** a videó kis ablakban megy tovább, amíg mást csinálsz. A lapja közben nem alszik el.
+- **Képernyőkép az egész oldalról:** az oldal teljes hosszában, PNG-be mentve.
 - **Privát ablak:** nem ment előzményt, a sütiket és a belépéseket bezáráskor elfelejti. A reklámszűrés ott is működik.
 - **Lapok visszaállítása** újraindítás vagy összeomlás után.
 - **Jelszavak:** belépés után felajánlja a mentést, kitöltés kattintásra, import és export a Chrome, az Edge és a Firefox CSV-formátumában.

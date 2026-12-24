@@ -52,6 +52,41 @@ export const answer = pid => new Promise((done, fail) => execFile('powershell', 
   }
   exit 1`], (error, out) => error ? fail(new Error('no dialog')) : done(out.trim())))
 
+// Types a path into the program's open file dialog and presses its first button.
+export const giveFile = (pid, path) => new Promise((done, fail) => execFile('powershell', ['-NoProfile', '-Command', `
+  Add-Type @'
+  using System; using System.Text; using System.Runtime.InteropServices;
+  public static class F {
+    public delegate bool Each(IntPtr h, IntPtr l);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
+    [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr p, Each e, IntPtr l);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, string l);
+    [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h, int id);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    public static bool Give(IntPtr dialog, string path) {
+      IntPtr edit = IntPtr.Zero;
+      EnumChildWindows(dialog, (h, l) => { var s = new StringBuilder(64); GetClassName(h, s, 64);
+        if (s.ToString() == "Edit" && IsWindowVisible(h)) { edit = h; return false; } return true; }, IntPtr.Zero);
+      if (edit == IntPtr.Zero || GetDlgItem(dialog, 1) == IntPtr.Zero) return false;
+      System.Threading.Thread.Sleep(500); // it fills in its own name first
+      SendMessage(edit, 0xC, IntPtr.Zero, path);
+      return PostMessage(GetDlgItem(dialog, 1), 0xF5, IntPtr.Zero, IntPtr.Zero);
+    }
+  }
+'@
+  for ($i = 0; $i -lt 100; $i++) {
+    $h = [IntPtr]::Zero
+    while (($h = [F]::FindWindowEx([IntPtr]::Zero, $h, '#32770', [NullString]::Value)) -ne [IntPtr]::Zero) {
+      $owner = 0; [void][F]::GetWindowThreadProcessId($h, [ref]$owner)
+      if ($owner -eq ${pid} -and [F]::IsWindowVisible($h) -and [F]::Give($h, '${path}')) { exit 0 }
+    }
+    Start-Sleep -Milliseconds 100
+  }
+  exit 1`], error => error ? fail(new Error('no file dialog')) : done()))
+
 // Chooses the nth item of the program's open menu with the arrow keys.
 export const choose = (pid, nth) => new Promise((done, fail) => execFile('powershell', ['-NoProfile', '-Command', `
   Add-Type @'

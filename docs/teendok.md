@@ -43,5 +43,11 @@ Safari-szerű kinézet és működés (a motor marad WebView2):
 27. ~~Olvasólista: „Mentés későbbre”~~ ✔ (csak a címet menti, az oldalt nem)
 28. ~~Lapáttekintés (Ctrl+Shift+A), keresővel~~ ✔ (a kép a lap elhagyásakor készül, csak a memóriában; a váltást mérhetően nem lassítja)
 29. ~~Lapcsoportok: a fülsáv egyszerre egy csoportot mutat~~ ✔ (egy csoport addig létezik, amíg van benne lap)
+30. ~~Kép a képben~~ ✔ (más webhelyről beágyazott videónál nem működik, ott a lejátszó saját gombja kell)
+31. ~~Képernyőkép az egész oldalról~~ ✔ (legfeljebb 16 384 képpont magas; az alját hosszabb oldalnál jelzi, hogy lemaradt)
+32. Oldalhoz színeződő sáv
+33. Adatvédelmi jelentés
+34. Testreszabható kezdőlap
+35. Webhely alkalmazásként
 
 Nyitott: nincs digitális aláírás. Egy megnyitott helyi HTML-fájl képei és keretei hálózati megosztásra mutathatnak, ezt nem vizsgáltuk.

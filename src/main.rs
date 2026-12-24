@@ -53,9 +53,9 @@ use tao::{
 };
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
-    CapturePreviewCompletedHandler, ContainsFullScreenElementChangedEventHandler,
-    DownloadStartingEventHandler, FaviconChangedEventHandler, FindStartCompletedHandler,
-    GetFaviconCompletedHandler, IsDocumentPlayingAudioChangedEventHandler,
+    CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler,
+    ContainsFullScreenElementChangedEventHandler, DownloadStartingEventHandler, FaviconChangedEventHandler,
+    FindStartCompletedHandler, GetFaviconCompletedHandler, IsDocumentPlayingAudioChangedEventHandler,
     Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG, COREWEBVIEW2_DOWNLOAD_STATE,
         COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS, COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG,
@@ -66,7 +66,7 @@ use webview2_com::{
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
-        COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, ICoreWebView2_3, ICoreWebView2_4,
+        COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, ICoreWebView2, ICoreWebView2_3, ICoreWebView2_4,
         ICoreWebView2_8, ICoreWebView2_15, ICoreWebView2_20, ICoreWebView2_22, ICoreWebView2_28,
         ICoreWebView2DownloadOperation, ICoreWebView2Environment, ICoreWebView2Environment15,
     },
@@ -128,6 +128,10 @@ const UNREGISTER: &str = "--unregister";
 /// Command line switch that Windows' Settings use to remove the program.
 const UNINSTALL: &str = "--uninstall";
 const BLANK: &str = "about:blank";
+/// What `typed.js` says while a video of the page plays in its small window.
+const WATCHING: &str = "\"watching\"";
+/// The engine draws pictures up to this many pixels; below that it would repeat the page.
+const MAX_PICTURE: &str = "16384";
 
 type Downloads = Rc<RefCell<Vec<(TabId, ICoreWebView2DownloadOperation)>>>;
 
@@ -161,6 +165,9 @@ enum UserEvent {
     /// The user wants the memory of a tab back; and whether it holds typed text.
     Free(TabId, bool),
     NoArticle,
+    NoVideo,
+    /// A picture of the whole page as PNG, with the page's title, and whether its end is missing.
+    WholePage(String, Option<(Vec<u8>, bool)>),
     /// The number of a version newer than this one.
     Update(String),
     /// Classes and ids on a loaded page, or what `picker.js` found, as JSON.
@@ -257,6 +264,8 @@ enum UiCommand {
         all: bool,
     },
     ToggleReader,
+    PictureInPicture,
+    SaveWholePage,
     ShowUpdate,
     Settings(Settings),
     Minimise,
@@ -700,6 +709,7 @@ impl Browser {
                 self.notice = self.save_login(url, &found).unwrap_or_else(|error| format!("Hiba: {error}"));
             }
             UserEvent::Filters(engine) => self.blocker.set_engine(engine),
+            UserEvent::Typed(_, typed) if typed == WATCHING => {}
             UserEvent::Typed(id, typed) => self.suspend(id, typed != "false")?,
             UserEvent::Asleep(id, asleep) => {
                 if let Some(tab) = self.tabs.get_mut(id)
@@ -723,6 +733,26 @@ impl Browser {
             }
             UserEvent::NoArticle => {
                 self.inform("Ezen az oldalon nem találtam cikket, ezért nincs mit olvasó nézetben mutatni.");
+            }
+            UserEvent::NoVideo => {
+                self.inform("Ezen az oldalon nem találtam olyan videót, amit külön ablakba tehetek. Ha van rajta, előbb indítsd el.");
+            }
+            UserEvent::WholePage(title, picture) => self.save_picture(&title, picture),
+            UserEvent::Ui(UiCommand::PictureInPicture) => {
+                if let Some(view) = self.active_view() {
+                    let proxy = self.proxy.clone();
+                    ask_page(&view.webview(), include_str!("../ui/pip.js"), move |done| {
+                        if done != Some(true.into()) {
+                            post(&proxy, UserEvent::NoVideo);
+                        }
+                    })?;
+                }
+            }
+            UserEvent::Ui(UiCommand::SaveWholePage) => {
+                if let (Some(view), Some(tab)) = (self.active_view(), self.tabs.active()) {
+                    let (proxy, title) = (self.proxy.clone(), tab.title.clone());
+                    take_whole_page(view, move |picture| post(&proxy, UserEvent::WholePage(title, picture)))?;
+                }
             }
             UserEvent::Update(version) => self.update = Some(version),
             UserEvent::Ui(UiCommand::ShowUpdate) => self.open_tab(update::PAGE)?,
@@ -1083,16 +1113,18 @@ impl Browser {
             (PCWSTR::null(), MF_STRING, None),
             (w!("&Olvasó nézet"), on_page, Some(UiCommand::ToggleReader)),
             (w!("&Keresés az oldalon\tCtrl+F"), on_page, Some(UiCommand::Find)),
-            (w!("Zavaró &elem elrejtése"), on_page | bar(ExtraBar::Hiding), Some(UiCommand::ToggleHiding)),
+            (w!("&Zavaró elem elrejtése"), on_page | bar(ExtraBar::Hiding), Some(UiCommand::ToggleHiding)),
             (
-                w!("Mentés késő&bbre"),
+                w!("Mentés ké&sőbbre"),
                 if later.is_some() { MF_STRING } else { MF_GRAYED },
                 later.map(|tab| UiCommand::SaveLater { id: tab.id }),
             ),
+            (w!("Kép a kép&ben"), on_page, Some(UiCommand::PictureInPicture)),
+            (w!("Képernyőkép az &egész oldalról…"), on_page, Some(UiCommand::SaveWholePage)),
             (PCWSTR::null(), MF_STRING, None),
             (w!("&Jelszavak"), bar(ExtraBar::Passwords), Some(UiCommand::Passwords(PasswordCommand::Toggle))),
             (w!("&Memóriahasználat"), bar(ExtraBar::Memory), Some(UiCommand::ToggleMemory)),
-            (w!("&Beállítások"), bar(ExtraBar::Settings), Some(UiCommand::ToggleSettings)),
+            (w!("Beá&llítások"), bar(ExtraBar::Settings), Some(UiCommand::ToggleSettings)),
         ];
         let mut at = POINT { x: self.scaled(right) as i32, y: self.scaled(bottom) as i32 };
         // SAFETY: the pointer is a valid local and the window is ours.
@@ -1156,7 +1188,9 @@ impl Browser {
             return Ok(());
         }
         Ok(view.evaluate_script_with_callback("window.__hellbenderTyped?.()", move |typed| {
-            post(&proxy, UserEvent::Free(id, typed != "false"));
+            if typed != WATCHING {
+                post(&proxy, UserEvent::Free(id, typed != "false"));
+            }
         })?)
     }
 
@@ -1375,11 +1409,11 @@ impl Browser {
                 if !self.confirm(warning) {
                     return Ok(String::new());
                 }
-                let Some(csv) = self.pick_csv(true) else { return Ok(String::new()) };
+                let Some(csv) = self.pick_file(Some("jelszavak.csv"), CSV) else { return Ok(String::new()) };
                 format!("{} jelszó exportálva.", passwords::export(file, &csv)?)
             }
             PasswordCommand::Import => {
-                let Some(csv) = self.pick_csv(false) else { return Ok(String::new()) };
+                let Some(csv) = self.pick_file(None, CSV) else { return Ok(String::new()) };
                 let (added, skipped) = passwords::import(file, &csv)?;
                 format!("{added} új jelszó, {skipped} kihagyva. A CSV fájlt most már töröld.")
             }
@@ -1457,26 +1491,37 @@ impl Browser {
         message(Some(self.hwnd()), text, MB_ICONINFORMATION);
     }
 
-    /// Windows' own file dialog; `None` when the user cancels.
-    fn pick_csv(&self, save: bool) -> Option<PathBuf> {
-        let mut path = [0u16; 4096];
-        if save {
-            let name = "jelszavak.csv".encode_utf16();
-            path.iter_mut().zip(name).for_each(|(slot, unit)| *slot = unit);
+    fn save_picture(&self, title: &str, picture: Option<(Vec<u8>, bool)>) {
+        let Some((png, cut)) = picture else {
+            return self.inform("Erről az oldalról nem sikerült képet készíteni.");
+        };
+        let Some(file) = self.pick_file(Some(&format!("{}.png", file_name(title))), PNG) else { return };
+        if let Err(error) = std::fs::write(&file, png) {
+            self.inform(&format!("A képet nem tudtam elmenteni.\n\n{error}"));
+        } else if cut {
+            self.inform("Az oldal túl hosszú egyetlen képhez, ezért az alja lemaradt róla.");
         }
+    }
+
+    /// Windows' own file dialog, for saving if there is a `name` to offer; `None` when the user cancels.
+    fn pick_file(&self, name: Option<&str>, (filter, extension): (PCWSTR, PCWSTR)) -> Option<PathBuf> {
+        let mut path = [0u16; 4096];
+        let units = name.unwrap_or_default().encode_utf16();
+        path.iter_mut().zip(units).for_each(|(slot, unit)| *slot = unit);
         let mut dialog = OPENFILENAMEW {
             lStructSize: size_of::<OPENFILENAMEW>() as u32,
             hwndOwner: self.hwnd(),
-            lpstrFilter: w!("CSV\0*.csv\0"),
-            lpstrDefExt: w!("csv"),
+            lpstrFilter: filter,
+            lpstrDefExt: extension,
             lpstrFile: PWSTR(path.as_mut_ptr()),
             nMaxFile: path.len() as u32,
             Flags: OFN_NOCHANGEDIR | OFN_OVERWRITEPROMPT | OFN_FILEMUSTEXIST,
             ..Default::default()
         };
         // SAFETY: every pointer in `dialog` outlives the call; `nMaxFile` bounds the write.
-        let picked =
-            unsafe { if save { GetSaveFileNameW(&mut dialog) } else { GetOpenFileNameW(&mut dialog) } };
+        let picked = unsafe {
+            if name.is_some() { GetSaveFileNameW(&mut dialog) } else { GetOpenFileNameW(&mut dialog) }
+        };
         let end = path.iter().position(|&unit| unit == 0)?;
         picked.as_bool().then(|| std::ffi::OsString::from_wide(&path[..end]).into())
     }
@@ -1736,6 +1781,73 @@ impl Browser {
         }
         Ok(())
     }
+}
+
+/// The filter and the usual ending in a file dialog.
+const CSV: (PCWSTR, PCWSTR) = (w!("CSV\0*.csv\0"), w!("csv"));
+const PNG: (PCWSTR, PCWSTR) = (w!("PNG\0*.png\0"), w!("png"));
+
+/// Turns a page's title into something Windows takes as the name of a file.
+fn file_name(title: &str) -> String {
+    let name: String =
+        title.chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { ' ' } else { c }).collect();
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect::<String>();
+    let name = name.trim_matches(['.', ' ']);
+    if name.is_empty() { "Hellbender".into() } else { name.into() }
+}
+
+/// Calls a method of the engine's DevTools protocol; `None` means that it failed.
+fn devtools(
+    webview: &ICoreWebView2,
+    method: PCWSTR,
+    params: &serde_json::Value,
+    done: impl FnOnce(Option<serde_json::Value>) + 'static,
+) -> windows::core::Result<()> {
+    let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
+        move |result: windows::core::Result<()>, answer: String| {
+            done(result.ok().and_then(|()| serde_json::from_str(&answer).ok()));
+            Ok(())
+        },
+    ));
+    // SAFETY: the webview is live, we are on its thread, and the strings outlive the call.
+    unsafe { webview.CallDevToolsProtocolMethod(method, &HSTRING::from(params.to_string()), &handler) }
+}
+
+/// Runs a script with the rights of a click, and waits for its promise.
+fn ask_page(
+    webview: &ICoreWebView2,
+    script: &str,
+    done: impl FnOnce(Option<serde_json::Value>) + 'static,
+) -> windows::core::Result<()> {
+    let params = serde_json::json!({
+        "expression": script, "userGesture": true, "awaitPromise": true, "returnByValue": true
+    });
+    devtools(webview, w!("Runtime.evaluate"), &params, |answer| {
+        done(answer.and_then(|answer| answer.pointer("/result/value").cloned()));
+    })
+}
+
+/// Hands over a PNG, and whether the end of the page is missing.
+// ponytail: one picture as large as the engine can draw; longer pages would need stitching.
+fn take_whole_page(view: &WebView, done: impl FnOnce(Option<(Vec<u8>, bool)>) + 'static) -> Result<()> {
+    let (webview, zoom) = (view.webview(), zoom_of(view)?);
+    let script = include_str!("../ui/whole.js").replace("LIMIT", MAX_PICTURE);
+    Ok(ask_page(&view.webview(), &script, move |size| {
+        let Some(size) = size else { return done(None) };
+        // The engine counts without the zoom, the page with it.
+        let zoomed = |side: &str| size[side].as_f64().unwrap_or_default() * zoom;
+        let params = serde_json::json!({ "captureBeyondViewport": true, "clip": {
+            "x": 0, "y": 0, "width": zoomed("width"), "height": zoomed("height"), "scale": 1
+        } });
+        let cut = size["cut"] == true;
+        let asked = devtools(&webview, w!("Page.captureScreenshot"), &params, move |answer| {
+            let png = answer.and_then(|answer| BASE64_STANDARD.decode(answer["data"].as_str()?).ok());
+            done(png.map(|png| (png, cut)));
+        });
+        if let Err(error) = asked {
+            eprintln!("picture of the page: {error}");
+        }
+    })?)
 }
 
 /// Names travel to the menu too, so they stay on one line and short.
@@ -2246,6 +2358,13 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn titles_become_names_of_files() {
+        assert_eq!(file_name("a/b: \"c\"?\n<d>..."), "a b c d");
+        assert_eq!(file_name(" ... "), "Hellbender");
+        assert_eq!(file_name(&"ő".repeat(200)).chars().count(), 80);
+    }
 
     #[test]
     fn ctrl_keys_map_to_their_shortcuts() {
