@@ -110,6 +110,9 @@ const START_ROWS: usize = 8;
 /// The colour of the tab strip, `--river` in `ui/index.html`, and the text on it, as 0xBBGGRR.
 const TITLE_BAR: (u32, u32) = (0x44_3d_0f, 0xd7_d9_c3);
 const PRIVATE_TITLE_BAR: (u32, u32) = (0x4a_20_35, 0xeb_cd_dc);
+/// Replaces wry's defaults, which switch SmartScreen off and let pages start sound on their own.
+/// These two only keep Edge's own menus off web pages.
+const ENGINE_SWITCHES: &str = "--disable-features=msWebOOUI,msPdfOOUI";
 /// Command line switch of a private window.
 const PRIVATE: &str = "--private";
 /// Command line switches that add Hellbender to Windows' list of browsers and remove it.
@@ -381,6 +384,7 @@ impl Browser {
         let ipc = proxy.clone();
         let loaded = Cell::new(false);
         let ui = WebViewBuilder::new_with_web_context(&mut context)
+            .with_additional_browser_args(ENGINE_SWITCHES)
             // Keeps the private session alive even while every tab is released.
             .with_incognito(private)
             .with_html(include_str!("../ui/index.html"))

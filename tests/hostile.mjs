@@ -1,6 +1,7 @@
 // What a hostile web page must not be able to do.
 // Usage: node tests/hostile.mjs [path to hellbender.exe]
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { launch, serve, sleep, step, until } from './driver.mjs'
 
 const { base, close } = await serve((request, response) => response.end(request.url === '/spam'
@@ -33,6 +34,13 @@ try {
     const before = await tabs()
     await page.run(`void open('/wanted')`)
     await until('tab', async () => (await tabs()) === before + 1)
+  })
+
+  await check("the engine's own protection stays on", async () => {
+    const engine = execFileSync('powershell', ['-NoProfile', '-Command',
+      `(Get-CimInstance Win32_Process -Filter "ParentProcessId=${browser.pid}").CommandLine`]).toString()
+    assert.match(engine, /--disable-features=msWebOOUI/) // the right process
+    assert.doesNotMatch(engine, /SmartScreen|no-user-gesture-required/)
   })
 
   await check('nothing replaces the tab strip', async () => {
