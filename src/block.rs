@@ -56,6 +56,10 @@ impl Blocker {
         host(page).is_none_or(|host| !self.allowed.borrow().contains(&host))
     }
 
+    pub fn allowed(&self) -> Vec<String> {
+        self.allowed.borrow().iter().cloned().collect()
+    }
+
     pub fn toggle(&self, page: &str) -> Result<(), Box<dyn Error>> {
         let Some(host) = host(page) else { return Ok(()) };
         let mut allowed = self.allowed.borrow_mut();

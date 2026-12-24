@@ -30,6 +30,43 @@ pub fn is_network_file(url: &str) -> bool {
         .is_ok_and(|url| url.scheme() == "file" && (url.host().is_some() || url.to_file_path().is_err()))
 }
 
+/// The same address without the codes that only tell sites where a visitor came from,
+/// or `None` if it has none. The rest stays exactly as it was.
+pub fn without_tracking(url: &str) -> Option<String> {
+    const CODES: [&str; 18] = [
+        "fbclid",
+        "gclid",
+        "dclid",
+        "gbraid",
+        "wbraid",
+        "msclkid",
+        "yclid",
+        "twclid",
+        "ttclid",
+        "igshid",
+        "srsltid",
+        "mc_eid",
+        "mkt_tok",
+        "vero_id",
+        "oly_enc_id",
+        "oly_anon_id",
+        "_hsenc",
+        "_hsmi",
+    ];
+    let (address, fragment) = url.split_at(url.find('#').unwrap_or(url.len()));
+    let (page, query) = address.split_once('?')?;
+    let is_code = |part: &&str| {
+        let name = part.split('=').next().unwrap_or_default();
+        name.starts_with("utm_") || CODES.contains(&name)
+    };
+    let kept: Vec<&str> = query.split('&').filter(|part| !is_code(part)).collect();
+    if kept.len() == query.split('&').count() {
+        return None;
+    }
+    let mark = if kept.is_empty() { "" } else { "?" };
+    Some(format!("{page}{mark}{}{fragment}", kept.join("&")))
+}
+
 fn as_address(input: &str) -> Option<String> {
     if input.contains(char::is_whitespace) {
         return None;
@@ -134,5 +171,23 @@ mod tests {
     #[test]
     fn blank_input_does_nothing() {
         assert_eq!(resolve("  ", Search::Google), None);
+    }
+
+    #[test]
+    fn tracking_codes_go_and_the_rest_stays() {
+        let clean = |url| without_tracking(url).unwrap();
+        assert_eq!(
+            clean("https://a.hu/x?utm_source=b&id=1%20&&q&fbclid=c#utm_d=1"),
+            "https://a.hu/x?id=1%20&&q#utm_d=1"
+        );
+        assert_eq!(clean("https://a.hu/?gclid=1"), "https://a.hu/");
+        for url in [
+            "https://a.hu/",
+            "https://a.hu/?q=utm_source",
+            "https://a.hu/#?fbclid=1",
+            "https://a.hu/?my_gclid=1",
+        ] {
+            assert_eq!(without_tracking(url), None, "{url}");
+        }
     }
 }

@@ -39,7 +39,7 @@ Mindennapi kényelem:
 Safari-szerű kinézet és működés (a motor marad WebView2):
 
 25. ~~Letisztult felső sáv, rövid cím középen, „…” menü~~ ✔
-26. Erősebb adatvédelem: más webhelyek sütijei, követőkódok a linkekben
+26. ~~Erősebb adatvédelem: más webhelyek sütijei, követőkódok a linkekben~~ ✔ (a sütitiltás nem dokumentált beállítás, a `tests/privacy.mjs` figyeli)
 27. Olvasólista
 28. Lapáttekintés
 29. Lapcsoportok

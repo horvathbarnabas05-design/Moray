@@ -13,7 +13,7 @@ const page = async browser => browser.connect(await until('page', async () =>
 const dark = tab => tab.run(`matchMedia('(prefers-color-scheme: dark)').matches`)
 const pick = (ui, id, value) =>
   ui.run(`$('${id}').value = '${value}'; $('${id}').dispatchEvent(new Event('change', { bubbles: true }))`)
-const values = ui => ui.run(`['search', 'theme', 'sleep'].map(id => $(id).value).join()`)
+const values = ui => ui.run(`['search', 'theme', 'sleep', 'block_cookies'].map(id => $(id).value).join()`)
 
 let browser = await start()
 try {
@@ -22,7 +22,7 @@ try {
   await until('strip', () => ui.run(`!!document.querySelector('.tab')`))
   await ui.run(`send('toggle_settings')`)
   await until('open', () => ui.run(`!$('settings').hidden`))
-  assert.equal(await values(ui), 'google,auto,5')
+  assert.equal(await values(ui), 'google,auto,5,true')
   await ui.run(`send('passwords', { action: 'toggle' })`)
   await until('swapped', () => ui.run(`$('settings').hidden && !$('passwords').hidden`))
   await ui.run(`send('toggle_settings')`)
@@ -35,11 +35,14 @@ try {
   }
   step('the theme reaches the strip and the page')
 
-  await pick(ui, 'search', 'duckduckgo')
-  await pick(ui, 'sleep', '0')
+  for (const [id, value] of [['search', 'duckduckgo'], ['sleep', '0']]) {
+    await pick(ui, id, value)
+    await sleep(300) // the answer sets every choice again
+  }
+  await pick(ui, 'block_cookies', 'false')
   await until('saved', () => {
-    const { search, theme, sleep } = JSON.parse(readFileSync(join(profile, 'settings.json')))
-    return search === 'duckduckgo' && theme === 'dark' && sleep === 0
+    const { search, theme, sleep, block_cookies } = JSON.parse(readFileSync(join(profile, 'settings.json')))
+    return search === 'duckduckgo' && theme === 'dark' && sleep === 0 && !block_cookies
   })
   if (process.argv[3]) execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
     join(process.argv[3], 'shot.ps1'), browser.pid, join(process.argv[3], 'settings.png')])
@@ -51,7 +54,7 @@ try {
   await until('strip', () => browser.ui.run(`!!document.querySelector('.tab')`))
   await browser.ui.run(`send('toggle_settings')`)
   await until('open', () => browser.ui.run(`!$('settings').hidden`))
-  assert.equal(await values(browser.ui), 'duckduckgo,dark,0')
+  assert.equal(await values(browser.ui), 'duckduckgo,dark,0,false')
   step('everything is remembered after a restart')
 } finally {
   await browser.stop()

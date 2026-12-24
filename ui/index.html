@@ -254,6 +254,11 @@
     <option value="60">1 óra után</option>
     <option value="0">soha</option>
   </select>
+  <label for="block_cookies">Más webhelyek sütijei</label>
+  <select id="block_cookies" title="A következő indításkor lép életbe. Ha egy oldalon emiatt nem megy a belépés, ott elég a pajzsot kikapcsolni.">
+    <option value="true">tiltva</option>
+    <option value="false">engedve</option>
+  </select>
 </div>
 <main>
   <div id="found" role="listbox" aria-label="Könyvjelzők és előzmények" hidden></div>
@@ -394,7 +399,7 @@
 
     const shield = $('shield')
     shield.setAttribute('aria-pressed', state.blocking)
-    shield.title = state.blocking ? 'Reklámszűrés bekapcsolva ezen az oldalon' : 'Reklámszűrés kikapcsolva ezen az oldalon'
+    shield.title = state.blocking ? 'Védelem bekapcsolva ezen az oldalon: reklámok, követők, más webhelyek sütijei' : 'Védelem kikapcsolva ezen az oldalon. Más webhelyek sütijeit a következő indítás után kapja meg.'
     shield.setAttribute('aria-label', shield.title)
     shield.disabled = !state.url
 
@@ -612,7 +617,7 @@
     send('menu', { right, bottom })
   }
   $('settings').onchange = () =>
-    send('settings', { search: $('search').value, theme: $('theme').value, sleep: Number($('sleep').value) })
+    send('settings', { search: $('search').value, theme: $('theme').value, sleep: Number($('sleep').value), block_cookies: $('block_cookies').value === 'true' })
 
   $('star').onclick = () => send('toggle_bookmark')
   $('shield').onclick = () => send('toggle_blocking')

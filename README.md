@@ -17,6 +17,7 @@ Könnyű böngésző Windowsra. A keret Rustban készült, az oldalakat a Window
 - **Elem elrejtése:** kattints egy zavaró dobozra, és azon az oldalon többé nem jelenik meg. Bármikor visszahozható.
 - **Olvasó nézet:** csak a cikk szövege és képei.
 - **Könyvjelzők és előzmények:** keresés a címsorból. A Chrome könyvjelzői egy gombbal átvehetők. Az előzmény 90 napig marad meg.
+- **Adatvédelem:** a megnyitott oldalba ágyazott más webhelyek nem kapnak és nem hagynak sütit, a linkekről pedig lekerülnek a követőkódok (`utm_…`, `fbclid`, `gclid` és társaik). A pajzs mindkettőt kikapcsolja az adott oldalon, a sütiket a következő indítástól.
 - **Privát ablak:** nem ment előzményt, a sütiket és a belépéseket bezáráskor elfelejti. A reklámszűrés ott is működik.
 - **Lapok visszaállítása** újraindítás vagy összeomlás után.
 - **Jelszavak:** belépés után felajánlja a mentést, kitöltés kattintásra, import és export a Chrome, az Edge és a Firefox CSV-formátumában.
@@ -90,6 +91,7 @@ Minden a gépeden marad, a `%LOCALAPPDATA%\Hellbender` mappában. A böngésző 
 - Az olvasó nézet a bekezdésekből találja meg a cikket, ezért szokatlan felépítésű oldalon kihagyhat részeket.
 - Az elrejtett elem újra megjelenhet, ha az oldal minden látogatáskor átnevezi a részeit.
 - Ha a YouTube változtat a reklámjain, a szűrést is frissíteni kell. A cikknek álcázott, fizetett tartalmat nem mindig rejti el.
+- A beágyazott webhelyek sütijeinek tiltását a WebView2 egy nem dokumentált beállítása végzi. Ha egy motorfrissítés megváltoztatja, a `node tests/privacy.mjs` jelzi.
 - A külön felugró ablakokban nincs reklámszűrés.
 
 ## Licenc

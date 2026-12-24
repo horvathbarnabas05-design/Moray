@@ -9,6 +9,7 @@
 mod address;
 mod block;
 mod chrome;
+mod cookies;
 mod default_browser;
 mod hide;
 mod install;
@@ -430,6 +431,10 @@ impl Browser {
         let sites = Sites::load(&data.join("sites.json"), !private);
         let settings_file = data.join("settings.json");
         let settings = Settings::load(&settings_file);
+        // Browsing goes on without it; the tests notice if the engine changes its settings file.
+        if let Err(error) = cookies::set(&data, settings.block_cookies, &blocker.allowed()) {
+            eprintln!("cookies of other sites: {error}");
+        }
         let mut context = WebContext::new(Some(data));
         let ipc = proxy.clone();
         let loaded = Cell::new(false);
@@ -1875,7 +1880,23 @@ fn attach_blocker(view: &WebView, blocker: Rc<Blocker>, main_url: Rc<RefCell<Str
         let kind = match context {
             COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT => {
                 if main_url.borrow().split('#').next() == url.split('#').next() {
-                    return Ok(()); // the user is going there: never block it
+                    // The user is going there: never block it.
+                    if blocker.is_on(&url)
+                        && let Some(clean) = address::without_tracking(&url)
+                    {
+                        let mut method = PWSTR::null();
+                        // SAFETY: as above; the header is a valid string for the call.
+                        unsafe {
+                            args.Request()?.Method(&mut method)?;
+                            if take_pwstr(method) == "GET" {
+                                let header = HSTRING::from(format!("Location: {clean}"));
+                                let response =
+                                    environment.CreateWebResourceResponse(None, 302, w!("Found"), &header)?;
+                                args.SetResponse(&response)?;
+                            }
+                        }
+                    }
+                    return Ok(());
                 }
                 "subdocument"
             }
