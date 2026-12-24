@@ -28,4 +28,12 @@ Biztonsági átnézés (2026-12-24):
 18. ~~A program csak a Windows saját DLL-jeit tölti be, és nem kell hozzá Visual C++ csomag~~ ✔
 19. ~~Cím nélküli ablak: logó, lapok és ablakgombok egy sorban~~ ✔
 
+Mindennapi kényelem:
+
+20. ~~Ctrl+1–9: ugrás az adott lapra~~ ✔
+21. ~~Nagyítás megjegyzése oldalanként~~ ✔
+22. ~~Lapmenü: megkettőzés, a többi és a jobbra lévő lapok bezárása~~ ✔
+23. ~~Belépés után felajánlja a jelszó mentését~~ ✔ (sikertelen belépés után is felajánlhatja, ha az oldal közben újratölt)
+24. Titkosított kapcsolat előnyben: a motor magától a `https` változatot nyitja meg, ha van. Kódot nem igényelt.
+
 Nyitott: nincs digitális aláírás. Egy megnyitott helyi HTML-fájl képei és keretei hálózati megosztásra mutathatnak, ezt nem vizsgáltuk.

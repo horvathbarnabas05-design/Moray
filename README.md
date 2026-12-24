@@ -11,13 +11,14 @@ Könnyű böngésző Windowsra. A keret Rustban készült, az oldalakat a Window
 - **Alvó fülek:** a háttérben lévő fül 5 perc után elalszik (állítható), 30 perc után elengedi a memóriát, és kattintásra újratölt. Nem alszik el, amiben hang szól vagy letöltés fut, és megmarad, amibe szöveget írtál. Ha kis méretre teszed az ablakot, a látható lap is elalszik, és visszanyitáskor ott folytatja, ahol abbahagyta.
 - **Reklámszűrés:** a Brave szűrőmotorja az EasyList, az EasyPrivacy és a hufilter listával. A YouTube videóreklámjait is kiveszi, és a görgetés közben betöltődő reklámhelyeket is elrejti. A pajzs gomb oldalanként kikapcsolja.
 - **Memórialista:** a processzort ábrázoló gomb megmutatja, melyik lap mennyi memóriát használ, és egy kattintással elaltatja, amelyik nem kell.
-- **Lapfülek:** oldalikonok, áthúzás egérrel, rögzítés (jobb gomb a fülön), és némítás a hangszóró ikonnal.
+- **Lapfülek:** oldalikonok, áthúzás egérrel, némítás a hangszóró ikonnal. Jobb gombbal a fülön: rögzítés, megkettőzés, a többi vagy a jobbra lévő lapok bezárása.
+- **Nagyítás:** minden oldal megjegyzi, mekkorára állítottad.
 - **Elem elrejtése:** kattints egy zavaró dobozra, és azon az oldalon többé nem jelenik meg. Bármikor visszahozható.
 - **Olvasó nézet:** csak a cikk szövege és képei.
 - **Könyvjelzők és előzmények:** keresés a címsorból. A Chrome könyvjelzői egy gombbal átvehetők. Az előzmény 90 napig marad meg.
 - **Privát ablak:** nem ment előzményt, a sütiket és a belépéseket bezáráskor elfelejti. A reklámszűrés ott is működik.
 - **Lapok visszaállítása** újraindítás vagy összeomlás után.
-- **Jelszavak:** mentés és kitöltés kattintásra, import és export a Chrome, az Edge és a Firefox CSV-formátumában.
+- **Jelszavak:** belépés után felajánlja a mentést, kitöltés kattintásra, import és export a Chrome, az Edge és a Firefox CSV-formátumában.
 - **Alapértelmezett böngésző** lehet: a címsor listájának alján vehető fel a Windows böngészőlistájára. Visszavonás: `hellbender.exe --unregister`.
 - **Kezdőlap:** az új lapon a könyvjelzők és a legutóbbi oldalak várnak.
 - **Beállítások:** a címsor jobb szélén lévő csúszkás gombbal kereső (Google, DuckDuckGo, Bing, Brave), világos vagy sötét téma és altatási idő választható.
@@ -29,6 +30,8 @@ Könnyű böngésző Windowsra. A keret Rustban készült, az oldalakat a Window
 | Ctrl+N | privát ablak |
 | Ctrl+Shift+T | bezárt lap visszahozása |
 | Ctrl+Tab, Ctrl+Shift+Tab | váltás a lapok között |
+| Ctrl+1–8, Ctrl+9 | ugrás az adott lapra, az utolsóra |
+| Ctrl++, Ctrl+-, Ctrl+0 | nagyítás, kicsinyítés, eredeti méret |
 | Ctrl+L | címsor |
 | Ctrl+D | könyvjelző |
 | Ctrl+F | keresés az oldalon |

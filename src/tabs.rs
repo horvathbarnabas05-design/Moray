@@ -54,6 +54,8 @@ pub struct Tab {
     pub pinned: bool,
     pub playing: bool,
     pub muted: bool,
+    /// When its current page began.
+    pub arrived: Option<Instant>,
 }
 
 impl Tab {
@@ -98,6 +100,7 @@ impl Tabs {
                 pinned: false,
                 playing: false,
                 muted: false,
+                arrived: None,
             },
         );
         self.active = Some(id);
@@ -117,6 +120,20 @@ impl Tabs {
         if self.index(id).is_some() {
             self.active = Some(id);
         }
+    }
+
+    /// Selects a tab by its place, counted from 1; 9 is always the last one.
+    pub fn activate_nth(&mut self, place: usize) {
+        let tab = if place == 9 { self.list.last() } else { self.list.get(place.saturating_sub(1)) };
+        if let Some(tab) = tab {
+            self.active = Some(tab.id);
+        }
+    }
+
+    /// The tabs besides `id` that may go together; pinned ones stay.
+    pub fn others(&self, id: TabId, only_right: bool) -> Vec<TabId> {
+        let from = if only_right { self.index(id).map_or(self.list.len(), |index| index + 1) } else { 0 };
+        self.list[from..].iter().filter(|tab| tab.id != id && !tab.pinned).map(|tab| tab.id).collect()
     }
 
     /// Moves a tab to `index`, or as near as the pinned tabs allow.
@@ -274,5 +291,26 @@ mod tests {
         assert_eq!(tab.next_step(after(99), limits), Step::Wait, "typed text is kept");
         tab.rest = Rest::Released;
         assert_eq!(tab.next_step(after(99), limits), Step::Wait);
+    }
+
+    #[test]
+    fn places_and_groups() {
+        let mut tabs = Tabs::default();
+        let ids: Vec<_> = (0..11).map(|_| tabs.open()).collect();
+        tabs.toggle_pin(ids[0]);
+        for (place, tab) in [(1, 0), (8, 7), (9, 10)] {
+            tabs.activate_nth(place);
+            assert_eq!(tabs.active, Some(ids[tab]));
+        }
+        assert_eq!(tabs.others(ids[8], true), ids[9..]);
+        assert_eq!(tabs.others(ids[8], false).len(), 9, "neither itself nor the pinned one");
+        tabs.close(ids[10]);
+        tabs.activate_nth(9);
+        assert_eq!(tabs.active, Some(ids[9]));
+        for id in &ids[3..] {
+            tabs.close(*id);
+        }
+        tabs.activate_nth(5);
+        assert_eq!(tabs.active, Some(ids[2]), "no such place, nothing changes");
     }
 }

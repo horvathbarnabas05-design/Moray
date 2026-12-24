@@ -104,6 +104,7 @@
   #notice { flex: 1; color: var(--dim) }
 
   #hint { flex: 1; color: var(--dim) }
+  #question { flex: 1; min-width: 160px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
   #memory { flex: none; max-height: 306px; overflow-y: auto; background: var(--face); border-top: 1px solid color-mix(in srgb, var(--text) 12%, transparent); box-sizing: border-box }
   #memory > div { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px }
   #memory .favicon { margin: 0 }
@@ -209,6 +210,12 @@
   <button id="all">Összes visszahozása</button>
 </div>
 <div id="memory" role="region" aria-label="Memóriahasználat" hidden></div>
+<div id="offer" class="extra" role="status" hidden>
+  <span id="question"></span>
+  <button id="keep">Mentés</button>
+  <button id="later">Most nem</button>
+  <button id="never">Ezen az oldalon soha</button>
+</div>
 <div id="settings" class="extra" hidden>
   <label for="search">Kereső</label>
   <select id="search">
@@ -404,6 +411,13 @@
     }
     $('chip').setAttribute('aria-expanded', state.memory)
 
+    $('offer').hidden = !state.offer
+    if (state.offer) {
+      const { site, username, known } = state.offer
+      $('question').textContent = known ? `Megváltozott a jelszó. Frissítsem? ${username || '(név nélkül)'} – ${site}`
+        : `Elmentsem a jelszót? ${username || '(név nélkül)'} – ${site}`
+    }
+
     const bar = state.passwords
     $('passwords').hidden = !bar
     $('key').setAttribute('aria-expanded', Boolean(bar))
@@ -555,6 +569,9 @@
   }
   const passwords = (action, rest) => send('passwords', { action, ...rest })
   $('key').onclick = () => passwords('toggle')
+  $('keep').onclick = () => send('offer', { answer: 'save' })
+  $('later').onclick = () => send('offer', { answer: 'not_now' })
+  $('never').onclick = () => send('offer', { answer: 'never' })
   for (const id of ['save', 'import', 'export']) $(id).onclick = () => passwords(id)
 
   for (const [id, command] of Object.entries({ chip: 'toggle_memory', hide: 'toggle_hiding', pick: 'pick_element', reader: 'toggle_reader', update: 'show_update' }))

@@ -16,6 +16,7 @@ mod instance;
 mod memory;
 mod passwords;
 mod settings;
+mod sites;
 mod store;
 mod tabs;
 mod update;
@@ -39,6 +40,7 @@ use passwords::Login;
 
 use serde::{Deserialize, Serialize};
 use settings::{Settings, Theme};
+use sites::{Sites, same_zoom};
 use store::{Page, SavedTab, Store};
 use tabs::{Rest, Step, Tab, TabId, Tabs};
 use tao::{
@@ -67,7 +69,8 @@ use webview2_com::{
         ICoreWebView2DownloadOperation, ICoreWebView2Environment, ICoreWebView2Environment15,
     },
     NewWindowRequestedEventHandler, SourceChangedEventHandler, TrySuspendCompletedHandler,
-    WebMessageReceivedEventHandler, WebResourceRequestedEventHandler, take_pwstr,
+    WebMessageReceivedEventHandler, WebResourceRequestedEventHandler, ZoomFactorChangedEventHandler,
+    take_pwstr,
 };
 use windows::{
     Win32::Foundation::HWND,
@@ -82,9 +85,9 @@ use windows::{
         WindowsAndMessaging::{
             ASFW_ANY, AllowSetForegroundWindow, AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos,
             HWND_TOP, IDRETRY, IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION,
-            MB_ICONWARNING, MB_RETRYCANCEL, MB_YESNO, MESSAGEBOX_RESULT, MESSAGEBOX_STYLE, MF_SEPARATOR,
-            MF_STRING, MessageBoxW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow,
-            SetWindowPos, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu,
+            MB_ICONWARNING, MB_RETRYCANCEL, MB_YESNO, MESSAGEBOX_RESULT, MESSAGEBOX_STYLE, MF_GRAYED,
+            MF_SEPARATOR, MF_STRING, MessageBoxW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            SetForegroundWindow, SetWindowPos, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu,
         },
     },
     core::{BOOL, HSTRING, Interface, PWSTR, w},
@@ -131,7 +134,8 @@ enum UserEvent {
     OpenLink(String),
     Title(TabId, String),
     Loading(TabId, bool),
-    SourceChanged(TabId),
+    /// Whether it is a new page, not just a new address for the old one.
+    SourceChanged(TabId, bool),
     Fullscreen(TabId, bool),
     /// The page address when the user asked to save, and what `login.js` found.
     LoginRead(String, String),
@@ -150,7 +154,9 @@ enum UserEvent {
     /// The number of a version newer than this one.
     Update(String),
     /// Classes and ids on a loaded page, or what `picker.js` found, as JSON.
-    PageNames(TabId, String),
+    /// The tab, the address of the page that spoke, and what it said.
+    PageNames(TabId, String, String),
+    Zoomed(TabId, String, f64),
 }
 
 /// Messages from our own tab strip. Web pages have no way to send these.
@@ -186,6 +192,9 @@ enum UiCommand {
     Forward,
     Reload,
     Passwords(PasswordCommand),
+    Offer {
+        answer: OfferAnswer,
+    },
     ToggleBlocking,
     ToggleBookmark,
     Find,
@@ -232,6 +241,7 @@ enum ExtraBar {
     Settings,
     Memory,
     Hiding,
+    Offer,
 }
 
 #[derive(Debug, Deserialize)]
@@ -245,15 +255,29 @@ enum PasswordCommand {
     Import,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum OfferAnswer {
+    Save,
+    NotNow,
+    Never,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Shortcut {
     NewTab,
     ReopenTab,
     PrivateWindow,
     CloseTab,
+    /// To 100%; the engine's own Ctrl+0 goes back to what we set.
+    ResetZoom,
+    /// 1 to 8 by place, 9 for the last one.
+    Tab(u8),
     FocusAddress,
     Bookmark,
-    Cycle { forward: bool },
+    Cycle {
+        forward: bool,
+    },
 }
 
 #[derive(Serialize)]
@@ -265,6 +289,7 @@ struct UiState<'a> {
     can_back: bool,
     can_forward: bool,
     passwords: Option<PasswordBar<'a>>,
+    offer: Option<UiOffer<'a>>,
     settings: Option<Settings>,
     memory: bool,
     hiding: Option<HidingBar>,
@@ -306,6 +331,15 @@ struct PasswordBar<'a> {
     notice: &'a str,
 }
 
+/// A login that was just used and is not stored like this.
+#[derive(Serialize)]
+struct UiOffer<'a> {
+    site: &'a str,
+    username: &'a str,
+    /// The user is known here, only the password is new.
+    known: bool,
+}
+
 #[derive(Serialize)]
 struct UiTab<'a> {
     id: TabId,
@@ -344,6 +378,9 @@ struct Browser {
     picking: Option<TabId>,
     update: Option<String>,
     password_file: PathBuf,
+    /// The login the bar asks about, and whether the user is known there.
+    offer: Option<(Login, bool)>,
+    sites: Sites,
     extra_bar: Option<ExtraBar>,
     notice: String,
     store: Store,
@@ -384,6 +421,7 @@ impl Browser {
             update::watch(data.join("release.json"), move |version| post(&news, UserEvent::Update(version)));
         }
         let hidden = Hidden::load(&data.join("hidden.json"), !private);
+        let sites = Sites::load(&data.join("sites.json"), !private);
         let settings_file = data.join("settings.json");
         let settings = Settings::load(&settings_file);
         let mut context = WebContext::new(Some(data));
@@ -432,6 +470,8 @@ impl Browser {
             picking: None,
             update: None,
             password_file,
+            offer: None,
+            sites,
             extra_bar: None,
             notice: String::new(),
             store,
@@ -458,6 +498,7 @@ impl Browser {
 
     fn toggle_bar(&mut self, bar: ExtraBar) -> Result<()> {
         self.extra_bar = if self.extra_bar == Some(bar) { None } else { Some(bar) };
+        self.offer = None;
         self.stop_picking()?;
         self.layout()
     }
@@ -522,6 +563,12 @@ impl Browser {
         let (title, load) = (self.proxy.clone(), self.proxy.clone());
         let main_url = Rc::new(RefCell::new(String::new()));
         let navigating = main_url.clone();
+        // Nothing is offered in a private window.
+        let offer_script = if self.private {
+            String::new()
+        } else {
+            include_str!("../ui/offer.js").replace("LOGIN", include_str!("../ui/login.js").trim_end())
+        };
         let view = WebViewBuilder::new()
             .with_navigation_handler(move |url| {
                 let allowed = !address::is_network_file(&url); // a local page can link to one
@@ -534,6 +581,7 @@ impl Browser {
             .with_incognito(self.private)
             .with_initialization_script(include_str!("../ui/typed.js"))
             .with_initialization_script(include_str!("../ui/names.js"))
+            .with_initialization_script(offer_script)
             .with_visible(false)
             .with_focused(false)
             .with_hotkeys_zoom(true)
@@ -546,6 +594,7 @@ impl Browser {
         attach_shortcuts(&view, &self.proxy)?;
         attach_page_events(&view, id, &self.proxy)?;
         attach_page_names(&view, id, &self.proxy)?;
+        attach_zoom(&view, id, &self.proxy)?;
         attach_icon_and_sound(&view, id, &self.proxy)?;
         if self.tabs.get(id).is_some_and(|tab| tab.muted) {
             set_muted(&view, true)?;
@@ -555,6 +604,7 @@ impl Browser {
         attach_blocker(&view, self.blocker.clone(), main_url)?;
         self.youtube_scripts.borrow_mut().remove(&id); // of an earlier view of this tab
         self.set_youtube_script(id, &view)?;
+        self.apply_zoom(&view, url)?;
         view.load_url(url)?; // last, so the blocker sees the very first request
         Ok(view)
     }
@@ -597,6 +647,7 @@ impl Browser {
             UserEvent::Ui(UiCommand::Passwords(command)) => {
                 self.notice = self.password_command(command).unwrap_or_else(|error| format!("Hiba: {error}"));
             }
+            UserEvent::Ui(UiCommand::Offer { answer }) => self.answer_offer(answer)?,
             UserEvent::LoginRead(url, found) => {
                 self.notice = self.save_login(url, &found).unwrap_or_else(|error| format!("Hiba: {error}"));
             }
@@ -662,7 +713,29 @@ impl Browser {
                 }
             }
             // Any page could send this while the user picks, but it only ever changes that page's site.
-            UserEvent::PageNames(id, text) if self.picking == Some(id) && text.starts_with('"') => {
+            UserEvent::PageNames(id, source, text) if text.starts_with('{') => {
+                self.offer_login(id, &source, &text)?;
+            }
+            UserEvent::Zoomed(id, page, zoom) => {
+                if let (Some(tab), Some(view)) = (self.tabs.get(id), self.views.get(&id))
+                    && tab.url == page
+                    && !same_zoom(self.sites.zoom(&page), zoom)
+                {
+                    // On a new page the engine goes back to the last size that we changed, and
+                    // reports it like a choice of the user. Nobody zooms that soon.
+                    if tab.arrived.is_some_and(|at| at.elapsed() < Duration::from_millis(300)) {
+                        self.apply_zoom(view, &page)?;
+                    } else if same_zoom(zoom_of(view)?, zoom) {
+                        self.sites.set_zoom(&page, zoom)?;
+                        for (other, view) in &self.views {
+                            if *other != id {
+                                self.apply_zoom(view, &view.url()?)?;
+                            }
+                        }
+                    }
+                }
+            }
+            UserEvent::PageNames(id, _, text) if self.picking == Some(id) && text.starts_with('"') => {
                 self.picking = None;
                 if let Some(view) = self.views.get(&id) {
                     let page = view.url()?;
@@ -670,7 +743,7 @@ impl Browser {
                     self.apply_hidden(&page)?;
                 }
             }
-            UserEvent::PageNames(id, names) => {
+            UserEvent::PageNames(id, _, names) => {
                 // A page can send anything here, but the answer is only ever CSS for that page.
                 if let (Some(view), Ok((classes, ids))) =
                     (self.views.get(&id), serde_json::from_str::<(Vec<String>, Vec<String>)>(&names))
@@ -706,12 +779,16 @@ impl Browser {
             UserEvent::Ui(UiCommand::MoveTab { id, index }) => self.tabs.move_to(id, index),
             UserEvent::Ui(UiCommand::ToggleMute { id }) => self.toggle_mute(id)?,
             UserEvent::Ui(UiCommand::TabMenu { id }) => self.tab_menu(id)?,
-            UserEvent::SourceChanged(id) => {
+            UserEvent::SourceChanged(id, new_page) => {
                 if let (Some(view), Some(tab)) = (self.views.get(&id), self.tabs.get_mut(id)) {
                     tab.url = view.url()?;
+                    if new_page {
+                        tab.arrived = Some(Instant::now());
+                    }
                     if !self.private {
                         log(self.store.visit(&tab.url));
                     }
+                    self.apply_zoom(view, &view.url()?)?;
                 }
             }
             UserEvent::Ui(UiCommand::ToggleBookmark) | UserEvent::Shortcut(Shortcut::Bookmark) => {
@@ -775,10 +852,10 @@ impl Browser {
             UserEvent::Ui(UiCommand::PrivateWindow) | UserEvent::Shortcut(Shortcut::PrivateWindow) => {
                 std::process::Command::new(std::env::current_exe()?).arg(PRIVATE).spawn()?;
             }
-            UserEvent::Ui(UiCommand::Close { id }) => self.close_tab(id)?,
+            UserEvent::Ui(UiCommand::Close { id }) => self.close_tabs(&[id])?,
             UserEvent::Shortcut(Shortcut::CloseTab) => {
                 if let Some(id) = self.tabs.active().map(|tab| tab.id) {
-                    self.close_tab(id)?;
+                    self.close_tabs(&[id])?;
                 }
             }
             UserEvent::Ui(UiCommand::Activate { id }) => {
@@ -788,6 +865,14 @@ impl Browser {
             }
             UserEvent::Shortcut(Shortcut::Cycle { forward }) => {
                 self.tabs.cycle(forward);
+                self.sync()?;
+                self.focus_page()?;
+            }
+            UserEvent::Shortcut(Shortcut::ResetZoom) => {
+                self.active_view().map_or(Ok(()), |view| view.zoom(1.0))?;
+            }
+            UserEvent::Shortcut(Shortcut::Tab(place)) => {
+                self.tabs.activate_nth(place.into());
                 self.sync()?;
                 self.focus_page()?;
             }
@@ -831,17 +916,26 @@ impl Browser {
     fn tab_menu(&mut self, id: TabId) -> Result<()> {
         const PIN: usize = 1;
         const MUTE: usize = 2;
-        const CLOSE: usize = 3;
+        const DUPLICATE: usize = 3;
+        const CLOSE: usize = 4;
+        const CLOSE_OTHERS: usize = 5;
+        const CLOSE_RIGHT: usize = 6;
+        let (others, right) = (self.tabs.others(id, false), self.tabs.others(id, true));
+        let enabled = |ids: &[TabId]| if ids.is_empty() { MF_GRAYED } else { MF_STRING };
         let Some(tab) = self.tabs.get(id) else { return Ok(()) };
         let pin = if tab.pinned { w!("&Rögzítés feloldása") } else { w!("&Rögzítés") };
+        let url = tab.url.clone();
         let mute = if tab.muted { w!("&Hang bekapcsolása") } else { w!("&Némítás") };
         // SAFETY: the menu lives until `DestroyMenu`, the texts are static, the window is ours.
         let chosen = unsafe {
             let menu = CreatePopupMenu()?;
             AppendMenuW(menu, MF_STRING, PIN, pin)?;
             AppendMenuW(menu, MF_STRING, MUTE, mute)?;
+            AppendMenuW(menu, MF_STRING, DUPLICATE, w!("Lap &megkettőzése"))?;
             AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
             AppendMenuW(menu, MF_STRING, CLOSE, w!("Lap &bezárása"))?;
+            AppendMenuW(menu, enabled(&others), CLOSE_OTHERS, w!("&Többi lap bezárása"))?;
+            AppendMenuW(menu, enabled(&right), CLOSE_RIGHT, w!("&Jobbra lévő lapok bezárása"))?;
             let mut at = POINT::default();
             GetCursorPos(&mut at)?;
             // Windows only keeps a menu open for the window in front.
@@ -854,7 +948,13 @@ impl Browser {
         match chosen {
             PIN => self.tabs.toggle_pin(id),
             MUTE => self.toggle_mute(id)?,
-            CLOSE => self.close_tab(id)?,
+            DUPLICATE => {
+                self.tabs.activate(id); // a new tab opens next to the active one
+                self.open_tab(&url)?;
+            }
+            CLOSE => self.close_tabs(&[id])?,
+            CLOSE_OTHERS => self.close_tabs(&others)?,
+            CLOSE_RIGHT => self.close_tabs(&right)?,
             _ => {}
         }
         Ok(())
@@ -990,16 +1090,22 @@ impl Browser {
         Ok(Some(format!("{added} új könyvjelző. A címsorba gépelve keresheted őket.")))
     }
 
-    fn close_tab(&mut self, id: TabId) -> Result<()> {
-        if let Some(tab) = self.tabs.get_mut(id)
-            && tab.url != BLANK
-        {
-            self.closed.push(tab.url.clone());
+    fn close_tabs(&mut self, ids: &[TabId]) -> Result<()> {
+        for &id in ids {
+            if let Some(tab) = self.tabs.get(id)
+                && tab.url != BLANK
+            {
+                self.closed.push(tab.url.clone());
+            }
+            self.tabs.close(id);
         }
-        self.tabs.close(id);
         self.sync()?; // show the neighbour before the old page disappears
-        self.views.remove(&id);
+        self.views.retain(|id, _| !ids.contains(id));
         self.focus_page()
+    }
+
+    fn apply_zoom(&self, view: &WebView, page: &str) -> Result<()> {
+        Ok(view.zoom(self.sites.zoom(page))?)
     }
 
     /// Hides what the lists name for this site. General rules follow as `names.js` reports.
@@ -1086,14 +1192,62 @@ impl Browser {
         })
     }
 
+    /// Asks whether to keep a login that was just used, unless it is stored already.
+    fn offer_login(&mut self, id: TabId, page: &str, said: &str) -> Result<()> {
+        #[derive(Deserialize)]
+        struct Said {
+            login: (String, String),
+        }
+        // Any page can say this, but only about itself, and the user decides.
+        let Ok(Said { login: (mut username, password) }) = serde_json::from_str(said) else {
+            return Ok(()); // the error could quote a password
+        };
+        let site = passwords::site(page);
+        let shown = self.tabs.active().is_some_and(|tab| tab.id == id);
+        if self.private || !shown || password.is_empty() || username.len() + password.len() > 2000 {
+            return Ok(());
+        }
+        if !page.starts_with("http") || !self.sites.may_offer(&site) {
+            return Ok(());
+        }
+        let logins = passwords::load(&self.password_file)?;
+        let here: Vec<_> = logins.iter().filter(|login| passwords::site(&login.url) == site).collect();
+        // Some sites ask for the name on a page of its own.
+        if let ([only], true) = (here.as_slice(), username.is_empty()) {
+            username.clone_from(&only.username);
+        }
+        let known = here.iter().find(|login| login.username == username);
+        if known.is_some_and(|login| login.password == password) {
+            return Ok(());
+        }
+        let known = known.is_some();
+        self.extra_bar = Some(ExtraBar::Offer);
+        self.offer = Some((new_login(page, username, password)?, known));
+        self.stop_picking()?;
+        self.layout()
+    }
+
+    fn answer_offer(&mut self, answer: OfferAnswer) -> Result<()> {
+        let Some((login, _)) = self.offer.take() else { return Ok(()) };
+        self.extra_bar = None;
+        self.layout()?;
+        match answer {
+            OfferAnswer::Save => {
+                if let Err(error) = passwords::save(&self.password_file, login) {
+                    self.inform(&format!("A jelszót nem tudtam elmenteni.\n\n{error}"));
+                }
+            }
+            OfferAnswer::NotNow => {}
+            OfferAnswer::Never => self.sites.never_offer(login.url)?,
+        }
+        Ok(())
+    }
+
     fn save_login(&self, url: String, found: &str) -> Result<String> {
         let Some((username, password)) = serde_json::from_str::<Option<(String, String)>>(found)? else {
             return Ok("Nem találtam kitöltött jelszómezőt ezen az oldalon.".into());
         };
-        let name = url::Url::parse(&url)?.host_str().unwrap_or_default().to_owned();
-        // The address can hold one-time tokens, so keep only the site.
-        let url = passwords::site(&url);
-        passwords::save(&self.password_file, Login { name, url, username, password, note: String::new() })?;
+        passwords::save(&self.password_file, new_login(&url, username, password)?)?;
         Ok("Jelszó mentve.".into())
     }
 
@@ -1260,6 +1414,11 @@ impl Browser {
         let state = UiState {
             start: if self.start { Some(self.start_page()?) } else { None },
             passwords,
+            offer: self.offer.as_ref().map(|(login, known)| UiOffer {
+                site: &login.name,
+                username: &login.username,
+                known: *known,
+            }),
             settings: (self.extra_bar == Some(ExtraBar::Settings)).then_some(self.settings),
             memory: self.extra_bar == Some(ExtraBar::Memory),
             hiding: (self.extra_bar == Some(ExtraBar::Hiding))
@@ -1378,6 +1537,12 @@ impl Browser {
 }
 
 /// `login` fills the page's form; without it the script reads the form.
+fn new_login(page: &str, username: String, password: String) -> Result<Login> {
+    let name = url::Url::parse(page)?.host_str().unwrap_or_default().to_owned();
+    // The address can hold one-time tokens, so keep only the site.
+    Ok(Login { name, url: passwords::site(page), username, password, note: String::new() })
+}
+
 fn login_script(site: &str, login: Option<&Login>) -> Result<String> {
     let fill = login.map(|login| (&login.username, &login.password));
     let (site, fill) = (serde_json::to_string(site)?, serde_json::to_string(&fill)?);
@@ -1457,6 +1622,8 @@ fn shortcut_with_ctrl(key: u32, shift: bool) -> Option<Shortcut> {
         b'W' if !shift => Some(Shortcut::CloseTab),
         b'D' if !shift => Some(Shortcut::Bookmark),
         b'L' if !shift => Some(Shortcut::FocusAddress),
+        b'0' if !shift => Some(Shortcut::ResetZoom),
+        digit @ b'1'..=b'9' if !shift => Some(Shortcut::Tab(digit - b'0')),
         key if u16::from(key) == VK_TAB.0 => Some(Shortcut::Cycle { forward: !shift }),
         _ => None,
     }
@@ -1466,8 +1633,13 @@ fn attach_page_events(view: &WebView, id: TabId, proxy: &EventLoopProxy<UserEven
     let webview = view.webview();
     let source = proxy.clone();
     // Also fires when a page changes its address without loading, as YouTube does.
-    let source_changed = SourceChangedEventHandler::create(Box::new(move |_, _| {
-        post(&source, UserEvent::SourceChanged(id));
+    let source_changed = SourceChangedEventHandler::create(Box::new(move |_, args| {
+        let mut new_page = BOOL::default();
+        if let Some(args) = args {
+            // SAFETY: the out-pointer is a valid local; `args` lives for this call.
+            unsafe { args.IsNewDocument(&mut new_page)? };
+        }
+        post(&source, UserEvent::SourceChanged(id, new_page.as_bool()));
         Ok(())
     }));
     let screen = proxy.clone();
@@ -1518,18 +1690,39 @@ fn attach_new_windows(view: &WebView, proxy: &EventLoopProxy<UserEvent>) -> Resu
     Ok(())
 }
 
-/// Listens to `names.js`. This is not the command channel of our own tab strip.
+/// Tells when the user zooms, with the page it happened on.
+fn attach_zoom(view: &WebView, id: TabId, proxy: &EventLoopProxy<UserEvent>) -> Result<()> {
+    let proxy = proxy.clone();
+    let handler = ZoomFactorChangedEventHandler::create(Box::new(move |sender, _| {
+        let Some(sender) = sender else { return Ok(()) };
+        let (mut zoom, mut page) = (0.0, PWSTR::null());
+        // SAFETY: the out-pointers are valid locals; `take_pwstr` frees the string once.
+        let page = unsafe {
+            sender.ZoomFactor(&mut zoom)?;
+            sender.CoreWebView2()?.Source(&mut page)?;
+            take_pwstr(page)
+        };
+        post(&proxy, UserEvent::Zoomed(id, page, zoom));
+        Ok(())
+    }));
+    // SAFETY: the controller is live and we are on its thread.
+    unsafe { view.controller().add_ZoomFactorChanged(&handler, &mut 0)? };
+    Ok(())
+}
+
+/// Listens to `names.js` and `offer.js`. This is not the command channel of our own tab strip.
 fn attach_page_names(view: &WebView, id: TabId, proxy: &EventLoopProxy<UserEvent>) -> Result<()> {
     let proxy = proxy.clone();
     let handler = WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
         let Some(args) = args else { return Ok(()) };
-        let mut names = PWSTR::null();
+        let (mut names, mut source) = (PWSTR::null(), PWSTR::null());
         // SAFETY: the out-pointer is a valid local; `take_pwstr` frees the string once.
-        let names = unsafe {
+        let (source, names) = unsafe {
+            args.Source(&mut source)?;
             args.WebMessageAsJson(&mut names)?;
-            take_pwstr(names)
+            (take_pwstr(source), take_pwstr(names))
         };
-        post(&proxy, UserEvent::PageNames(id, names));
+        post(&proxy, UserEvent::PageNames(id, source, names));
         Ok(())
     }));
     // SAFETY: the webview is live and we are on its thread.
@@ -1586,6 +1779,13 @@ fn data_address(png: &IStream) -> Option<String> {
         }
     }
     (!bytes.is_empty()).then(|| format!("data:image/png;base64,{}", BASE64_STANDARD.encode(bytes)))
+}
+
+fn zoom_of(view: &WebView) -> Result<f64> {
+    let mut zoom = 1.0;
+    // SAFETY: the out-pointer is a valid local, and the controller is live on its thread.
+    unsafe { view.controller().ZoomFactor(&mut zoom)? };
+    Ok(zoom)
 }
 
 fn set_muted(view: &WebView, muted: bool) -> Result<()> {
@@ -1824,5 +2024,7 @@ mod tests {
         assert_eq!(key(b'L', false), Some(Shortcut::FocusAddress));
         assert_eq!(shortcut_with_ctrl(VK_TAB.0.into(), true), Some(Shortcut::Cycle { forward: false }));
         assert_eq!(key(b'F', false), None, "left to the engine");
+        assert_eq!((key(b'9', false), key(b'9', true)), (Some(Shortcut::Tab(9)), None));
+        assert_eq!(key(b'0', false), Some(Shortcut::ResetZoom));
     }
 }
