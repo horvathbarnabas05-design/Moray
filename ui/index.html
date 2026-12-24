@@ -75,6 +75,8 @@
   #bar button[aria-expanded=true] { background: color-mix(in srgb, currentColor 14%, transparent) }
   #address { flex: 1; min-width: 0; height: 32px; margin: 0 4px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 9px;
     background: var(--field); color: inherit; font: inherit; font-size: 14px }
+  #insecure { flex: none; margin-left: 4px; padding: 0 8px; border-radius: 6px; background: #b3261e; color: #fff; font-size: 12px; line-height: 24px; white-space: nowrap }
+  #insecure[hidden] { display: none }
   #address::placeholder { color: var(--dim) }
   #star[aria-pressed=true] { color: var(--accent) }
   #star[aria-pressed=true] svg { fill: currentColor }
@@ -158,6 +160,7 @@
   <button type="button" id="back" title="Vissza (Alt+←)" aria-label="Vissza"><svg aria-hidden="true"><use href="#i-back"/></svg></button>
   <button type="button" id="forward" title="Előre (Alt+→)" aria-label="Előre"><svg aria-hidden="true"><use href="#i-forward"/></svg></button>
   <button type="button" id="reload" title="Újratöltés (F5)" aria-label="Újratöltés"><svg aria-hidden="true"><use href="#i-reload"/></svg></button>
+  <span id="insecure" title="Ez az oldal titkosítatlan: amit ide beírsz, azt mások elolvashatják útközben." hidden>Nem biztonságos</span>
   <input id="address" spellcheck="false" autocomplete="off" placeholder="Keresés vagy webcím"
     aria-label="Keresés vagy webcím" role="combobox" aria-controls="found" aria-expanded="false" aria-autocomplete="list">
   <button type="button" id="reader" title="Olvasó nézet" aria-label="Olvasó nézet"><svg aria-hidden="true"><use href="#i-reader"/></svg></button>
@@ -324,6 +327,7 @@
     active = state.active
     url = state.url
     if (!editing && address.value !== url) address.value = url
+    $('insecure').hidden = !/^http:\/\/(?!localhost[:/]|127\.|\[::1\])/.test(url)
     $('back').disabled = !state.canBack
     $('forward').disabled = !state.canForward
 

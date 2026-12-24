@@ -1,0 +1,8 @@
+[target.x86_64-pc-windows-msvc]
+rustflags = [
+    # Needs no Visual C++ package on the user's computer.
+    "-Ctarget-feature=+crt-static",
+    "-Ccontrol-flow-guard",
+    # Load Windows' own DLLs only, never one planted next to the setup file in Downloads.
+    "-Clink-arg=/DEPENDENTLOADFLAG:0x800",
+]

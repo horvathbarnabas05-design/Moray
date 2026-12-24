@@ -525,8 +525,11 @@ impl Browser {
         let navigating = main_url.clone();
         let view = WebViewBuilder::new()
             .with_navigation_handler(move |url| {
-                *navigating.borrow_mut() = url;
-                true
+                let allowed = !address::is_network_file(&url); // a local page can link to one
+                if allowed {
+                    *navigating.borrow_mut() = url;
+                }
+                allowed
             })
             .with_environment(self.environment.clone())
             .with_incognito(self.private)
@@ -1497,7 +1500,10 @@ fn attach_new_windows(view: &WebView, proxy: &EventLoopProxy<UserEvent>) -> Resu
             args.Uri(&mut url)?;
             take_pwstr(url)
         };
-        if clicked.as_bool() && !sized.as_bool() {
+        // The engine refuses these to pages, as they show any content without a site's
+        // name, but it would trust us.
+        let nameless = ["data:", "filesystem:"].iter().any(|scheme| url.starts_with(scheme));
+        if clicked.as_bool() && !sized.as_bool() && !nameless {
             post(&proxy, UserEvent::OpenTab(url));
         }
         // SAFETY: `args` lives for this call.

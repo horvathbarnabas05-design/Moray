@@ -23,12 +23,20 @@ pub fn resolve(input: &str, engine: Search) -> Option<String> {
     Some(as_address(input).unwrap_or_else(|| search(input, engine)))
 }
 
+/// Whether opening this address would make Windows log in to another computer,
+/// which hands that computer the user's name and password hash.
+pub fn is_network_file(url: &str) -> bool {
+    Url::parse(url)
+        .is_ok_and(|url| url.scheme() == "file" && (url.host().is_some() || url.to_file_path().is_err()))
+}
+
 fn as_address(input: &str) -> Option<String> {
     if input.contains(char::is_whitespace) {
         return None;
     }
     if let Ok(url) = Url::parse(input)
         && matches!(url.scheme(), "http" | "https" | "file" | "about")
+        && !is_network_file(input)
     {
         return Some(url.into());
     }
@@ -87,7 +95,17 @@ mod tests {
     #[test]
     fn local_files_open_but_network_paths_do_not() {
         check(r"C:\My pages\á.html", "file:///C:/My%20pages/%C3%A1.html");
-        for path in [r"\\server\share\a.html", "//server/share", r"\\?\UNC\server\a", "file.html/../.."] {
+        check("file:///C:/a.html", "file:///C:/a.html");
+        for path in [
+            r"\\server\share\a.html",
+            "//server/share",
+            r"\\?\UNC\server\a",
+            "file.html/../..",
+            "file://server/share/a.html",
+            r"file:\\server\share\a.html",
+            "file:////server/share/a.html",
+            "file:///%5C%5Cserver/share/a.html",
+        ] {
             assert!(!resolve(path, Search::Google).unwrap().starts_with("file:"), "{path}");
         }
     }

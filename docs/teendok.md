@@ -19,3 +19,12 @@ Fejlesztések:
 14. ~~Kis méretű ablakban az aktív lap is elalszik~~ ✔
 
 Sebességmérés: `node tests/speed.mjs start|tabs|requests|idle`. A mérés szerint nem érte meg: a kész szűrő lemezre mentése (65–80 ms háttérmunkát spórolna), a kérésszűrés gyorsítása (300 kérés 12,5 ms) és a felület frissítéseinek összevonása.
+
+Biztonsági átnézés (2026-12-24):
+
+15. ~~Kattintás nem nyithat cím nélküli (`data:`) lapot~~ ✔
+16. ~~Hálózati megosztás címe (`file://gép/…`) nem nyílik meg, mert elküldené a Windows-bejelentkezés adatait~~ ✔
+17. ~~„Nem biztonságos” jelzés a titkosítatlan oldalakon~~ ✔
+18. ~~A program csak a Windows saját DLL-jeit tölti be, és nem kell hozzá Visual C++ csomag~~ ✔
+
+Nyitott: nincs digitális aláírás. Egy megnyitott helyi HTML-fájl képei és keretei hálózati megosztásra mutathatnak, ezt nem vizsgáltuk.

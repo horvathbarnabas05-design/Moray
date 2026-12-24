@@ -78,7 +78,7 @@ A `tests` mappa többi próbája (`sleep`, `history`, `hostile`, `import`, `priv
 
 ## Hol vannak az adataid
 
-Minden a gépeden marad, a `%LOCALAPPDATA%\Hellbender` mappában. A böngésző magától a szűrőlistákat tölti le, és naponta megkérdezi a GitHubot, van-e új változat. A veszélyes oldalak ellen a Microsoft SmartScreen véd, ez a megnyitott címek egy részét ellenőrzésre elküldheti a Microsoftnak. A jelszavakat a Windows titkosítja a felhasználói fiókodhoz (DPAPI). Az előzmények és a könyvjelzők nincsenek titkosítva. Az exportált CSV-ben a jelszavak olvashatók, ezért használat után töröld.
+Minden a gépeden marad, a `%LOCALAPPDATA%\Hellbender` mappában. A böngésző magától a szűrőlistákat tölti le, és naponta megkérdezi a GitHubot, van-e új változat. A titkosítatlan oldalakat piros „Nem biztonságos” felirat jelzi. A veszélyes oldalak ellen a Microsoft SmartScreen véd, ez a megnyitott címek egy részét ellenőrzésre elküldheti a Microsoftnak. A jelszavakat a Windows titkosítja a felhasználói fiókodhoz (DPAPI). Az előzmények és a könyvjelzők nincsenek titkosítva. Az exportált CSV-ben a jelszavak olvashatók, ezért használat után töröld.
 
 ## Korlátok
 
