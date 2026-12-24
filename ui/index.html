@@ -249,6 +249,11 @@
     event.preventDefault()
     go(address.value)
   }
+  addEventListener('keydown', event => {
+    if (!event.ctrlKey || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'f') return
+    event.preventDefault()
+    send('find')
+  })
   send('ready')
 </script>
 </html>

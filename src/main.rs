@@ -39,7 +39,7 @@ use tao::{
 };
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, ContainsFullScreenElementChangedEventHandler,
-    DownloadStartingEventHandler,
+    DownloadStartingEventHandler, FindStartCompletedHandler,
     Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_DOWNLOAD_STATE, COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS, COREWEBVIEW2_KEY_EVENT_KIND,
         COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
@@ -50,7 +50,8 @@ use webview2_com::{
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
         COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, ICoreWebView2_3, ICoreWebView2_4,
-        ICoreWebView2_8, ICoreWebView2_22, ICoreWebView2DownloadOperation, ICoreWebView2Environment,
+        ICoreWebView2_8, ICoreWebView2_22, ICoreWebView2_28, ICoreWebView2DownloadOperation,
+        ICoreWebView2Environment, ICoreWebView2Environment15,
     },
     NewWindowRequestedEventHandler, SourceChangedEventHandler, TrySuspendCompletedHandler,
     WebResourceRequestedEventHandler, take_pwstr,
@@ -131,6 +132,7 @@ enum UiCommand {
     Passwords(PasswordCommand),
     ToggleBlocking,
     ToggleBookmark,
+    Find,
     /// Show the pages that match what is in the address bar.
     Suggest {
         text: String,
@@ -420,6 +422,7 @@ impl Browser {
                     self.store.toggle_bookmark(&tab.url, &tab.title)?;
                 }
             }
+            UserEvent::Ui(UiCommand::Find) => self.find_in_page()?,
             UserEvent::Ui(UiCommand::Suggest { text }) => self.suggest(&text)?,
             UserEvent::Ui(UiCommand::CloseSuggestions) => {
                 self.rows = 0;
@@ -470,6 +473,20 @@ impl Browser {
         }
         self.sync()?;
         Ok(self.tabs.active().is_some())
+    }
+
+    /// Opens the engine's own find bar. A focused page does this by itself on Ctrl+F;
+    /// the tab strip has to ask.
+    fn find_in_page(&self) -> Result<()> {
+        let Some(view) = self.active_view() else { return Ok(()) };
+        view.focus()?;
+        let started = FindStartCompletedHandler::create(Box::new(|result| result));
+        // SAFETY: `view` is alive and we are on its thread.
+        unsafe {
+            let options = view.environment().cast::<ICoreWebView2Environment15>()?.CreateFindOptions()?;
+            view.webview().cast::<ICoreWebView2_28>()?.Find()?.Start(&options, &started)?;
+        }
+        Ok(())
     }
 
     fn suggest(&mut self, text: &str) -> Result<()> {
