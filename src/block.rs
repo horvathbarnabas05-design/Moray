@@ -100,11 +100,11 @@ impl Blocker {
 }
 
 /// One rule per selector: a browser drops a whole rule if any selector in it is bad.
-fn css(selectors: impl IntoIterator<Item = String>) -> String {
+pub fn css(selectors: impl IntoIterator<Item = String>) -> String {
     selectors.into_iter().map(|selector| selector + "{display:none!important}").collect()
 }
 
-fn host(page: &str) -> Option<String> {
+pub fn host(page: &str) -> Option<String> {
     Url::parse(page).ok()?.host_str().map(str::to_owned)
 }
 
@@ -124,7 +124,7 @@ pub fn keep_updated(dir: PathBuf, ready: impl Fn(Engine) + Send + 'static) {
                 if is_fresh(&file) {
                     continue;
                 }
-                match download(url, &file) {
+                match download(url, &file, |bytes| bytes.starts_with(b"[Adblock")) {
                     Ok(()) => changed = true,
                     Err(error) => eprintln!("{name}: {error}"), // keep the old list, retry later
                 }
@@ -137,21 +137,24 @@ pub fn keep_updated(dir: PathBuf, ready: impl Fn(Engine) + Send + 'static) {
     });
 }
 
-fn is_fresh(file: &Path) -> bool {
+/// Downloaded within a day.
+pub fn is_fresh(file: &Path) -> bool {
     let modified = fs::metadata(file).and_then(|data| data.modified());
     modified.is_ok_and(|time| time.elapsed().is_ok_and(|age| age < MAX_AGE))
 }
 
-fn download(url: &str, file: &Path) -> Result<(), Box<dyn Error>> {
-    // Another window may be downloading the same list.
+/// Replaces `file` if what arrives is `valid`.
+pub fn download(url: &str, file: &Path, valid: impl Fn(&[u8]) -> bool) -> Result<(), Box<dyn Error>> {
+    // Another window may be downloading the same file.
     let temporary = file.with_extension(format!("{}.tmp", std::process::id()));
     // SAFETY: both strings are null-terminated and outlive this blocking call.
     unsafe {
         URLDownloadToFileW(None, &HSTRING::from(url), &HSTRING::from(temporary.as_path()), 0, None)?;
     }
-    // A Wi-Fi login page or error page must not replace a working list.
-    if !fs::read(&temporary)?.starts_with(b"[Adblock") {
-        return Err("not a filter list".into());
+    // A Wi-Fi login page or error page must not replace a working file.
+    if !valid(&fs::read(&temporary)?) {
+        fs::remove_file(&temporary)?;
+        return Err("not what was expected".into());
     }
     Ok(fs::rename(&temporary, file)?)
 }

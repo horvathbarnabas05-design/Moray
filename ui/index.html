@@ -67,7 +67,8 @@
   .close svg { width: 12px; height: 12px; stroke-width: 2.2 }
   .tab:not(.active):not(:hover) .close { opacity: .75 }
   #new { width: 32px; height: 30px; flex: none; padding: 0 }
-  #private { margin: auto 4px auto auto; padding: 4px 12px; border-radius: 10px; background: var(--mark); color: var(--river); font-weight: 600 }
+  #private, #update { flex: none; margin: auto 4px auto auto; padding: 4px 12px; border-radius: 10px; background: var(--mark); color: var(--river); font-weight: 600 }
+  #update:hover:enabled { background: color-mix(in srgb, #fff 25%, var(--mark)) }
 
   #bar { flex: none; display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 8px; background: var(--face) }
   #bar button { width: 34px; height: 32px; padding: 0 }
@@ -86,6 +87,18 @@
   .extra button:hover:enabled { background: color-mix(in srgb, currentColor 14%, var(--field)) }
   .extra select { margin-right: 12px; color: inherit; font: inherit }
   #notice { flex: 1; color: var(--dim) }
+
+  #hint { flex: 1; color: var(--dim) }
+  #memory { flex: none; max-height: 306px; overflow-y: auto; background: var(--face); border-top: 1px solid color-mix(in srgb, var(--text) 12%, transparent); box-sizing: border-box }
+  #memory > div { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px }
+  #memory .favicon { margin: 0 }
+  #memory .title { flex: 0 1 420px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+  #memory .bytes { flex: none; width: 76px; text-align: right; font-variant-numeric: tabular-nums }
+  #memory .note { color: var(--dim) }
+  #memory > :first-child { position: sticky; top: 0; z-index: 1; background: var(--face); font-weight: 600 }
+  #memory > :first-child .note { font-weight: 400 }
+  #memory button { height: 26px; padding: 0 10px; background: var(--field); border: 1px solid var(--edge) }
+  #memory button:hover { background: color-mix(in srgb, currentColor 14%, var(--field)) }
 
   main { flex: 1; min-height: 0; position: relative }
   #found { position: absolute; inset: 0 0 auto; z-index: 1; max-height: 306px; overflow-y: auto; background: var(--field);
@@ -128,6 +141,9 @@
   <symbol id="i-plus" viewBox="0 0 20 20"><path d="M10 4v12M4 10h12"/></symbol>
   <symbol id="i-sound" viewBox="0 0 20 20"><path d="M3 8v4h3l4 3.500v-11L6 8zM13 7.500a3.500 3.500 0 0 1 0 5M15 5a7 7 0 0 1 0 10"/></symbol>
   <symbol id="i-muted" viewBox="0 0 20 20"><path d="M3 8v4h3l4 3.500v-11L6 8zM13 8l4 4M17 8l-4 4"/></symbol>
+  <symbol id="i-reader" viewBox="0 0 20 20"><path d="M4 4.500h12M4 8.200h12M4 11.900h12M4 15.600h7"/></symbol>
+  <symbol id="i-hide" viewBox="0 0 20 20"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4M7.500 7.500l5 5M12.500 7.500l-5 5"/></symbol>
+  <symbol id="i-memory" viewBox="0 0 20 20"><rect x="5" y="5" width="10" height="10" rx="1.500"/><path d="M8 5V2.500M12 5V2.500M8 17.500V15M12 17.500V15M5 8H2.500M5 12H2.500M17.500 8H15M17.500 12H15"/></symbol>
   <symbol id="i-close" viewBox="0 0 12 12"><path d="m2 2 8 8M10 2l-8 8"/></symbol>
   <symbol id="i-off" viewBox="0 0 20 20"><path d="M10 2.500 16 4.700v4.500c0 3.900-2.500 6.800-6 8.300-3.500-1.500-6-4.400-6-8.300V4.700zM3 17 17 3"/></symbol>
   <symbol id="i-mark" viewBox="28 18 212 216"><path fill-rule="evenodd" d="M28 40L82 18V92C93 83 107 79 122 79C164 79 194 107 194 148L230 168.800C238 173.500 241 183 238 193L230 216C226 228 217 234 204 234H132C119 234 110 228 106 216L98 193C95 183 98 173.500 106 168.800L142 148C142 137 133 130 119 130C98 130 82 143 82 164V234H28Z M118 184L148 197C146 206 138 210 130 207C122 204 117 195 118 184Z M218 184L188 197C190 206 198 210 206 207C214 204 219 195 218 184Z"/></symbol>
@@ -135,6 +151,7 @@
 <div id="strip">
   <div id="tabs"></div>
   <button id="new" title="Új lap (Ctrl+T)&#10;Jobb gomb: bezárt lap visszahozása (Ctrl+Shift+T)" aria-label="Új lap"><svg aria-hidden="true"><use href="#i-plus"/></svg></button>
+  <button id="update" title="Megnyitja a letöltés oldalát" hidden></button>
   <span id="private" title="Az előzmények, a sütik és a belépések a privát ablakok bezárásakor elvesznek" hidden>Privát</span>
 </div>
 <form id="bar">
@@ -143,8 +160,11 @@
   <button type="button" id="reload" title="Újratöltés (F5)" aria-label="Újratöltés"><svg aria-hidden="true"><use href="#i-reload"/></svg></button>
   <input id="address" spellcheck="false" autocomplete="off" placeholder="Keresés vagy webcím"
     aria-label="Keresés vagy webcím" role="combobox" aria-controls="found" aria-expanded="false" aria-autocomplete="list">
+  <button type="button" id="reader" title="Olvasó nézet" aria-label="Olvasó nézet"><svg aria-hidden="true"><use href="#i-reader"/></svg></button>
   <button type="button" id="star"><svg aria-hidden="true"><use href="#i-star"/></svg></button>
   <button type="button" id="shield"><svg class="on" aria-hidden="true"><use href="#i-shield"/></svg><svg class="off" aria-hidden="true"><use href="#i-off"/></svg></button>
+  <button type="button" id="hide" title="Zavaró elem elrejtése" aria-label="Zavaró elem elrejtése" aria-expanded="false"><svg aria-hidden="true"><use href="#i-hide"/></svg></button>
+  <button type="button" id="chip" title="Memóriahasználat" aria-label="Memóriahasználat" aria-expanded="false"><svg aria-hidden="true"><use href="#i-memory"/></svg></button>
   <button type="button" id="key" title="Jelszavak" aria-label="Jelszavak" aria-expanded="false"><svg aria-hidden="true"><use href="#i-key"/></svg></button>
   <button type="button" id="gear" title="Beállítások" aria-label="Beállítások" aria-expanded="false"><svg aria-hidden="true"><use href="#i-settings"/></svg></button>
 </form>
@@ -155,6 +175,13 @@
   <button id="import">Import</button>
   <button id="export">Export</button>
 </div>
+<div id="hiding" class="extra" hidden>
+  <span id="hint" role="status"></span>
+  <button id="pick">Elem kiválasztása</button>
+  <button id="last">Utolsó visszahozása</button>
+  <button id="all">Összes visszahozása</button>
+</div>
+<div id="memory" role="region" aria-label="Memóriahasználat" hidden></div>
 <div id="settings" class="extra" hidden>
   <label for="search">Kereső</label>
   <select id="search">
@@ -323,6 +350,27 @@
     $('gear').setAttribute('aria-expanded', Boolean(state.settings))
     for (const [id, value] of Object.entries(state.settings ?? {})) $(id).value = value
 
+    $('reader').disabled = $('hide').disabled = !state.url
+    $('update').hidden = !state.update
+    $('update').textContent = 'Új változat: ' + state.update
+    $('hiding').hidden = !state.hiding
+    $('hide').setAttribute('aria-expanded', Boolean(state.hiding))
+    if (state.hiding) {
+      const { count, picking } = state.hiding
+      $('hint').textContent = !state.url ? 'Nyiss meg egy oldalt, ahol zavar valami.'
+        : picking ? 'Kattints az oldalon arra, amit el akarsz rejteni. Mégsem: Esc'
+        : count ? `Elrejtve ezen az oldalon: ${count}` : 'Ezen az oldalon nincs elrejtett elem.'
+      $('pick').disabled = picking || !state.url
+      $('last').disabled = $('all').disabled = !count
+    }
+    if ($('memory').hidden === state.memory) {
+      $('memory').hidden = !state.memory
+      $('memory').replaceChildren()
+      clearInterval(measuring)
+      if (state.memory) measuring = setInterval(() => send('measure_memory'), 2000)
+    }
+    $('chip').setAttribute('aria-expanded', state.memory)
+
     const bar = state.passwords
     $('passwords').hidden = !bar
     $('key').setAttribute('aria-expanded', Boolean(bar))
@@ -343,6 +391,35 @@
       return [fill, ' ', remove, ' ']
     }))
   }
+  let measuring
+  const size = bytes => (bytes / 1048576).toLocaleString('hu', { maximumFractionDigits: 0 }) + ' MB'
+  window.showMemory = (tabs, all) => {
+    const box = $('memory')
+    if (box.matches(':active')) return // redrawing mid-click would swallow the click
+    const focused = box.contains(document.activeElement) && document.activeElement.dataset.id
+    const pages = tabs.reduce((sum, tab) => sum + tab.bytes, 0)
+    const head = part('div', '', '')
+    head.append(part('span', 'bytes', size(all)), part('span', '', 'összesen'),
+      part('span', 'note', `ebből a lapok ${size(pages)}, a többi a böngésző motorja`))
+    box.replaceChildren(head, ...tabs.map(tab => {
+      const row = part('div', '', ''), favicon = part('span', 'favicon', '')
+      favicon.dataset.letter = ''
+      showIcon(favicon, tab.id)
+      row.append(part('span', 'bytes', size(tab.bytes)), favicon, part('span', 'title', tab.title || 'Új lap'))
+      if (tab.keep) row.append(part('span', 'note', tab.keep))
+      else {
+        const free = part('button', '', 'Elaltatás')
+        free.title = 'Felszabadítja a memóriáját. Ha rákattintasz a lapra, újratölt.'
+        free.setAttribute('aria-label', 'Elaltatás: ' + (tab.title || 'Új lap'))
+        free.dataset.id = tab.id
+        free.onclick = () => send('free_tab', { id: tab.id })
+        row.append(free)
+      }
+      return row
+    }))
+    if (focused) box.querySelector(`[data-id="${focused}"]`)?.focus()
+  }
+
   // The start page already shows what the list would, so there it opens only for typed text.
   const offer = () => { if ($('start').hidden) find('') }
   window.focusAddress = () => { address.focus(); address.select(); offer() }
@@ -447,6 +524,10 @@
   $('key').onclick = () => passwords('toggle')
   for (const id of ['save', 'import', 'export']) $(id).onclick = () => passwords(id)
 
+  for (const [id, command] of Object.entries({ chip: 'toggle_memory', hide: 'toggle_hiding', pick: 'pick_element', reader: 'toggle_reader', update: 'show_update' }))
+    $(id).onclick = () => send(command)
+  $('last').onclick = () => send('restore_hidden', { all: false })
+  $('all').onclick = () => send('restore_hidden', { all: true })
   $('gear').onclick = () => send('toggle_settings')
   $('settings').onchange = () =>
     send('settings', { search: $('search').value, theme: $('theme').value, sleep: Number($('sleep').value) })

@@ -10,6 +10,10 @@ Könnyű böngésző Windowsra. A keret Rustban készült, az oldalakat a Window
 
 - **Alvó fülek:** a háttérben lévő fül 5 perc után elalszik (állítható), 30 perc után elengedi a memóriát, és kattintásra újratölt. Nem alszik el, amiben hang szól vagy letöltés fut, és megmarad, amibe szöveget írtál.
 - **Reklámszűrés:** a Brave szűrőmotorja az EasyList, az EasyPrivacy és a hufilter listával. A YouTube videóreklámjait is kiveszi, és a görgetés közben betöltődő reklámhelyeket is elrejti. A pajzs gomb oldalanként kikapcsolja.
+- **Memórialista:** a processzort ábrázoló gomb megmutatja, melyik lap mennyi memóriát használ, és egy kattintással elaltatja, amelyik nem kell.
+- **Lapfülek:** oldalikonok, áthúzás egérrel, rögzítés (jobb gomb a fülön), és némítás a hangszóró ikonnal.
+- **Elem elrejtése:** kattints egy zavaró dobozra, és azon az oldalon többé nem jelenik meg. Bármikor visszahozható.
+- **Olvasó nézet:** csak a cikk szövege és képei.
 - **Könyvjelzők és előzmények:** keresés a címsorból. A Chrome könyvjelzői egy gombbal átvehetők. Az előzmény 90 napig marad meg.
 - **Privát ablak:** nem ment előzményt, a sütiket és a belépéseket bezáráskor elfelejti. A reklámszűrés ott is működik.
 - **Lapok visszaállítása** újraindítás vagy összeomlás után.
@@ -70,15 +74,17 @@ cargo build
 node tests/smoke.mjs
 ```
 
-A `tests` mappa többi próbája (`sleep`, `history`, `hostile`, `import`, `private`, `links`, `install`, `settings`, `ads`) ugyanígy indítható. A valódi böngészőt vezérlik, átmeneti profillal, és Node.js 22 vagy újabb kell hozzájuk.
+A `tests` mappa többi próbája (`sleep`, `history`, `hostile`, `import`, `private`, `links`, `install`, `settings`, `ads`, `tabs`, `memory`, `hide`, `reader`) ugyanígy indítható. A valódi böngészőt vezérlik, átmeneti profillal, és Node.js 22 vagy újabb kell hozzájuk.
 
 ## Hol vannak az adataid
 
-Minden a gépeden marad, a `%LOCALAPPDATA%\Hellbender` mappában. A jelszavakat a Windows titkosítja a felhasználói fiókodhoz (DPAPI). Az előzmények és a könyvjelzők nincsenek titkosítva. Az exportált CSV-ben a jelszavak olvashatók, ezért használat után töröld.
+Minden a gépeden marad, a `%LOCALAPPDATA%\Hellbender` mappában. A böngésző magától a szűrőlistákat tölti le, és naponta megkérdezi a GitHubot, van-e új változat. A jelszavakat a Windows titkosítja a felhasználói fiókodhoz (DPAPI). Az előzmények és a könyvjelzők nincsenek titkosítva. Az exportált CSV-ben a jelszavak olvashatók, ezért használat után töröld.
 
 ## Korlátok
 
-- Nincs bővítmény, szinkronizálás és automatikus frissítés.
+- Nincs bővítmény, szinkronizálás és automatikus frissítés. Ha a GitHubon új változat van, a lapsávban megjelenik egy gomb, amely a letöltés oldalára visz.
+- Az olvasó nézet a bekezdésekből találja meg a cikket, ezért szokatlan felépítésű oldalon kihagyhat részeket.
+- Az elrejtett elem újra megjelenhet, ha az oldal minden látogatáskor átnevezi a részeit.
 - Ha a YouTube változtat a reklámjain, a szűrést is frissíteni kell. A cikknek álcázott, fizetett tartalmat nem mindig rejti el.
 - A külön felugró ablakokban nincs reklámszűrés.
 

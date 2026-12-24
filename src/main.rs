@@ -10,12 +10,15 @@ mod address;
 mod block;
 mod chrome;
 mod default_browser;
+mod hide;
 mod install;
 mod instance;
+mod memory;
 mod passwords;
 mod settings;
 mod store;
 mod tabs;
+mod update;
 
 use std::{
     cell::{Cell, RefCell},
@@ -31,6 +34,7 @@ use std::{
 use adblock::Engine;
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use block::Blocker;
+use hide::Hidden;
 use passwords::Login;
 
 use serde::{Deserialize, Serialize};
@@ -59,7 +63,7 @@ use webview2_com::{
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
         COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, ICoreWebView2_3, ICoreWebView2_4,
-        ICoreWebView2_8, ICoreWebView2_15, ICoreWebView2_22, ICoreWebView2_28,
+        ICoreWebView2_8, ICoreWebView2_15, ICoreWebView2_20, ICoreWebView2_22, ICoreWebView2_28,
         ICoreWebView2DownloadOperation, ICoreWebView2Environment, ICoreWebView2Environment15,
     },
     NewWindowRequestedEventHandler, SourceChangedEventHandler, TrySuspendCompletedHandler,
@@ -99,6 +103,8 @@ const EXTRA_BAR_HEIGHT: f64 = 44.0;
 /// One line of the list under the address bar; its last line holds commands.
 const ROW_HEIGHT: f64 = 34.0;
 const MAX_ROWS: usize = 9;
+/// Tabs in the memory list before it scrolls; one more line shows the sum.
+const MEMORY_ROWS: usize = 8;
 /// Bookmarks, and as many recent pages, on the start page.
 const START_ROWS: usize = 8;
 /// The colour of the tab strip, `--river` in `ui/index.html`, and the text on it, as 0xBBGGRR.
@@ -138,7 +144,13 @@ enum UserEvent {
     /// The site's icon as a `data:` address.
     Icon(TabId, Option<String>),
     Playing(TabId, bool),
-    /// Classes and ids on a loaded page, as JSON.
+    Memory(Vec<memory::Process>),
+    /// The user wants the memory of a tab back; and whether it holds typed text.
+    Free(TabId, bool),
+    NoArticle,
+    /// The number of a version newer than this one.
+    Update(String),
+    /// Classes and ids on a loaded page, or what `picker.js` found, as JSON.
     PageNames(TabId, String),
 }
 
@@ -192,6 +204,20 @@ enum UiCommand {
     ImportBookmarks,
     DefaultBrowser,
     ToggleSettings,
+    ToggleMemory,
+    /// The memory list is open and wants fresh numbers.
+    MeasureMemory,
+    FreeTab {
+        id: TabId,
+    },
+    ToggleHiding,
+    /// Choose something on the page to hide.
+    PickElement,
+    RestoreHidden {
+        all: bool,
+    },
+    ToggleReader,
+    ShowUpdate,
     Settings(Settings),
 }
 
@@ -200,6 +226,8 @@ enum UiCommand {
 enum ExtraBar {
     Passwords,
     Settings,
+    Memory,
+    Hiding,
 }
 
 #[derive(Debug, Deserialize)]
@@ -234,6 +262,9 @@ struct UiState<'a> {
     can_forward: bool,
     passwords: Option<PasswordBar<'a>>,
     settings: Option<Settings>,
+    memory: bool,
+    hiding: Option<HidingBar>,
+    update: Option<&'a str>,
     start: Option<StartPage>,
     blocking: bool,
     bookmarked: bool,
@@ -245,6 +276,23 @@ struct UiState<'a> {
 struct StartPage {
     bookmarks: Vec<Page>,
     recent: Vec<Page>,
+}
+
+#[derive(Serialize)]
+struct HidingBar {
+    /// Hidden on this site.
+    count: usize,
+    picking: bool,
+}
+
+/// One line of the memory list.
+#[derive(Serialize)]
+struct UiMemory<'a> {
+    id: TabId,
+    title: &'a str,
+    bytes: u64,
+    /// Why its memory cannot be freed; `None` if it can.
+    keep: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -283,6 +331,10 @@ struct Browser {
     /// What to remove from each view when the user switches blocking on or off.
     youtube_scripts: Rc<RefCell<HashMap<TabId, String>>>,
     blocker: Rc<Blocker>,
+    hidden: Hidden,
+    /// The tab where `picker.js` waits for a click.
+    picking: Option<TabId>,
+    update: Option<String>,
     password_file: PathBuf,
     extra_bar: Option<ExtraBar>,
     notice: String,
@@ -318,6 +370,11 @@ impl Browser {
         let blocker = Rc::new(Blocker::new(data.join("allowed-sites.txt"), !private));
         let filters = proxy.clone();
         block::keep_updated(data.join("filters"), move |engine| post(&filters, UserEvent::Filters(engine)));
+        if !private {
+            let news = proxy.clone();
+            update::watch(data.join("release.json"), move |version| post(&news, UserEvent::Update(version)));
+        }
+        let hidden = Hidden::load(&data.join("hidden.json"), !private);
         let settings_file = data.join("settings.json");
         let settings = Settings::load(&settings_file);
         let mut context = WebContext::new(Some(data));
@@ -359,6 +416,9 @@ impl Browser {
             downloads: Downloads::default(),
             youtube_scripts: Rc::default(),
             blocker,
+            hidden,
+            picking: None,
+            update: None,
             password_file,
             extra_bar: None,
             notice: String::new(),
@@ -392,6 +452,7 @@ impl Browser {
 
     fn toggle_bar(&mut self, bar: ExtraBar) -> Result<()> {
         self.extra_bar = if self.extra_bar == Some(bar) { None } else { Some(bar) };
+        self.stop_picking()?;
         self.layout()
     }
 
@@ -513,6 +574,9 @@ impl Browser {
                     tab.loading = loading;
                 }
                 if loading {
+                    if self.picking == Some(id) {
+                        self.picking = None; // `picker.js` went with the old page
+                    }
                     self.hide_ads(id)?;
                 }
             }
@@ -535,6 +599,66 @@ impl Browser {
                     && asleep
                 {
                     tab.rest = Rest::Asleep;
+                }
+            }
+            UserEvent::Memory(processes) => self.show_memory(&processes)?,
+            UserEvent::Free(id, typed) => {
+                if self.tabs.get(id).is_some_and(|tab| tab.hidden_since.is_none()) {
+                    return Ok(true); // shown again in the meantime
+                }
+                if typed {
+                    self.suspend(id, true)?
+                } else {
+                    self.release(id)
+                }
+                self.measure_memory()?;
+            }
+            UserEvent::NoArticle => {
+                self.inform("Ezen az oldalon nem találtam cikket, ezért nincs mit olvasó nézetben mutatni.");
+            }
+            UserEvent::Update(version) => self.update = Some(version),
+            UserEvent::Ui(UiCommand::ShowUpdate) => self.open_tab(update::PAGE)?,
+            UserEvent::Ui(UiCommand::ToggleMemory) => {
+                self.toggle_bar(ExtraBar::Memory)?;
+                self.measure_memory()?;
+            }
+            UserEvent::Ui(UiCommand::MeasureMemory) => {
+                self.measure_memory()?;
+                return Ok(true);
+            }
+            UserEvent::Ui(UiCommand::FreeTab { id }) => self.free_tab(id)?,
+            UserEvent::Ui(UiCommand::ToggleHiding) => {
+                self.toggle_bar(ExtraBar::Hiding)?;
+                if self.extra_bar == Some(ExtraBar::Hiding) {
+                    self.pick_element()?;
+                }
+            }
+            UserEvent::Ui(UiCommand::PickElement) => self.pick_element()?,
+            UserEvent::Ui(UiCommand::RestoreHidden { all }) => {
+                if let Some(view) = self.active_view() {
+                    let page = view.url()?;
+                    self.hidden.restore(&page, all)?;
+                    self.apply_hidden(&page)?;
+                }
+            }
+            UserEvent::Ui(UiCommand::ToggleReader) => {
+                if let Some(view) = self.active_view() {
+                    let proxy = self.proxy.clone();
+                    view.evaluate_script_with_callback(include_str!("../ui/reader.js"), move |found| {
+                        if found == "false" {
+                            post(&proxy, UserEvent::NoArticle);
+                        }
+                    })?;
+                    view.focus()?;
+                }
+            }
+            // Any page could send this while the user picks, but it only ever changes that page's site.
+            UserEvent::PageNames(id, text) if self.picking == Some(id) && text.starts_with('"') => {
+                self.picking = None;
+                if let Some(view) = self.views.get(&id) {
+                    let page = view.url()?;
+                    self.hidden.add(&page, serde_json::from_str(&text)?)?;
+                    self.apply_hidden(&page)?;
                 }
             }
             UserEvent::PageNames(id, names) => {
@@ -721,6 +845,94 @@ impl Browser {
         Ok(())
     }
 
+    fn measure_memory(&self) -> Result<()> {
+        if self.extra_bar != Some(ExtraBar::Memory) {
+            return Ok(());
+        }
+        let proxy = self.proxy.clone();
+        Ok(memory::measure(&self.environment, move |processes| post(&proxy, UserEvent::Memory(processes)))?)
+    }
+
+    fn show_memory(&self, processes: &[memory::Process]) -> Result<()> {
+        let (by_frame, engine) = memory::by_tab(processes);
+        let mut rows = Vec::new();
+        for tab in self.tabs.iter() {
+            let mut frame = 0;
+            if let Some(view) = self.views.get(&tab.id) {
+                // SAFETY: the out-pointer is a valid local and `view` is alive.
+                unsafe { view.webview().cast::<ICoreWebView2_20>()?.FrameId(&mut frame)? };
+            }
+            let keep = if tab.rest == Rest::Released {
+                Some("Már nem használ memóriát")
+            } else if tab.hidden_since.is_none() {
+                Some("Ez a lap van előtted")
+            } else if self.is_busy(tab.id)? {
+                Some("Hang szól vagy letöltés fut rajta")
+            } else if tab.rest == Rest::Asleep && tab.typed {
+                Some("Beírt szöveg van rajta, ezért csak alszik")
+            } else {
+                None
+            };
+            let bytes = by_frame.get(&frame).copied().unwrap_or_default();
+            rows.push(UiMemory { id: tab.id, title: &tab.title, bytes, keep });
+        }
+        rows.sort_by_key(|row| std::cmp::Reverse(row.bytes));
+        let all = engine + memory::private_bytes(std::process::id());
+        self.layout()?; // the list may have grown
+        let message = serde_json::to_string(&(rows, all))?;
+        Ok(self.ui.evaluate_script(&format!("window.showMemory?.(...{message})"))?)
+    }
+
+    /// Gives back the memory of a background tab now, but never loses typed text.
+    fn free_tab(&mut self, id: TabId) -> Result<()> {
+        let (Some(view), Some(tab)) = (self.views.get(&id), self.tabs.get(id)) else { return Ok(()) };
+        if tab.hidden_since.is_none() || self.is_busy(id)? {
+            return Ok(());
+        }
+        let proxy = self.proxy.clone();
+        if tab.rest == Rest::Asleep {
+            // A sleeping page cannot answer, but it did before it fell asleep.
+            post(&proxy, UserEvent::Free(id, tab.typed));
+            return Ok(());
+        }
+        Ok(view.evaluate_script_with_callback("window.__hellbenderTyped?.()", move |typed| {
+            post(&proxy, UserEvent::Free(id, typed != "false"));
+        })?)
+    }
+
+    fn release(&mut self, id: TabId) {
+        if let Some(tab) = self.tabs.get_mut(id) {
+            (tab.rest, tab.playing) = (Rest::Released, false);
+            self.views.remove(&id);
+        }
+    }
+
+    fn pick_element(&mut self) -> Result<()> {
+        if let Some(id) = self.tabs.active().filter(|tab| tab.url != BLANK).map(|tab| tab.id)
+            && let Some(view) = self.views.get(&id)
+        {
+            view.evaluate_script(include_str!("../ui/picker.js"))?;
+            view.focus()?; // so that Esc reaches it
+            self.picking = Some(id);
+        }
+        Ok(())
+    }
+
+    fn stop_picking(&mut self) -> Result<()> {
+        let view = self.picking.take().and_then(|id| self.views.get(&id));
+        Ok(view.map_or(Ok(()), |view| view.evaluate_script("window.__hellbenderPick?.()"))?)
+    }
+
+    /// Brings open pages of the same site in line with what the user hides there.
+    fn apply_hidden(&self, page: &str) -> Result<()> {
+        for view in self.views.values() {
+            if block::host(&view.url()?) == block::host(page) {
+                set_hidden(view, &self.hidden.css(page))?;
+            }
+        }
+        Ok(())
+    }
+
     /// Opens the engine's own find bar. A focused page does this by itself on Ctrl+F;
     /// the tab strip has to ask.
     fn find_in_page(&self) -> Result<()> {
@@ -778,7 +990,11 @@ impl Browser {
     /// Hides what the lists name for this site. General rules follow as `names.js` reports.
     fn hide_ads(&self, id: TabId) -> Result<()> {
         let Some(view) = self.views.get(&id) else { return Ok(()) };
-        add_css(view, &self.blocker.site_css(&view.url()?))
+        let page = view.url()?;
+        if self.hidden.count(&page) > 0 {
+            set_hidden(view, &self.hidden.css(&page))?;
+        }
+        add_css(view, &self.blocker.site_css(&page))
     }
 
     /// Puts `youtube.js` into every page that `view` loads from now on, in place of the last one.
@@ -911,7 +1127,7 @@ impl Browser {
             if step == Step::Wait || self.is_busy(id)? {
                 continue;
             }
-            let (Some(view), Some(tab)) = (self.views.get(&id), self.tabs.get_mut(id)) else { continue };
+            let Some(view) = self.views.get(&id) else { continue };
             if step == Step::Sleep {
                 // A sleeping page cannot answer, so ask first; `suspend` follows.
                 let proxy = self.proxy.clone();
@@ -924,9 +1140,8 @@ impl Browser {
             // SAFETY: the out-pointer is a valid local and `view` is alive.
             unsafe { view.webview().cast::<ICoreWebView2_3>()?.IsSuspended(&mut suspended)? };
             if suspended.as_bool() {
-                (tab.rest, tab.playing) = (Rest::Released, false);
-                self.views.remove(&id);
-            } else {
+                self.release(id);
+            } else if let Some(tab) = self.tabs.get_mut(id) {
                 tab.rest = Rest::Awake; // something woke it, so it has to sleep again first
             }
         }
@@ -975,6 +1190,7 @@ impl Browser {
             self.layout()?;
         }
         if active != self.shown {
+            self.stop_picking()?;
             if let Some(tab) = active.and_then(|id| self.tabs.get_mut(id)) {
                 (tab.rest, tab.hidden_since, tab.typed) = (Rest::Awake, None, false);
                 let (id, url) = (tab.id, tab.url.clone());
@@ -1017,6 +1233,10 @@ impl Browser {
             start: if self.start { Some(self.start_page()?) } else { None },
             passwords,
             settings: (self.extra_bar == Some(ExtraBar::Settings)).then_some(self.settings),
+            memory: self.extra_bar == Some(ExtraBar::Memory),
+            hiding: (self.extra_bar == Some(ExtraBar::Hiding))
+                .then(|| HidingBar { count: self.hidden.count(&url), picking: self.picking.is_some() }),
+            update: self.update.as_deref(),
             blocking: self.blocker.is_on(&url),
             private: self.private,
             bookmarked: self.store.is_bookmarked(&url)?,
@@ -1093,7 +1313,12 @@ impl Browser {
     }
 
     fn ui_height(&self) -> u32 {
-        self.scaled(UI_HEIGHT + if self.extra_bar.is_some() { EXTRA_BAR_HEIGHT } else { 0.0 })
+        let extra = match self.extra_bar {
+            None => 0.0,
+            Some(ExtraBar::Memory) => (self.tabs.iter().count().min(MEMORY_ROWS) + 1) as f64 * ROW_HEIGHT,
+            Some(_) => EXTRA_BAR_HEIGHT,
+        };
+        self.scaled(UI_HEIGHT + extra)
     }
 
     fn scaled(&self, height: f64) -> u32 {
@@ -1344,6 +1569,17 @@ fn add_css(view: &WebView, css: &str) -> Result<()> {
     // An adopted sheet works even where the page's own policy forbids inline styles.
     let script = format!(
         "{{ const sheet = new CSSStyleSheet(); sheet.replaceSync({}); document.adoptedStyleSheets.push(sheet) }}",
+        serde_json::to_string(css)?
+    );
+    Ok(view.evaluate_script(&script)?)
+}
+
+/// Unlike [`add_css`] this replaces what it set before, so that hiding can be taken back.
+fn set_hidden(view: &WebView, css: &str) -> Result<()> {
+    let script = format!(
+        "{{ const sheet = window.__hellbenderHidden ?? new CSSStyleSheet(); sheet.replaceSync({}); \
+         Object.defineProperty(window, '__hellbenderHidden', {{ value: sheet, configurable: true }}); \
+         if (!document.adoptedStyleSheets.includes(sheet)) document.adoptedStyleSheets.push(sheet) }}",
         serde_json::to_string(css)?
     );
     Ok(view.evaluate_script(&script)?)
