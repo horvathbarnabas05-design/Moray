@@ -145,6 +145,26 @@
   #found button { flex: none; height: 28px; min-width: 28px; color: var(--dim) }
   .remove svg { width: 11px; height: 11px }
 
+  /* All tabs at once. */
+  #overview { height: 100%; box-sizing: border-box; overflow-y: auto; padding: 20px 32px 32px; background: var(--face) }
+  #lookup { display: block; width: min(420px, 100%); box-sizing: border-box; height: 34px; margin: 0 auto 20px; padding: 0 12px; border: 1px solid var(--edge);
+    border-radius: 10px; background: var(--field); color: inherit; font: inherit; font-size: 14px }
+  #lookup::placeholder { color: var(--dim) }
+  #tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 20px }
+  .tile { position: relative; min-width: 0 }
+  .tile .show { display: block; width: 100%; padding: 0; border-radius: 10px; text-align: left; background: none }
+  .shot { display: grid; place-items: center; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 10px; background: var(--field);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--edge) 60%, transparent) }
+  .shot > img { width: 100%; height: 100%; object-fit: cover; object-position: top }
+  .tile .show:hover .shot { box-shadow: 0 0 0 2px var(--edge) }
+  .tile.active .shot { box-shadow: 0 0 0 2px var(--accent) }
+  .shot .favicon { transform: scale(2) }
+  .tile .caption { display: flex; align-items: center; gap: 8px; padding: 8px 4px 0 }
+  .tile .caption .favicon { margin: 0 }
+  .tile .caption span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+  .tile .remove { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; border-radius: 50%; background: var(--face); color: var(--text) }
+  #none { color: var(--dim); text-align: center }
+
   /* The start page: what you keep lies on the bank, the animal below the waterline. */
   #start { height: 100%; display: flex; flex-direction: column; background: var(--face) }
   #lists { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
@@ -174,6 +194,7 @@
   <symbol id="i-plus" viewBox="0 0 20 20"><path d="M10 4v12M4 10h12"/></symbol>
   <symbol id="i-sound" viewBox="0 0 20 20"><path d="M3 8v4h3l4 3.500v-11L6 8zM13 7.500a3.500 3.500 0 0 1 0 5M15 5a7 7 0 0 1 0 10"/></symbol>
   <symbol id="i-muted" viewBox="0 0 20 20"><path d="M3 8v4h3l4 3.500v-11L6 8zM13 8l4 4M17 8l-4 4"/></symbol>
+  <symbol id="i-tabs" viewBox="0 0 20 20"><path d="M3.500 4h5.500v5H3.500zM11 4h5.500v5H11zM3.500 11h5.500v5H3.500zM11 11h5.500v5H11z"/></symbol>
   <symbol id="i-more" viewBox="0 0 20 20"><path stroke-width="2.6" d="M4.500 10h.01M10 10h.01M15.500 10h.01"/></symbol>
   <symbol id="i-close" viewBox="0 0 12 12"><path d="m2 2 8 8M10 2l-8 8"/></symbol>
   <symbol id="i-minimise" viewBox="0 0 12 12"><path d="M1 6.500h10"/></symbol>
@@ -212,6 +233,7 @@
   <div>
     <button type="button" id="shield"><svg class="on" aria-hidden="true"><use href="#i-shield"/></svg><svg class="off" aria-hidden="true"><use href="#i-off"/></svg></button>
     <button type="button" id="star"><svg aria-hidden="true"><use href="#i-star"/></svg></button>
+    <button type="button" id="all-tabs" title="Összes lap (Ctrl+Shift+A)" aria-label="Összes lap"><svg aria-hidden="true"><use href="#i-tabs"/></svg></button>
     <button type="button" id="more" title="Menü" aria-label="Menü" aria-haspopup="menu"><svg aria-hidden="true"><use href="#i-more"/></svg></button>
   </div>
 </form>
@@ -265,6 +287,11 @@
 </div>
 <main>
   <div id="found" role="listbox" aria-label="Könyvjelzők és előzmények" hidden></div>
+  <div id="overview" hidden>
+    <input id="lookup" type="text" placeholder="Keresés a lapok között" aria-label="Keresés a lapok között" autocomplete="off" spellcheck="false">
+    <div id="tiles"></div>
+    <p id="none" hidden>Nincs ilyen lap.</p>
+  </div>
   <div id="start" hidden>
     <div id="lists"></div>
     <div id="water"><svg aria-hidden="true"><use href="#i-mark"/></svg><div id="commands"></div></div>
@@ -293,9 +320,56 @@
   }
   window.setIcon = (id, address) => {
     icons.set(id, address)
-    const box = document.querySelector(`.tab[data-id="${id}"] .favicon`)
-    if (box) showIcon(box, id)
+    for (const box of document.querySelectorAll(`[data-id="${id}"] .favicon`)) showIcon(box, id)
   }
+
+  // Pictures of the pages. They stay small, and in memory only.
+  const shots = new Map
+  window.setShot = async (id, address) => {
+    if (!address) return
+    const picture = Object.assign(new Image, { src: address })
+    await picture.decode()
+    const canvas = Object.assign(document.createElement('canvas'), { width: 440, height: 275 })
+    const scale = canvas.width / picture.width
+    canvas.getContext('2d').drawImage(picture, 0, 0, canvas.width, picture.height * scale)
+    shots.set(id, canvas.toDataURL('image/jpeg', 0.75))
+    // Only this one: redrawing them all mid-click would swallow the click.
+    document.querySelector(`.tile[data-id="${id}"] .shot`)?.replaceChildren(shotOf(id))
+  }
+  const shotOf = id => Object.assign(new Image, { src: shots.get(id), alt: '' })
+  let overview = null // the state while it is open
+  const showTiles = () => {
+    const words = $('lookup').value.toLowerCase().split(/\s+/)
+    const tabs = overview.tabs.filter(tab => words.every(word => (tab.title + ' ' + tab.url).toLowerCase().includes(word)))
+    $('none').hidden = tabs.length > 0
+    const focused = document.activeElement.closest?.('.tile')?.dataset.id
+    $('tiles').replaceChildren(...tabs.map(tab => {
+      const box = part('div', 'tile', ''), show = part('button', 'show', ''), shot = part('span', 'shot', '')
+      const favicon = () => { const box = part('span', 'favicon', ''); box.dataset.letter = ''; showIcon(box, tab.id); return box }
+      const title = tab.title || 'Új lap', caption = part('span', 'caption', ''), remove = icon('button', 'remove', 'close')
+      box.dataset.id = tab.id
+      box.classList.toggle('active', tab.id === overview.active)
+      shot.append(shots.has(tab.id) ? shotOf(tab.id) : favicon())
+      caption.append(favicon(), part('span', '', title))
+      show.append(shot, caption)
+      show.title = title
+      remove.title = 'Lap bezárása'
+      remove.setAttribute('aria-label', remove.title + ': ' + title)
+      box.append(show, remove)
+      return box
+    }))
+    if (focused) $('tiles').querySelector(`[data-id="${focused}"] .show`)?.focus()
+  }
+  $('lookup').oninput = () => showTiles()
+  $('tiles').onclick = event => {
+    const id = Number(event.target.closest('.tile')?.dataset.id ?? NaN)
+    if (!isNaN(id)) send(event.target.closest('.remove') ? 'close' : 'activate', { id })
+  }
+  $('overview').onkeydown = event => {
+    if (event.key === 'Escape') send('toggle_overview')
+    if (event.key === 'Enter' && event.target === $('lookup')) $('tiles').querySelector('.show')?.click()
+  }
+  $('all-tabs').onclick = () => send('toggle_overview')
 
   // Dragging a tab: the others make room, and Rust gets the new place at the end.
   let drag = null
@@ -389,7 +463,7 @@
         return box
       }))
       $('tabs').querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-      for (const id of icons.keys()) if (!state.tabs.some(tab => tab.id === id)) icons.delete(id)
+      for (const kept of [icons, shots]) for (const id of kept.keys()) if (!state.tabs.some(tab => tab.id === id)) kept.delete(id)
     }
     if (state.active !== active) editing = false
     active = state.active
@@ -412,7 +486,17 @@
     star.setAttribute('aria-label', star.title)
     star.disabled = !state.url
 
-    $('start').hidden = !state.start
+    $('all-tabs').setAttribute('aria-pressed', state.overview)
+    $('overview').hidden = !state.overview
+    if (state.overview) {
+      const opened = !overview, old = JSON.stringify([overview?.tabs, overview?.active])
+      overview = state
+      if (opened) $('lookup').value = ''
+      if (opened || old !== JSON.stringify([state.tabs, state.active])) showTiles()
+      if (opened) $('lookup').focus()
+    } else overview = null
+
+    $('start').hidden = !state.start || state.overview
     if (state.start) {
       const next = JSON.stringify([state.start, state.private])
       if (next !== listed) showStart(state)

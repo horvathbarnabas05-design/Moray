@@ -53,12 +53,13 @@ use tao::{
 };
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
-    ContainsFullScreenElementChangedEventHandler, DownloadStartingEventHandler, FaviconChangedEventHandler,
-    FindStartCompletedHandler, GetFaviconCompletedHandler, IsDocumentPlayingAudioChangedEventHandler,
+    CapturePreviewCompletedHandler, ContainsFullScreenElementChangedEventHandler,
+    DownloadStartingEventHandler, FaviconChangedEventHandler, FindStartCompletedHandler,
+    GetFaviconCompletedHandler, IsDocumentPlayingAudioChangedEventHandler,
     Microsoft::Web::WebView2::Win32::{
-        COREWEBVIEW2_DOWNLOAD_STATE, COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS,
-        COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, COREWEBVIEW2_KEY_EVENT_KIND,
-        COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
+        COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG, COREWEBVIEW2_DOWNLOAD_STATE,
+        COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS, COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG,
+        COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA,
@@ -77,7 +78,8 @@ use windows::{
     Win32::Foundation::HWND,
     Win32::Foundation::POINT,
     Win32::Graphics::Gdi::ClientToScreen,
-    Win32::System::Com::IStream,
+    Win32::System::Com::{IStream, STREAM_SEEK_SET},
+    Win32::UI::Shell::SHCreateMemStream,
     Win32::UI::{
         Controls::Dialogs::{
             GetOpenFileNameW, GetSaveFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT,
@@ -112,6 +114,9 @@ const MAX_ROWS: usize = 9;
 const MEMORY_ROWS: usize = 8;
 /// Bookmarks, and as many recent pages, on the start page.
 const START_ROWS: usize = 8;
+/// Bytes of a site's icon, and of the picture of a page before the overview makes it small.
+const MAX_ICON: usize = 64 * 1024;
+const MAX_SHOT: usize = 16 * 1024 * 1024;
 /// Replaces wry's defaults, which switch SmartScreen off and let pages start sound on their own.
 /// These two only keep Edge's own menus off web pages.
 const ENGINE_SWITCHES: &str = "--disable-features=msWebOOUI,msPdfOOUI";
@@ -150,6 +155,8 @@ enum UserEvent {
     /// The site's icon as a `data:` address.
     Icon(TabId, Option<String>),
     Playing(TabId, bool),
+    /// A picture of the page the user just left, as a `data:` address.
+    Shot(TabId, Option<String>),
     Memory(Vec<memory::Process>),
     /// The user wants the memory of a tab back; and whether it holds typed text.
     Free(TabId, bool),
@@ -210,6 +217,7 @@ enum UiCommand {
         text: String,
     },
     CloseSuggestions,
+    ToggleOverview,
     /// Put a tab on the reading list and close it.
     SaveLater {
         id: TabId,
@@ -289,6 +297,7 @@ enum Shortcut {
     Tab(u8),
     FocusAddress,
     Bookmark,
+    Overview,
     Cycle {
         forward: bool,
     },
@@ -309,6 +318,7 @@ struct UiState<'a> {
     hiding: Option<HidingBar>,
     update: Option<&'a str>,
     start: Option<StartPage>,
+    overview: bool,
     blocking: bool,
     bookmarked: bool,
     private: bool,
@@ -359,6 +369,8 @@ struct UiOffer<'a> {
 struct UiTab<'a> {
     id: TabId,
     title: &'a str,
+    /// For the search in the overview; empty while that is closed.
+    url: &'a str,
     loading: bool,
     rest: Rest,
     pinned: bool,
@@ -408,6 +420,8 @@ struct Browser {
     rows: usize,
     /// The active tab is empty, so our own view covers it with the start page.
     start: bool,
+    /// The small pictures of all tabs cover the page.
+    overview: bool,
 }
 
 impl Browser {
@@ -499,6 +513,7 @@ impl Browser {
             closed: Vec::new(),
             rows: 0,
             start: false,
+            overview: false,
         };
         browser.apply_theme()?;
         Ok(browser)
@@ -574,6 +589,7 @@ impl Browser {
             }
         };
         self.views.insert(id, view);
+        self.set_overview(false)?;
         self.sync()?;
         if url == BLANK { self.focus_address() } else { self.focus_page() }
     }
@@ -824,6 +840,20 @@ impl Browser {
                 self.rows = 0;
                 self.layout()?;
             }
+            UserEvent::Ui(UiCommand::ToggleOverview) | UserEvent::Shortcut(Shortcut::Overview) => {
+                self.set_overview(!self.overview)?;
+                if self.overview { self.ui.focus()? } else { self.focus_page()? }
+            }
+            UserEvent::Shot(id, shot) => {
+                if self.shown != Some(id)
+                    && let Some(view) = self.views.get(&id)
+                {
+                    view.set_visible(false)?; // it stayed until the picture was taken
+                }
+                let message = serde_json::to_string(&(id, shot))?;
+                self.ui.evaluate_script(&format!("window.setShot?.(...{message})"))?;
+                return Ok(true);
+            }
             UserEvent::Ui(UiCommand::SaveLater { id }) => self.save_later(id)?,
             UserEvent::Ui(UiCommand::RemoveLater { url }) => self.store.remove_later(&url)?,
             UserEvent::Ui(UiCommand::Forget { url, text }) => {
@@ -881,24 +911,22 @@ impl Browser {
             }
             UserEvent::Ui(UiCommand::Activate { id }) => {
                 self.tabs.activate(id);
-                self.sync()?;
-                self.focus_page()?;
+                self.show_active()?;
             }
             UserEvent::Shortcut(Shortcut::Cycle { forward }) => {
                 self.tabs.cycle(forward);
-                self.sync()?;
-                self.focus_page()?;
+                self.show_active()?;
             }
             UserEvent::Shortcut(Shortcut::ResetZoom) => {
                 self.active_view().map_or(Ok(()), |view| view.zoom(1.0))?;
             }
             UserEvent::Shortcut(Shortcut::Tab(place)) => {
                 self.tabs.activate_nth(place.into());
-                self.sync()?;
-                self.focus_page()?;
+                self.show_active()?;
             }
             UserEvent::Shortcut(Shortcut::FocusAddress) => self.focus_address()?,
             UserEvent::Ui(UiCommand::Go { text }) => {
+                self.set_overview(false)?;
                 if let (Some(url), Some(view)) =
                     (address::resolve(&text, self.settings.search), self.active_view())
                 {
@@ -1173,7 +1201,47 @@ impl Browser {
         }
         self.sync()?; // show the neighbour before the old page disappears
         self.views.retain(|id, _| !ids.contains(id));
+        if self.overview { Ok(()) } else { self.focus_page() }
+    }
+
+    fn show_active(&mut self) -> Result<()> {
+        self.set_overview(false)?;
+        self.sync()?;
         self.focus_page()
+    }
+
+    fn set_overview(&mut self, open: bool) -> Result<()> {
+        if open == self.overview {
+            return Ok(());
+        }
+        self.overview = open;
+        if let (true, Some(id)) = (open, self.shown) {
+            self.take_shot(id)?;
+        }
+        self.layout()
+    }
+
+    /// Asks for a picture of a visible page. It never touches the disk. Returns whether it will come.
+    fn take_shot(&self, id: TabId) -> Result<bool> {
+        let (Some(view), Some(tab)) = (self.views.get(&id), self.tabs.get(id)) else { return Ok(false) };
+        if tab.url == BLANK {
+            return Ok(false);
+        }
+        let proxy = self.proxy.clone();
+        // SAFETY: no preconditions. `view` is alive and we are on its thread.
+        unsafe {
+            let picture = SHCreateMemStream(None).ok_or("no memory for a picture")?;
+            let stream = picture.clone();
+            let done = CapturePreviewCompletedHandler::create(Box::new(move |result| {
+                let shot = result.and_then(|()| stream.Seek(0, STREAM_SEEK_SET, None));
+                let shot = shot.ok().and_then(|()| data_address(&stream, "jpeg", MAX_SHOT));
+                post(&proxy, UserEvent::Shot(id, shot));
+                Ok(())
+            }));
+            let format = COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG;
+            view.webview().CapturePreview(format, &picture, &done)?;
+        }
+        Ok(true)
     }
 
     fn apply_zoom(&self, view: &WebView, page: &str) -> Result<()> {
@@ -1413,6 +1481,7 @@ impl Browser {
             return Ok(()); // shown again in the meantime
         }
         tab.typed = typed;
+        view.set_visible(false)?; // a visible page cannot sleep; this one may still wait for its picture
         let proxy = self.proxy.clone();
         let done = TrySuspendCompletedHandler::create(Box::new(move |result, suspended| {
             post(&proxy, UserEvent::Asleep(id, result.is_ok() && suspended));
@@ -1455,9 +1524,15 @@ impl Browser {
             if let Some(view) = self.active_view() {
                 view.set_bounds(self.page_bounds())?;
                 view.set_visible(true)?;
+                raise(view)?;
+                self.raise_cover()?;
             }
-            if let Some(old) = self.shown.and_then(|id| self.views.get(&id)) {
-                old.set_visible(false)?;
+            if let Some((id, old)) = self.shown.and_then(|id| Some((id, self.views.get(&id)?))) {
+                // The new page already covers the old one, which can stay for its picture.
+                let stays = active.is_some() && self.take_shot(id).unwrap_or(false);
+                if !stays {
+                    old.set_visible(false)?;
+                }
             }
             if let Some(old) = self.shown.and_then(|id| self.tabs.get_mut(id)) {
                 old.hidden_since = Some(Instant::now());
@@ -1485,6 +1560,7 @@ impl Browser {
         });
         let state = UiState {
             start: if self.start { Some(self.start_page()?) } else { None },
+            overview: self.overview,
             passwords,
             offer: self.offer.as_ref().map(|(login, known)| UiOffer {
                 site: &login.name,
@@ -1506,6 +1582,7 @@ impl Browser {
                 .map(|tab| UiTab {
                     id: tab.id,
                     title: &tab.title,
+                    url: if self.overview { &tab.url } else { "" },
                     loading: tab.loading,
                     rest: tab.rest,
                     pinned: tab.pinned,
@@ -1540,7 +1617,7 @@ impl Browser {
             position: PhysicalPosition::new(0, 0).into(),
             size: PhysicalSize::new(
                 size.width,
-                if self.start {
+                if self.start || self.overview {
                     size.height
                 } else {
                     self.ui_height() + self.scaled(self.rows as f64 * ROW_HEIGHT)
@@ -1548,19 +1625,16 @@ impl Browser {
             )
             .into(),
         })?;
-        if self.rows > 0 || self.start {
-            // The list and the start page cover the page instead of pushing it down.
-            let mut strip = HWND::default();
-            // SAFETY: the out-pointer is a valid local and the controller is alive.
-            unsafe {
-                self.ui.controller().ParentWindow(&mut strip)?;
-                SetWindowPos(strip, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)?;
-            }
-        }
+        self.raise_cover()?;
         if let Some(view) = self.active_view() {
             view.set_bounds(self.page_bounds())?;
         }
         Ok(())
+    }
+
+    /// The list, the start page and the overview cover the page instead of pushing it down.
+    fn raise_cover(&self) -> Result<()> {
+        if self.rows > 0 || self.start || self.overview { raise(&self.ui) } else { Ok(()) }
     }
 
     fn page_bounds(&self) -> Rect {
@@ -1606,6 +1680,17 @@ impl Browser {
         }
         Ok(())
     }
+}
+
+/// Puts a view above the others in the window.
+fn raise(view: &WebView) -> Result<()> {
+    let mut window = HWND::default();
+    // SAFETY: the out-pointer is a valid local and the controller is alive.
+    unsafe {
+        view.controller().ParentWindow(&mut window)?;
+        SetWindowPos(window, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)?;
+    }
+    Ok(())
 }
 
 /// `login` fills the page's form; without it the script reads the form.
@@ -1690,6 +1775,7 @@ fn shortcut_with_ctrl(key: u32, shift: bool) -> Option<Shortcut> {
     match u8::try_from(key).ok()? {
         b'T' if shift => Some(Shortcut::ReopenTab),
         b'T' => Some(Shortcut::NewTab),
+        b'A' if shift => Some(Shortcut::Overview),
         b'N' if !shift => Some(Shortcut::PrivateWindow),
         b'W' if !shift => Some(Shortcut::CloseTab),
         b'D' if !shift => Some(Shortcut::Bookmark),
@@ -1808,7 +1894,7 @@ fn attach_icon_and_sound(view: &WebView, id: TabId, proxy: &EventLoopProxy<UserE
         let Some(sender) = sender else { return Ok(()) };
         let icons = icons.clone();
         let read = GetFaviconCompletedHandler::create(Box::new(move |_, png| {
-            post(&icons, UserEvent::Icon(id, png.and_then(|png| data_address(&png))));
+            post(&icons, UserEvent::Icon(id, png.and_then(|png| data_address(&png, "png", MAX_ICON))));
             Ok(())
         }));
         // SAFETY: `sender` lives for this call.
@@ -1833,24 +1919,23 @@ fn attach_icon_and_sound(view: &WebView, id: TabId, proxy: &EventLoopProxy<UserE
     Ok(())
 }
 
-/// `None` for a page without an icon, or with an unreasonably large one.
-fn data_address(png: &IStream) -> Option<String> {
-    const LIMIT: usize = 64 * 1024;
+/// `None` for an empty picture, or an unreasonably large one.
+fn data_address(picture: &IStream, format: &str, limit: usize) -> Option<String> {
     let mut bytes = Vec::new();
     let mut part = [0u8; 4096];
     loop {
         let mut read = 0;
         // SAFETY: the pointer and the size describe `part`, and `read` is a valid local.
-        unsafe { png.Read(part.as_mut_ptr().cast(), part.len() as u32, Some(&mut read)) }.ok().ok()?;
+        unsafe { picture.Read(part.as_mut_ptr().cast(), part.len() as u32, Some(&mut read)) }.ok().ok()?;
         if read == 0 {
             break;
         }
         bytes.extend_from_slice(&part[..read as usize]);
-        if bytes.len() > LIMIT {
+        if bytes.len() > limit {
             return None;
         }
     }
-    (!bytes.is_empty()).then(|| format!("data:image/png;base64,{}", BASE64_STANDARD.encode(bytes)))
+    (!bytes.is_empty()).then(|| format!("data:image/{format};base64,{}", BASE64_STANDARD.encode(bytes)))
 }
 
 fn zoom_of(view: &WebView) -> Result<f64> {
@@ -2108,6 +2193,7 @@ mod tests {
         assert_eq!(key(b'N', false), Some(Shortcut::PrivateWindow));
         assert_eq!(key(b'W', false), Some(Shortcut::CloseTab));
         assert_eq!(key(b'W', true), None);
+        assert_eq!((key(b'A', true), key(b'A', false)), (Some(Shortcut::Overview), None));
         assert_eq!(key(b'D', false), Some(Shortcut::Bookmark));
         assert_eq!(key(b'L', false), Some(Shortcut::FocusAddress));
         assert_eq!(shortcut_with_ctrl(VK_TAB.0.into(), true), Some(Shortcut::Cycle { forward: false }));
