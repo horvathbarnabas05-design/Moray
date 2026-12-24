@@ -152,6 +152,9 @@
   h2 { margin: 0 0 8px 12px; font: 600 21px Bahnschrift, "Segoe UI Variable Display", sans-serif }
   #lists p { margin: 0 12px; max-width: 60ch; color: var(--dim); font-size: 14px; line-height: 1.55 }
   .page { display: block; width: 100%; padding: 8px 12px; text-align: left }
+  .later { display: flex; align-items: center }
+  .later .page { min-width: 0 }
+  .later .remove { flex: none; width: 32px; height: 32px; color: var(--dim) }
   .page span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
   .page span:first-child { font-size: 14px }
   .page span + span { color: var(--dim) }
@@ -497,22 +500,31 @@
   window.focusAddress = () => { address.focus(); address.select(); offer() }
 
   const showStart = state => {
-    const list = (name, pages) => {
+    const list = (name, pages, wrap = row => row) => {
       const box = document.createElement('section')
       box.append(part('h2', '', name), ...pages.map(page => {
         const row = part('button', 'page', '')
         row.append(part('span', '', page.title || page.url), part('span', '', page.url.replace(/^https?:\/\/(www\.)?|\/$/g, '')))
         row.title = page.url
         row.onclick = () => go(page.url)
-        return row
+        return wrap(row, page)
       }))
       return box
     }
     const text = (name, words) => { const box = list(name, []); box.append(part('p', '', words)); return box }
-    const { bookmarks, recent } = state.start
+    const { bookmarks, later, recent } = state.start
+    const removable = (row, page) => {
+      const box = part('div', 'later', ''), remove = icon('button', 'remove', 'close')
+      remove.title = 'Törlés az olvasólistáról'
+      remove.setAttribute('aria-label', remove.title + ': ' + (page.title || page.url))
+      remove.onclick = () => send('remove_later', { url: page.url })
+      box.append(row, remove)
+      return box
+    }
     $('lists').replaceChildren(...state.private
       ? [text('Privát ablak', 'Amit itt megnyitsz, nem kerül az előzmények közé. A sütik és a belépések az utolsó privát ablak bezárásakor törlődnek. A letöltött fájlok, a könyvjelzők és az elmentett jelszavak megmaradnak.')]
       : [bookmarks.length ? list('Könyvjelzők', bookmarks) : text('Könyvjelzők', 'Amit a címsor melletti csillaggal megjelölsz, itt találod meg.'),
+        ...later.length ? [list('Olvasólista', later, removable)] : [],
         recent.length ? list('Legutóbbi oldalak', recent) : text('Legutóbbi oldalak', 'Kezdj el gépelni a címsorba: keres, vagy megnyitja a webcímet.')])
   }
   $('commands').append(...commands())

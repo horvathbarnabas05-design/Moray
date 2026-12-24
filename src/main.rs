@@ -210,6 +210,13 @@ enum UiCommand {
         text: String,
     },
     CloseSuggestions,
+    /// Put a tab on the reading list and close it.
+    SaveLater {
+        id: TabId,
+    },
+    RemoveLater {
+        url: String,
+    },
     /// Remove a page from history and bookmarks.
     Forget {
         url: String,
@@ -312,6 +319,7 @@ struct UiState<'a> {
 #[derive(Serialize)]
 struct StartPage {
     bookmarks: Vec<Page>,
+    later: Vec<Page>,
     recent: Vec<Page>,
 }
 
@@ -816,6 +824,8 @@ impl Browser {
                 self.rows = 0;
                 self.layout()?;
             }
+            UserEvent::Ui(UiCommand::SaveLater { id }) => self.save_later(id)?,
+            UserEvent::Ui(UiCommand::RemoveLater { url }) => self.store.remove_later(&url)?,
             UserEvent::Ui(UiCommand::Forget { url, text }) => {
                 self.store.forget(&url)?;
                 self.suggest(&text)?;
@@ -846,8 +856,7 @@ impl Browser {
                 }
             }
             UserEvent::Ui(UiCommand::ClearHistory) => {
-                let question =
-                    "Törlöd az összes előzményt?\n\nA könyvjelzők és a bejelentkezéseid megmaradnak.";
+                let question = "Törlöd az összes előzményt?\n\nA könyvjelzők, az olvasólista és a bejelentkezéseid megmaradnak.";
                 if self.confirm(question) {
                     self.store.clear_history()?;
                     self.closed.clear();
@@ -957,6 +966,7 @@ impl Browser {
             (if tab.pinned { w!("&Rögzítés feloldása") } else { w!("&Rögzítés") }, MF_STRING),
             (if tab.muted { w!("&Hang bekapcsolása") } else { w!("&Némítás") }, MF_STRING),
             (w!("Lap &megkettőzése"), MF_STRING),
+            (w!("Mentés &későbbre"), if store::is_web(&url) { MF_STRING } else { MF_GRAYED }),
             (PCWSTR::null(), MF_STRING),
             (w!("Lap &bezárása"), MF_STRING),
             (w!("&Többi lap bezárása"), enabled(&others)),
@@ -972,9 +982,10 @@ impl Browser {
                 self.tabs.activate(id); // a new tab opens next to the active one
                 self.open_tab(&url)?;
             }
-            4 => self.close_tabs(&[id])?,
-            5 => self.close_tabs(&others)?,
-            6 => self.close_tabs(&right)?,
+            3 => self.save_later(id)?,
+            5 => self.close_tabs(&[id])?,
+            6 => self.close_tabs(&others)?,
+            7 => self.close_tabs(&right)?,
             _ => {}
         }
         Ok(())
@@ -984,12 +995,18 @@ impl Browser {
     fn main_menu(&self, right: f64, bottom: f64) -> Result<()> {
         let on_page = if self.active_view().is_some() && !self.start { MF_STRING } else { MF_GRAYED };
         let bar = |bar| if self.extra_bar == Some(bar) { MF_CHECKED } else { MF_STRING };
+        let later = self.tabs.active().filter(|tab| store::is_web(&tab.url));
         let rows = [
             (w!("&Privát ablak\tCtrl+N"), MF_STRING, Some(UiCommand::PrivateWindow)),
             (PCWSTR::null(), MF_STRING, None),
             (w!("&Olvasó nézet"), on_page, Some(UiCommand::ToggleReader)),
             (w!("&Keresés az oldalon\tCtrl+F"), on_page, Some(UiCommand::Find)),
             (w!("Zavaró &elem elrejtése"), on_page | bar(ExtraBar::Hiding), Some(UiCommand::ToggleHiding)),
+            (
+                w!("Mentés késő&bbre"),
+                if later.is_some() { MF_STRING } else { MF_GRAYED },
+                later.map(|tab| UiCommand::SaveLater { id: tab.id }),
+            ),
             (PCWSTR::null(), MF_STRING, None),
             (w!("&Jelszavak"), bar(ExtraBar::Passwords), Some(UiCommand::Passwords(PasswordCommand::Toggle))),
             (w!("&Memóriahasználat"), bar(ExtraBar::Memory), Some(UiCommand::ToggleMemory)),
@@ -1134,6 +1151,15 @@ impl Browser {
         }
         let added = self.store.add_bookmarks(&pages)?;
         Ok(Some(format!("{added} új könyvjelző. A címsorba gépelve keresheted őket.")))
+    }
+
+    fn save_later(&mut self, id: TabId) -> Result<()> {
+        let Some(tab) = self.tabs.get(id).filter(|tab| store::is_web(&tab.url)) else { return Ok(()) };
+        self.store.save_later(&tab.url, &tab.title)?;
+        if self.tabs.iter().count() == 1 {
+            self.open_tab(BLANK)?; // closing the last tab would close the window
+        }
+        self.close_tabs(&[id])
     }
 
     fn close_tabs(&mut self, ids: &[TabId]) -> Result<()> {
@@ -1502,7 +1528,7 @@ impl Browser {
             self.store.find("")?.into_iter().partition(|page| page.bookmark);
         bookmarks.truncate(START_ROWS);
         recent.truncate(START_ROWS);
-        Ok(StartPage { bookmarks, recent })
+        Ok(StartPage { bookmarks, later: self.store.later()?, recent })
     }
 
     fn layout(&self) -> Result<()> {

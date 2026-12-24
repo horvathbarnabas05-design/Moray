@@ -2,7 +2,7 @@
 
 use std::{path::Path, rc::Rc};
 
-use rusqlite::{Connection, OptionalExtension, Result, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, Result, Row, params, params_from_iter};
 use serde::Serialize;
 
 /// `text` is the lower-case title and address, because SQLite only folds ASCII.
@@ -22,8 +22,7 @@ const SCHEMA: &str = "
         position INTEGER PRIMARY KEY,
         url TEXT NOT NULL,
         active INTEGER NOT NULL
-    );
-    DELETE FROM page WHERE NOT bookmark AND last < julianday('now') - 90;";
+    );";
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Page {
@@ -57,23 +56,35 @@ impl Store {
     fn prepare(db: Connection) -> Result<Self> {
         db.execute_batch(SCHEMA)?;
         // Added after the first version; older files get them here.
-        for column in ["pinned INTEGER NOT NULL DEFAULT 0", "icon TEXT"] {
+        // `later` is when the page went on the reading list; NULL if it is not there.
+        let columns = [
+            ("session", "pinned INTEGER NOT NULL DEFAULT 0"),
+            ("session", "icon TEXT"),
+            ("page", "later REAL"),
+        ];
+        for (table, column) in columns {
             let name = column.split(' ').next();
-            if !db.prepare("SELECT 1 FROM pragma_table_info('session') WHERE name = ?1")?.exists([name])? {
-                db.execute_batch(&format!("ALTER TABLE session ADD COLUMN {column}"))?;
+            if !db
+                .prepare("SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2")?
+                .exists(params![table, name])?
+            {
+                db.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column}"))?;
             }
         }
+        db.execute_batch(
+            "DELETE FROM page WHERE NOT bookmark AND later IS NULL AND last < julianday('now') - 90",
+        )?;
         Ok(Self(db))
     }
 
-    /// The title usually arrives later, through [`Store::set_title`].
+    /// Takes the page off the reading list. The title usually arrives later, through [`Store::set_title`].
     pub fn visit(&self, url: &str) -> Result<()> {
         if !is_web(url) {
             return Ok(());
         }
         self.0.execute(
             "INSERT INTO page (url, text, visits, last) VALUES (?1, ?2, 1, julianday('now'))
-             ON CONFLICT (url) DO UPDATE SET visits = visits + 1, last = excluded.last",
+             ON CONFLICT (url) DO UPDATE SET visits = visits + 1, last = excluded.last, later = NULL",
             [url, &searchable("", url)],
         )?;
         Ok(())
@@ -128,21 +139,44 @@ impl Store {
             "AND instr(text, ?) ".repeat(words.len()),
         );
         let mut statement = self.0.prepare(&sql)?;
-        let pages = statement.query_map(params_from_iter(words), |row| {
-            Ok(Page { url: row.get(0)?, title: row.get(1)?, bookmark: row.get(2)? })
-        })?;
-        pages.collect()
+        statement.query_map(params_from_iter(words), read_page)?.collect()
+    }
+
+    /// Puts a page on the reading list.
+    pub fn save_later(&self, url: &str, title: &str) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO page (url, title, text, later) VALUES (?1, ?2, ?3, julianday('now'))
+             ON CONFLICT (url) DO UPDATE SET later = excluded.later",
+            [url, title, &searchable(title, url)],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_later(&self, url: &str) -> Result<()> {
+        self.0.execute("UPDATE page SET later = NULL WHERE url = ?1", [url])?;
+        Ok(())
+    }
+
+    /// The reading list, the latest first.
+    pub fn later(&self) -> Result<Vec<Page>> {
+        let mut statement = self.0.prepare(
+            "SELECT url, title, bookmark FROM page WHERE later IS NOT NULL ORDER BY later DESC, url",
+        )?;
+        statement.query_map([], read_page)?.collect()
     }
 
     /// Removes a page from both history and bookmarks.
     pub fn forget(&self, url: &str) -> Result<()> {
-        self.0.execute("DELETE FROM page WHERE url = ?1", [url])?;
+        self.0.execute("UPDATE page SET bookmark = 0, visits = 0, last = 0 WHERE url = ?1", [url])?;
+        self.0.execute("DELETE FROM page WHERE url = ?1 AND later IS NULL", [url])?;
         Ok(())
     }
 
-    /// Bookmarks stay.
+    /// Bookmarks and the reading list stay.
     pub fn clear_history(&self) -> Result<()> {
-        self.0.execute_batch("DELETE FROM page WHERE NOT bookmark; UPDATE page SET visits = 0, last = 0;")
+        self.0.execute_batch(
+            "DELETE FROM page WHERE NOT bookmark AND later IS NULL; UPDATE page SET visits = 0, last = 0;",
+        )
     }
 
     pub fn session(&self) -> Result<Vec<SavedTab>> {
@@ -173,6 +207,10 @@ impl Store {
         }
         change.commit()
     }
+}
+
+fn read_page(row: &Row) -> Result<Page> {
+    Ok(Page { url: row.get(0)?, title: row.get(1)?, bookmark: row.get(2)? })
 }
 
 pub fn is_web(url: &str) -> bool {
@@ -221,6 +259,27 @@ mod tests {
 
         store.toggle_bookmark("https://saved.hu/", "Saved").unwrap();
         assert_eq!(urls(&store, ""), [""; 0]);
+    }
+
+    #[test]
+    fn the_reading_list_keeps_a_page_until_it_is_opened() {
+        let list = |store: &Store| -> Vec<_> { store.later().unwrap().into_iter().map(|p| p.url).collect() };
+        let store = Store::in_memory().unwrap();
+        store.visit("https://read.hu/").unwrap();
+        store.save_later("https://read.hu/", "Read").unwrap();
+        store.save_later("https://new.hu/", "New").unwrap();
+        assert_eq!(urls(&store, ""), ["https://read.hu/"], "an unread page is not history");
+
+        store.forget("https://read.hu/").unwrap();
+        store.clear_history().unwrap();
+        assert_eq!(urls(&store, ""), [""; 0]);
+        let store = Store::prepare(store.0).unwrap(); // the next start drops old pages
+        assert_eq!(list(&store).len(), 2);
+
+        store.visit("https://read.hu/").unwrap();
+        assert_eq!(list(&store), ["https://new.hu/"]);
+        store.remove_later("https://new.hu/").unwrap();
+        assert_eq!(list(&store), [""; 0]);
     }
 
     #[test]

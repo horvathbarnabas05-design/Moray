@@ -17,6 +17,7 @@ Könnyű böngésző Windowsra. A keret Rustban készült, az oldalakat a Window
 - **Elem elrejtése:** kattints egy zavaró dobozra, és azon az oldalon többé nem jelenik meg. Bármikor visszahozható.
 - **Olvasó nézet:** csak a cikk szövege és képei.
 - **Könyvjelzők és előzmények:** keresés a címsorból. A Chrome könyvjelzői egy gombbal átvehetők. Az előzmény 90 napig marad meg.
+- **Olvasólista:** a „Mentés későbbre” bezárja a lapot, és a kezdőlapra teszi a címét. Megnyitáskor lekerül onnan.
 - **Adatvédelem:** a megnyitott oldalba ágyazott más webhelyek nem kapnak és nem hagynak sütit, a linkekről pedig lekerülnek a követőkódok (`utm_…`, `fbclid`, `gclid` és társaik). A pajzs mindkettőt kikapcsolja az adott oldalon, a sütiket a következő indítástól.
 - **Privát ablak:** nem ment előzményt, a sütiket és a belépéseket bezáráskor elfelejti. A reklámszűrés ott is működik.
 - **Lapok visszaállítása** újraindítás vagy összeomlás után.

@@ -89,11 +89,11 @@ try {
   await until('duplicate next to it', async () => (await titles()) === 'b,bare,bare,a')
   await ui.run(`${box('a')}.querySelector('.name').click()`)
   await until('a in front', async () => (await active()) === 'a')
-  await menu('bare', 6) // of the first one
+  await menu('bare', 7) // of the first one
   await until('closed to the right', async () => (await titles()) === 'b,bare' && (await active()) === 'bare')
   await open('c')
   await open('d')
-  await menu('c', 5)
+  await menu('c', 6)
   await until('only c and the pinned tab', async () => (await titles()) === 'b,c' && (await active()) === 'c')
   await ui.run(`$('new').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); 1`)
   await until('one came back', async () => (await titles()) === 'b,c,d')

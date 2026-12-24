@@ -40,7 +40,7 @@ Safari-szerű kinézet és működés (a motor marad WebView2):
 
 25. ~~Letisztult felső sáv, rövid cím középen, „…” menü~~ ✔
 26. ~~Erősebb adatvédelem: más webhelyek sütijei, követőkódok a linkekben~~ ✔ (a sütitiltás nem dokumentált beállítás, a `tests/privacy.mjs` figyeli)
-27. Olvasólista
+27. ~~Olvasólista: „Mentés későbbre”~~ ✔ (csak a címet menti, az oldalt nem)
 28. Lapáttekintés
 29. Lapcsoportok
 
