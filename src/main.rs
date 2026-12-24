@@ -75,6 +75,7 @@ use webview2_com::{
 use windows::{
     Win32::Foundation::HWND,
     Win32::Foundation::POINT,
+    Win32::Graphics::Gdi::ClientToScreen,
     Win32::System::Com::IStream,
     Win32::UI::{
         Controls::Dialogs::{
@@ -85,12 +86,13 @@ use windows::{
         WindowsAndMessaging::{
             ASFW_ANY, AllowSetForegroundWindow, AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos,
             HWND_TOP, IDRETRY, IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION,
-            MB_ICONWARNING, MB_RETRYCANCEL, MB_YESNO, MESSAGEBOX_RESULT, MESSAGEBOX_STYLE, MF_GRAYED,
-            MF_SEPARATOR, MF_STRING, MessageBoxW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-            SetForegroundWindow, SetWindowPos, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu,
+            MB_ICONWARNING, MB_RETRYCANCEL, MB_YESNO, MENU_ITEM_FLAGS, MESSAGEBOX_RESULT, MESSAGEBOX_STYLE,
+            MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MessageBoxW, SWP_NOACTIVATE, SWP_NOMOVE,
+            SWP_NOSIZE, SetForegroundWindow, SetWindowPos, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
+            TPM_RIGHTALIGN, TRACK_POPUP_MENU_FLAGS, TrackPopupMenu,
         },
     },
-    core::{BOOL, HSTRING, Interface, PWSTR, w},
+    core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, w},
 };
 use wry::{
     NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows,
@@ -184,6 +186,10 @@ enum UiCommand {
     /// A right click on a tab.
     TabMenu {
         id: TabId,
+    },
+    Menu {
+        right: f64,
+        bottom: f64,
     },
     Go {
         text: String,
@@ -701,6 +707,7 @@ impl Browser {
                     self.apply_hidden(&page)?;
                 }
             }
+            UserEvent::Ui(UiCommand::Menu { right, bottom }) => self.main_menu(right, bottom)?,
             UserEvent::Ui(UiCommand::ToggleReader) => {
                 if let Some(view) = self.active_view() {
                     let proxy = self.proxy.clone();
@@ -723,7 +730,7 @@ impl Browser {
                 {
                     // On a new page the engine goes back to the last size that we changed, and
                     // reports it like a choice of the user. Nobody zooms that soon.
-                    if tab.arrived.is_some_and(|at| at.elapsed() < Duration::from_millis(300)) {
+                    if tab.arrived.is_some_and(|at| at.elapsed() < Duration::from_millis(100)) {
                         self.apply_zoom(view, &page)?;
                     } else if same_zoom(zoom_of(view)?, zoom) {
                         self.sites.set_zoom(&page, zoom)?;
@@ -912,50 +919,84 @@ impl Browser {
         self.views.get(&id).map_or(Ok(()), |view| set_muted(view, tab.muted))
     }
 
-    /// Windows' own menu, because our strip is too low to hold one.
+    /// Windows' own menu, because our strip is too low to hold one. Rows without a text are lines.
+    /// Returns the index of the chosen row.
+    fn choose(
+        &self,
+        rows: &[(PCWSTR, MENU_ITEM_FLAGS)],
+        at: POINT,
+        align: TRACK_POPUP_MENU_FLAGS,
+    ) -> Result<usize> {
+        // SAFETY: the menu lives until `DestroyMenu`, the texts outlive it, the window is ours.
+        unsafe {
+            let menu = CreatePopupMenu()?;
+            for (index, (text, flags)) in rows.iter().enumerate() {
+                let flags = if text.is_null() { MF_SEPARATOR } else { *flags };
+                AppendMenuW(menu, flags, index + 1, *text)?;
+            }
+            // Windows only keeps a menu open for the window in front.
+            let _ = SetForegroundWindow(self.hwnd());
+            let flags = TPM_RETURNCMD | TPM_NONOTIFY | align;
+            let chosen = TrackPopupMenu(menu, flags, at.x, at.y, None, self.hwnd(), None);
+            DestroyMenu(menu)?;
+            Ok((chosen.0 as usize).wrapping_sub(1)) // no row has the index that "nothing" becomes
+        }
+    }
+
     fn tab_menu(&mut self, id: TabId) -> Result<()> {
-        const PIN: usize = 1;
-        const MUTE: usize = 2;
-        const DUPLICATE: usize = 3;
-        const CLOSE: usize = 4;
-        const CLOSE_OTHERS: usize = 5;
-        const CLOSE_RIGHT: usize = 6;
         let (others, right) = (self.tabs.others(id, false), self.tabs.others(id, true));
         let enabled = |ids: &[TabId]| if ids.is_empty() { MF_GRAYED } else { MF_STRING };
         let Some(tab) = self.tabs.get(id) else { return Ok(()) };
-        let pin = if tab.pinned { w!("&Rögzítés feloldása") } else { w!("&Rögzítés") };
         let url = tab.url.clone();
-        let mute = if tab.muted { w!("&Hang bekapcsolása") } else { w!("&Némítás") };
-        // SAFETY: the menu lives until `DestroyMenu`, the texts are static, the window is ours.
-        let chosen = unsafe {
-            let menu = CreatePopupMenu()?;
-            AppendMenuW(menu, MF_STRING, PIN, pin)?;
-            AppendMenuW(menu, MF_STRING, MUTE, mute)?;
-            AppendMenuW(menu, MF_STRING, DUPLICATE, w!("Lap &megkettőzése"))?;
-            AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
-            AppendMenuW(menu, MF_STRING, CLOSE, w!("Lap &bezárása"))?;
-            AppendMenuW(menu, enabled(&others), CLOSE_OTHERS, w!("&Többi lap bezárása"))?;
-            AppendMenuW(menu, enabled(&right), CLOSE_RIGHT, w!("&Jobbra lévő lapok bezárása"))?;
-            let mut at = POINT::default();
-            GetCursorPos(&mut at)?;
-            // Windows only keeps a menu open for the window in front.
-            let _ = SetForegroundWindow(self.hwnd());
-            let chosen =
-                TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, at.x, at.y, None, self.hwnd(), None);
-            DestroyMenu(menu)?;
-            chosen.0 as usize
-        };
-        match chosen {
-            PIN => self.tabs.toggle_pin(id),
-            MUTE => self.toggle_mute(id)?,
-            DUPLICATE => {
+        let rows = [
+            (if tab.pinned { w!("&Rögzítés feloldása") } else { w!("&Rögzítés") }, MF_STRING),
+            (if tab.muted { w!("&Hang bekapcsolása") } else { w!("&Némítás") }, MF_STRING),
+            (w!("Lap &megkettőzése"), MF_STRING),
+            (PCWSTR::null(), MF_STRING),
+            (w!("Lap &bezárása"), MF_STRING),
+            (w!("&Többi lap bezárása"), enabled(&others)),
+            (w!("&Jobbra lévő lapok bezárása"), enabled(&right)),
+        ];
+        let mut at = POINT::default();
+        // SAFETY: the out-pointer is a valid local.
+        unsafe { GetCursorPos(&mut at)? };
+        match self.choose(&rows, at, TPM_LEFTALIGN)? {
+            0 => self.tabs.toggle_pin(id),
+            1 => self.toggle_mute(id)?,
+            2 => {
                 self.tabs.activate(id); // a new tab opens next to the active one
                 self.open_tab(&url)?;
             }
-            CLOSE => self.close_tabs(&[id])?,
-            CLOSE_OTHERS => self.close_tabs(&others)?,
-            CLOSE_RIGHT => self.close_tabs(&right)?,
+            4 => self.close_tabs(&[id])?,
+            5 => self.close_tabs(&others)?,
+            6 => self.close_tabs(&right)?,
             _ => {}
+        }
+        Ok(())
+    }
+
+    /// What is not needed all the time. `right` and `bottom` are those of the button, in the strip.
+    fn main_menu(&self, right: f64, bottom: f64) -> Result<()> {
+        let on_page = if self.active_view().is_some() && !self.start { MF_STRING } else { MF_GRAYED };
+        let bar = |bar| if self.extra_bar == Some(bar) { MF_CHECKED } else { MF_STRING };
+        let rows = [
+            (w!("&Privát ablak\tCtrl+N"), MF_STRING, Some(UiCommand::PrivateWindow)),
+            (PCWSTR::null(), MF_STRING, None),
+            (w!("&Olvasó nézet"), on_page, Some(UiCommand::ToggleReader)),
+            (w!("&Keresés az oldalon\tCtrl+F"), on_page, Some(UiCommand::Find)),
+            (w!("Zavaró &elem elrejtése"), on_page | bar(ExtraBar::Hiding), Some(UiCommand::ToggleHiding)),
+            (PCWSTR::null(), MF_STRING, None),
+            (w!("&Jelszavak"), bar(ExtraBar::Passwords), Some(UiCommand::Passwords(PasswordCommand::Toggle))),
+            (w!("&Memóriahasználat"), bar(ExtraBar::Memory), Some(UiCommand::ToggleMemory)),
+            (w!("&Beállítások"), bar(ExtraBar::Settings), Some(UiCommand::ToggleSettings)),
+        ];
+        let mut at = POINT { x: self.scaled(right) as i32, y: self.scaled(bottom) as i32 };
+        // SAFETY: the pointer is a valid local and the window is ours.
+        unsafe { ClientToScreen(self.hwnd(), &mut at).ok()? };
+        let chosen =
+            self.choose(&rows.each_ref().map(|(text, flags, _)| (*text, *flags)), at, TPM_RIGHTALIGN)?;
+        if let Some((.., Some(command))) = rows.into_iter().nth(chosen) {
+            post(&self.proxy, UserEvent::Ui(command));
         }
         Ok(())
     }

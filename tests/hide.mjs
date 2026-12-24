@@ -25,7 +25,7 @@ try {
       await tab.call('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
   }
 
-  await ui.run(`$('hide').click()`)
+  await ui.run(`send('toggle_hiding')`)
   await until('picking', async () => /^Kattints/.test(await hint()) && one.run(`!!window.__hellbenderPick`))
   await click(one, 50, 80)
   await until('box hidden', async () => !(await shown(one, '.box')))
@@ -51,7 +51,7 @@ try {
   assert.ok(await shown(one, '#other'))
   step('it stays hidden on every page of the site, also after a restart')
 
-  await ui.run(`$('hide').click()`)
+  await ui.run(`send('toggle_hiding')`)
   await until('bar', () => ui.run(`!$('hiding').hidden && !$('all').disabled`))
   await ui.run(`$('all').click()`)
   await until('visible again', () => shown(one, '.box'))

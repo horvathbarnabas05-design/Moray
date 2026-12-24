@@ -25,7 +25,7 @@ try {
   draft.close()
   await open('last')
 
-  await ui.run(`$('chip').click()`)
+  await ui.run(`send('toggle_memory')`)
   const row = name => ui.run(`(row => row && { mb: Number(row.querySelector('.bytes').textContent.replace(/\\D/g, '')),
     note: row.querySelector('.note')?.textContent, button: !!row.querySelector('button') })(
     [...document.querySelectorAll('#memory > div')].find(row => row.querySelector('.title')?.textContent === '${name}'))`)
@@ -48,7 +48,7 @@ try {
   assert.ok((await targets()).some(t => t.url.endsWith('/draft')))
   step('a tab with typed text only sleeps')
 
-  await ui.run(`$('chip').click()`)
+  await ui.run(`send('toggle_memory')`)
   await until('closed', () => ui.run(`$('memory').hidden && innerHeight < 100`))
   await ui.run(`document.querySelector('.name').click()`)
   await until('loads again', () => hits.filter(url => url === '/big').length === 2)

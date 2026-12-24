@@ -8,9 +8,10 @@ Könnyű böngésző Windowsra. A keret Rustban készült, az oldalakat a Window
 
 ## Mit tud
 
+- **Letisztult felső sáv:** a címsorban csak a webhely valódi neve látszik, kattintásra a teljes cím. A ritkábban használt dolgok a „…” menüben vannak.
 - **Alvó fülek:** a háttérben lévő fül 5 perc után elalszik (állítható), 30 perc után elengedi a memóriát, és kattintásra újratölt. Nem alszik el, amiben hang szól vagy letöltés fut, és megmarad, amibe szöveget írtál. Ha kis méretre teszed az ablakot, a látható lap is elalszik, és visszanyitáskor ott folytatja, ahol abbahagyta.
 - **Reklámszűrés:** a Brave szűrőmotorja az EasyList, az EasyPrivacy és a hufilter listával. A YouTube videóreklámjait is kiveszi, és a görgetés közben betöltődő reklámhelyeket is elrejti. A pajzs gomb oldalanként kikapcsolja.
-- **Memórialista:** a processzort ábrázoló gomb megmutatja, melyik lap mennyi memóriát használ, és egy kattintással elaltatja, amelyik nem kell.
+- **Memórialista:** a „…” menüből nyílik, megmutatja, melyik lap mennyi memóriát használ, és egy kattintással elaltatja, amelyik nem kell.
 - **Lapfülek:** oldalikonok, áthúzás egérrel, némítás a hangszóró ikonnal. Jobb gombbal a fülön: rögzítés, megkettőzés, a többi vagy a jobbra lévő lapok bezárása.
 - **Nagyítás:** minden oldal megjegyzi, mekkorára állítottad.
 - **Elem elrejtése:** kattints egy zavaró dobozra, és azon az oldalon többé nem jelenik meg. Bármikor visszahozható.
@@ -21,7 +22,7 @@ Könnyű böngésző Windowsra. A keret Rustban készült, az oldalakat a Window
 - **Jelszavak:** belépés után felajánlja a mentést, kitöltés kattintásra, import és export a Chrome, az Edge és a Firefox CSV-formátumában.
 - **Alapértelmezett böngésző** lehet: a címsor listájának alján vehető fel a Windows böngészőlistájára. Visszavonás: `hellbender.exe --unregister`.
 - **Kezdőlap:** az új lapon a könyvjelzők és a legutóbbi oldalak várnak.
-- **Beállítások:** a címsor jobb szélén lévő csúszkás gombbal kereső (Google, DuckDuckGo, Bing, Brave), világos vagy sötét téma és altatási idő választható.
+- **Beállítások:** a „…” menüben kereső (Google, DuckDuckGo, Bing, Brave), világos vagy sötét téma és altatási idő választható.
 - **Felugró ablakok tiltása:** új ablak csak kattintásra nyílik.
 
 | Billentyű | |

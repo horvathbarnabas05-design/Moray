@@ -36,4 +36,12 @@ Mindennapi kényelem:
 23. ~~Belépés után felajánlja a jelszó mentését~~ ✔ (sikertelen belépés után is felajánlhatja, ha az oldal közben újratölt)
 24. Titkosított kapcsolat előnyben: a motor magától a `https` változatot nyitja meg, ha van. Kódot nem igényelt.
 
+Safari-szerű kinézet és működés (a motor marad WebView2):
+
+25. ~~Letisztult felső sáv, rövid cím középen, „…” menü~~ ✔
+26. Erősebb adatvédelem: más webhelyek sütijei, követőkódok a linkekben
+27. Olvasólista
+28. Lapáttekintés
+29. Lapcsoportok
+
 Nyitott: nincs digitális aláírás. Egy megnyitott helyi HTML-fájl képei és keretei hálózati megosztásra mutathatnak, ezt nem vizsgáltuk.

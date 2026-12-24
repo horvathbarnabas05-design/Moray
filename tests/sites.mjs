@@ -21,11 +21,16 @@ const page = async (title, not) => browser.connect(await until(title, async () =
   (await browser.targets()).find(t => t.title === title && t.id !== not)))
 const go = text => ui.run(`address.value = ${JSON.stringify(text)}; $('bar').requestSubmit()`)
 const size = page => page.run('Math.round(devicePixelRatio * 100)')
-const key = async (page, code, name, times = 1) => {
-  for (; times; times--) for (const type of ['rawKeyDown', 'keyUp'])
+const key = async (page, code, name) => {
+  for (const type of ['rawKeyDown', 'keyUp'])
     await page.call('Input.dispatchKeyEvent', { type, key: name, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code, modifiers: 2 })
 }
-const PLUS = [107, '+']
+// The engine drops the key while another window is in front, as when tests run side by side.
+const zoomTo = (page, wanted, ...sign) => until('zoom ' + wanted, async () => {
+  if ((await size(page)) === wanted) return true
+  await key(page, ...sign)
+  await sleep(300)
+})
 
 try {
   let first = await page('/a')
@@ -33,9 +38,8 @@ try {
   const usual = await size(first)
   await go(`${other}/b`)
   const there = await page('/b')
-  await sleep(300)
-  await key(there, ...PLUS, 2)
-  await until('zoom', async () => (await size(there)) === usual * 1.25) // 110%, then 125%
+  await sleep(500)
+  await zoomTo(there, usual * 1.25, 107, '+') // 110%, then 125%
   const large = await size(there)
   await go(`${base}/a`)
   first = await page('/a')
@@ -57,8 +61,7 @@ try {
   const again = await page('/g')
   await until('large on the next page', async () => (await size(again)) === large)
   await sleep(500)
-  await key(again, 109, '-', 2)
-  await until('back to the usual size', async () => (await size(again)) === usual)
+  await zoomTo(again, usual, 109, '-')
   await go(`${other}/f`)
   await sleep(700)
   assert.equal(await size(await page('/f')), usual)
@@ -105,11 +108,11 @@ try {
   await until('gone', async () => (await offer()) === null)
   await go(`${base}/login`)
   await until('form', async () => (await page('login')).run(`p.value === ''`))
-  await ui.run(`$('key').click()`)
+  await ui.run(`send('passwords', { action: 'toggle' })`)
   await until('saved user', () => ui.run(`$('logins').textContent.includes('me@x.test')`))
   await ui.run(`$('logins').querySelector('button').click()`)
   await until('filled', async () => (await page('login')).run(`p.value === 'second'`))
-  await ui.run(`$('key').click()`)
+  await ui.run(`send('passwords', { action: 'toggle' })`)
   step('a changed password is updated')
 
   await login('/login', 'third')

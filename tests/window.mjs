@@ -2,7 +2,7 @@
 // Usage: node tests/window.mjs [path to hellbender.exe]
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { launch, serve, sleep, step, until, windowOf } from './driver.mjs'
+import { choose, launch, serve, sleep, step, until, windowOf } from './driver.mjs'
 
 const { base, close } = await serve((request, response) => response.end('<title>page</title>'))
 const browser = await launch(`${base}/`, { port: 9355 })
@@ -45,6 +45,41 @@ try {
   await until('restored', () => ui.run(`!document.documentElement.classList.contains('maximised')`))
   assert.ok(!look(window).zoomed)
   step('maximise and restore')
+
+  const port = new URL(base).port
+  const site = () => ui.run(`getComputedStyle($('site')).display === 'none' ? null : $('site').textContent`)
+  const visit = async (address, shown) => {
+    await ui.run(`address.value = '${address}'; $('bar').requestSubmit()`)
+    await until(shown, async () => (await site()) === shown)
+    assert.equal(await ui.run('address.value'), address)
+  }
+  await visit(`http://www.bank.localhost:${port}/login?to=other.test`, `bank.localhost:${port}`)
+  await visit(`http://bank.hu.evil.localhost:${port}/`, `bank.hu.evil.localhost:${port}`)
+  await visit(`http://xn--bnk-6cd.localhost:${port}/`, `xn--bnk-6cd.localhost:${port}`) // a Cyrillic letter in "bank"
+  const long = 'www-my-bank-hu-'.repeat(4) + 'x'
+  await visit(`http://${long}.${long}.evil.localhost:${port}/`, `${long}.${long}.evil.localhost:${port}`)
+  assert.ok(await ui.run(`(([name, box]) => name.left < box.left && name.right <= box.right)([$('site').firstChild, $('site')].map(e => e.getBoundingClientRect()))`), 'the end of a long name shows')
+  await ui.call('Emulation.setFocusEmulationEnabled', { enabled: true })
+  await ui.run('address.focus()')
+  await until('whole address', async () => (await site()) === null)
+  assert.match(await ui.run('address.value'), /^http:.*evil/)
+  await ui.run('address.blur()')
+  await until('site again', async () => (await site()) !== null)
+  step('only the real name of the site shows until the address is clicked')
+
+  const menu = async nth => {
+    for (let tries = 1; ; tries++) {
+      await ui.run(`$('more').click()`)
+      try { return await choose(browser.pid, nth) } catch (error) { if (tries === 3) throw error }
+    }
+  }
+  for (const [nth, id] of [[4, 'hiding'], [5, 'passwords'], [6, 'memory'], [7, 'settings']]) {
+    await menu(nth)
+    await until(id, () => ui.run(`!$('${id}').hidden`))
+  }
+  await ui.run(`$('settings').querySelector('.shut').click()`)
+  await until('shut', () => ui.run(`$('settings').hidden`))
+  step('the menu opens the bars, and each has a button to close it')
 
   await ui.run(`for (let i = 0; i < 60; i++) $('tabs').append($('tabs').firstChild.cloneNode(true)); 1`)
   assert.ok(await ui.run(`$('close').getBoundingClientRect().right <= innerWidth && $('space').offsetWidth >= 48`))

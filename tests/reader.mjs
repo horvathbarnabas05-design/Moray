@@ -35,7 +35,7 @@ try {
   }
   await page.call('DOM.enable')
   assert.deepEqual(await page.run('[window.hacked ?? 0, window.ran]'), [0, 1], 'before')
-  await ui.run(`$('reader').click()`)
+  await ui.run(`send('toggle_reader')`)
   const html = await until('reader', view)
   for (const word of ['A cím', 'first', 'second', 'Loose text', 'Kép', `${base}/photo.png`, `${base}/next`]) assert.ok(html.includes(word), word)
   for (const word of ['invisible', 'sidebar', 'footer', 'Related', 'Menu', 'javascript:', 'onclick', 'onerror', '<script']) assert.ok(!html.includes(word), word)
@@ -44,9 +44,9 @@ try {
 
   await page.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
   await until('closed', async () => !(await view()))
-  await ui.run(`$('reader').click()`)
+  await ui.run(`send('toggle_reader')`)
   await until('open again', view)
-  await ui.run(`$('reader').click()`)
+  await ui.run(`send('toggle_reader')`)
   await until('closed by the button', async () => !(await view()))
   assert.equal(await page.run('document.documentElement.style.overflow'), '')
   step('Escape and the button close it')
@@ -54,7 +54,7 @@ try {
   await ui.run(`address.value = '${base}/shop'; $('bar').requestSubmit()`)
   await until('shop', () => ui.run(`document.querySelector('.active .name').textContent === 'Bolt'`))
   const box = answer(browser.pid)
-  await ui.run(`$('reader').click()`)
+  await ui.run(`send('toggle_reader')`)
   assert.match(await box, /nem találtam cikket/)
   step('a page without an article says so')
 } finally {

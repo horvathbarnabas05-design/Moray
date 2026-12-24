@@ -114,7 +114,7 @@ try {
   const login = await page('/login')
   const field = id => login.run(`document.querySelector('#${id}').value`)
   const notice = text => until(text, async () => (await ui.run(`$('notice').textContent`)).includes(text))
-  await ui.run(`$('key').click()`)
+  await ui.run(`send('passwords', { action: 'toggle' })`)
   await notice('nincs mentett')
   await ui.run(`$('save').click()`)
   await notice('Nem találtam')
@@ -126,7 +126,7 @@ try {
   await ui.run(`document.querySelector('#logins button').click()`)
   await until('filled', async () => (await field('p')) === 'a"b</script>é' && (await field('u')) === 'teszt')
   assert.equal(await login.run('window.told'), 1)
-  await ui.run(`$('key').click()`)
+  await ui.run(`send('passwords', { action: 'toggle' })`)
   step('password is saved and filled on click')
 
   await ui.run(`location.href = ${JSON.stringify(base)}; 1`).catch(() => {})
