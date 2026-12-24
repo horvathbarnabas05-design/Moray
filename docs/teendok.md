@@ -51,6 +51,6 @@ Safari-szerű kinézet és működés (a motor marad WebView2):
 35. ~~Webhely alkalmazásként: saját ablak, ikon és hely a Start menüben~~ ✔ (ugyanaz a menüpont törli; az új ablakban nyíló linkek a böngészőbe kerülnek)
 36. ~~Új kinézet: egybefüggő felület, fent a cím, alatta végig a lapok~~ ✔
 37. ~~Új név: Moray~~ ✔ (a korábbi Hellbender adatai az első indításkor átköltöznek)
-38. ~~Új logó: összetekeredett muréna, a feje egérmutató~~ ✔
+38. ~~Új logó: dőlt M ezüst és lila pengékből~~ ✔
 
 Nyitott: nincs digitális aláírás. Egy megnyitott helyi HTML-fájl képei és keretei hálózati megosztásra mutathatnak, ezt nem vizsgáltuk.
