@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="hu">
+<meta charset="utf-8">
+<title>Hellbender UI</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bar: light-dark(#d9d4cb, #1d1b19);
+    --face: light-dark(#f7f5f1, #2c2926);
+    --field: light-dark(#fff, #1d1b19);
+    --text: light-dark(#26221d, #ece6dd);
+    --dim: light-dark(#6b635a, #a69c90);
+    --accent: light-dark(#a8461c, #e07a45);
+  }
+  * { box-sizing: border-box }
+  body { margin: 0; height: 100vh; overflow: hidden; user-select: none; background: var(--bar);
+    color: var(--text); font: 13px "Segoe UI Variable Text", "Segoe UI", sans-serif }
+  button { border: 0; background: none; color: inherit; font: inherit; border-radius: 6px }
+  button:hover:enabled { background: color-mix(in srgb, var(--text) 12%, transparent) }
+  button:disabled { opacity: .35 }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+  #strip { display: flex; height: 40px; padding: 6px 8px 0; gap: 2px }
+  #tabs { display: flex; min-width: 0; gap: 2px }
+  .tab { display: flex; align-items: center; flex: 0 1 220px; min-width: 36px; width: 220px;
+    border-radius: 8px 8px 0 0; color: var(--dim) }
+  .tab.active { background: var(--face); color: var(--text); min-width: 90px }
+  .name { flex: 1; min-width: 0; height: 100%; padding: 0 4px 0 12px; text-align: left;
+    overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+  .name:hover:enabled { background: none }
+  .loading .name { color: var(--accent) }
+  .close { width: 24px; height: 24px; margin-right: 5px; flex: none }
+  .tab:not(.active):not(:hover) .close { opacity: .55 }
+  #new { width: 32px; height: 30px; font-size: 18px; flex: none }
+  #bar { display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 8px; background: var(--face) }
+  #bar button { width: 34px; height: 32px; font-size: 16px }
+  #address { flex: 1; min-width: 0; height: 32px; padding: 0 14px; border: 0; border-radius: 8px;
+    background: var(--field); color: inherit; font: inherit; font-size: 14px }
+</style>
+<div id="strip">
+  <div id="tabs"></div>
+  <button id="new" title="Új lap (Ctrl+T)" aria-label="Új lap">+</button>
+</div>
+<form id="bar">
+  <button type="button" id="back" title="Vissza (Alt+←)" aria-label="Vissza">←</button>
+  <button type="button" id="forward" title="Előre (Alt+→)" aria-label="Előre">→</button>
+  <button type="button" id="reload" title="Újratöltés (F5)" aria-label="Újratöltés">↻</button>
+  <input id="address" spellcheck="false" autocomplete="off" placeholder="Keresés vagy webcím"
+    aria-label="Keresés vagy webcím">
+</form>
+<script>
+  const $ = id => document.getElementById(id)
+  const send = (cmd, rest) => window.ipc.postMessage(JSON.stringify({ cmd, ...rest }))
+  const address = $('address')
+  let editing = false, active = null, url = '', drawn = ''
+
+  window.render = state => {
+    const strip = JSON.stringify([state.tabs, state.active])
+    if (strip !== drawn) { // redrawing mid-click would swallow the click
+      drawn = strip
+      $('tabs').replaceChildren(...state.tabs.map(tab => {
+        const box = document.createElement('div')
+        box.className = 'tab'
+        box.classList.toggle('active', tab.id === state.active)
+        box.classList.toggle('loading', tab.loading)
+        box.dataset.id = tab.id
+        const name = document.createElement('button')
+        name.className = 'name'
+        name.textContent = name.title = tab.title || 'Új lap'
+        if (tab.id === state.active) name.setAttribute('aria-current', 'page')
+        const close = document.createElement('button')
+        close.className = 'close'
+        close.textContent = '×'
+        close.title = 'Lap bezárása (Ctrl+W)'
+        close.setAttribute('aria-label', 'Lap bezárása: ' + name.title)
+        box.append(name, close)
+        return box
+      }))
+    }
+    if (state.active !== active) editing = false
+    active = state.active
+    url = state.url
+    if (!editing && address.value !== url) address.value = url
+    $('back').disabled = !state.canBack
+    $('forward').disabled = !state.canForward
+  }
+  window.focusAddress = () => { address.focus(); address.select() }
+
+  $('tabs').onclick = $('tabs').onauxclick = event => {
+    const box = event.target.closest('.tab')
+    if (!box || event.button === 2) return
+    const close = event.button === 1 || event.target.closest('.close')
+    send(close ? 'close' : 'activate', { id: Number(box.dataset.id) })
+  }
+  $('new').onclick = () => send('new_tab')
+  for (const id of ['back', 'forward', 'reload']) $(id).onclick = () => send(id)
+
+  address.oninput = () => { editing = true }
+  address.onfocus = () => setTimeout(() => address.select())
+  address.onblur = () => { if (!editing) address.value = url }
+  address.onkeydown = event => {
+    if (event.key !== 'Escape') return
+    editing = false
+    address.value = url
+    address.select()
+  }
+  $('bar').onsubmit = event => {
+    event.preventDefault()
+    editing = false
+    send('go', { text: address.value })
+    address.blur()
+  }
+  send('ready')
+</script>
+</html>

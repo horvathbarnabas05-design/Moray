@@ -1,0 +1,92 @@
+//! Turns what was typed into the address bar into a URL.
+
+use std::net::Ipv4Addr;
+
+use url::{Host, Url};
+
+/// Returns the URL to load, or `None` for blank input. Anything that does not
+/// look like an address, including `javascript:`, becomes a web search.
+pub fn resolve(input: &str) -> Option<String> {
+    let input = input.trim();
+    if input.is_empty() {
+        return None;
+    }
+    Some(as_address(input).unwrap_or_else(|| search(input)))
+}
+
+fn as_address(input: &str) -> Option<String> {
+    if input.contains(char::is_whitespace) {
+        return None;
+    }
+    if let Ok(url) = Url::parse(input)
+        && matches!(url.scheme(), "http" | "https" | "file" | "about")
+    {
+        return Some(url.into());
+    }
+
+    let authority = input.split(['/', '?', '#']).next()?;
+    if authority.contains('@') {
+        return None; // an e-mail address, not a site
+    }
+    let mut url = Url::parse(&format!("http://{input}")).ok()?;
+    let is_public_name = match url.host()? {
+        Host::Domain("localhost") | Host::Ipv6(_) => false,
+        // `Url` reads "3.14" as 3.0.0.14, so insist on a full dotted quad.
+        Host::Ipv4(_) => {
+            authority.split(':').next()?.parse::<Ipv4Addr>().ok()?;
+            false
+        }
+        Host::Domain(name) if name.contains('.') && !name.starts_with('.') && !name.ends_with('.') => true,
+        Host::Domain(_) => return None,
+    };
+    if is_public_name {
+        url.set_scheme("https").ok()?;
+    }
+    Some(url.into())
+}
+
+fn search(query: &str) -> String {
+    let mut url = Url::parse("https://www.google.com/search").expect("constant URL is valid");
+    url.query_pairs_mut().append_pair("q", query);
+    url.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[track_caller]
+    fn check(input: &str, expected: &str) {
+        assert_eq!(resolve(input).as_deref(), Some(expected), "input: {input}");
+    }
+
+    #[test]
+    fn addresses_are_opened() {
+        check(" example.com ", "https://example.com/");
+        check("example.com/a?b=c#d", "https://example.com/a?b=c#d");
+        check("example.com:8443/x", "https://example.com:8443/x");
+        check("http://example.com", "http://example.com/");
+        check("árvíztűrő.hu", "https://xn--rvztr-wqa0gx3bwi.hu/");
+    }
+
+    #[test]
+    fn local_addresses_use_plain_http() {
+        check("localhost:3000", "http://localhost:3000/");
+        check("192.168.1.1", "http://192.168.1.1/");
+    }
+
+    #[test]
+    fn everything_else_is_searched() {
+        check("rust lang", "https://www.google.com/search?q=rust+lang");
+        check("c++ & rust", "https://www.google.com/search?q=c%2B%2B+%26+rust");
+        check("hellbender", "https://www.google.com/search?q=hellbender");
+        check("3.14", "https://www.google.com/search?q=3.14");
+        check("me@example.com", "https://www.google.com/search?q=me%40example.com");
+        check("javascript:alert(1)", "https://www.google.com/search?q=javascript%3Aalert%281%29");
+    }
+
+    #[test]
+    fn blank_input_does_nothing() {
+        assert_eq!(resolve("  "), None);
+    }
+}
