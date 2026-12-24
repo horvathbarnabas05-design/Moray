@@ -84,6 +84,8 @@ const PASSWORD_BAR_HEIGHT: f64 = 44.0;
 /// One line of the list under the address bar; its last line holds commands.
 const ROW_HEIGHT: f64 = 34.0;
 const MAX_ROWS: usize = 9;
+/// Command line switch of a private window.
+const PRIVATE: &str = "--private";
 const BLANK: &str = "about:blank";
 /// Background tabs sleep after 5 minutes and are released after 30.
 const REST: Limits = Limits { sleep: Duration::from_secs(5 * 60), release: Duration::from_secs(30 * 60) };
@@ -119,6 +121,7 @@ enum UiCommand {
     Ready,
     NewTab,
     ReopenTab,
+    PrivateWindow,
     Close {
         id: TabId,
     },
@@ -164,6 +167,7 @@ enum PasswordCommand {
 enum Shortcut {
     NewTab,
     ReopenTab,
+    PrivateWindow,
     CloseTab,
     FocusAddress,
     Bookmark,
@@ -181,6 +185,7 @@ struct UiState<'a> {
     passwords: Option<PasswordBar<'a>>,
     blocking: bool,
     bookmarked: bool,
+    private: bool,
 }
 
 #[derive(Serialize)]
@@ -207,6 +212,9 @@ struct Browser {
     tabs: Tabs,
     shown: Option<TabId>,
     fullscreen: bool,
+    /// Leaves no trace: the engine keeps nothing on disk, and we store nothing
+    /// unless the user asks for it, such as a bookmark or a password.
+    private: bool,
     limits: Limits,
     downloads: Downloads,
     blocker: Rc<Blocker>,
@@ -224,9 +232,9 @@ struct Browser {
 }
 
 impl Browser {
-    fn new(event_loop: &EventLoop<UserEvent>) -> Result<Self> {
+    fn new(event_loop: &EventLoop<UserEvent>, private: bool) -> Result<Self> {
         let window = WindowBuilder::new()
-            .with_title("Hellbender")
+            .with_title(if private { "Hellbender – privát" } else { "Hellbender" })
             // The first icon that build.rs puts into the program.
             .with_window_icon(Icon::from_resource(1, None).ok())
             .with_inner_size(LogicalSize::new(1280.0, 860.0))
@@ -238,15 +246,17 @@ impl Browser {
         let password_file = data.join("passwords.bin");
         std::fs::create_dir_all(&data)?;
         let store = open_store(&data.join("pages.db"))?;
-        let session_lock =
-            File::create(data.join("session.lock")).ok().filter(|file| file.try_lock().is_ok());
-        let blocker = Rc::new(Blocker::new(data.join("allowed-sites.txt")));
+        let lock = || File::create(data.join("session.lock")).ok().filter(|file| file.try_lock().is_ok());
+        let session_lock = if private { None } else { lock() };
+        let blocker = Rc::new(Blocker::new(data.join("allowed-sites.txt"), !private));
         let filters = proxy.clone();
         block::keep_updated(data.join("filters"), move |engine| post(&filters, UserEvent::Filters(engine)));
         let mut context = WebContext::new(Some(data));
         let ipc = proxy.clone();
         let loaded = Cell::new(false);
         let ui = WebViewBuilder::new_with_web_context(&mut context)
+            // Keeps the private session alive even while every tab is released.
+            .with_incognito(private)
             .with_html(include_str!("../ui/index.html"))
             .with_ipc_handler(move |request| match serde_json::from_str(request.body()) {
                 Ok(command) => post(&ipc, UserEvent::Ui(command)),
@@ -274,6 +284,7 @@ impl Browser {
             tabs: Tabs::default(),
             shown: None,
             fullscreen: false,
+            private,
             limits: limits(),
             downloads: Downloads::default(),
             blocker,
@@ -345,6 +356,7 @@ impl Browser {
                 true
             })
             .with_environment(self.environment.clone())
+            .with_incognito(self.private)
             .with_initialization_script(include_str!("../ui/typed.js"))
             .with_visible(false)
             .with_focused(false)
@@ -370,7 +382,9 @@ impl Browser {
             UserEvent::OpenTab(url) => self.open_tab(&url)?,
             UserEvent::Title(id, title) => {
                 if let Some(tab) = self.tabs.get_mut(id) {
-                    log(self.store.set_title(&tab.url, &title));
+                    if !self.private {
+                        log(self.store.set_title(&tab.url, &title));
+                    }
                     tab.title = title;
                 }
             }
@@ -419,7 +433,9 @@ impl Browser {
             UserEvent::SourceChanged(id) => {
                 if let (Some(view), Some(tab)) = (self.views.get(&id), self.tabs.get_mut(id)) {
                     tab.url = view.url()?;
-                    log(self.store.visit(&tab.url));
+                    if !self.private {
+                        log(self.store.visit(&tab.url));
+                    }
                 }
             }
             UserEvent::Ui(UiCommand::ToggleBookmark) | UserEvent::Shortcut(Shortcut::Bookmark) => {
@@ -460,6 +476,9 @@ impl Browser {
                 if let Some(url) = self.closed.pop() {
                     self.open_tab(&url)?;
                 }
+            }
+            UserEvent::Ui(UiCommand::PrivateWindow) | UserEvent::Shortcut(Shortcut::PrivateWindow) => {
+                std::process::Command::new(std::env::current_exe()?).arg(PRIVATE).spawn()?;
             }
             UserEvent::Ui(UiCommand::Close { id }) => self.close_tab(id)?,
             UserEvent::Shortcut(Shortcut::CloseTab) => {
@@ -777,6 +796,7 @@ impl Browser {
         let state = UiState {
             passwords,
             blocking: self.blocker.is_on(&url),
+            private: self.private,
             bookmarked: self.store.is_bookmarked(&url)?,
             tabs: self
                 .tabs
@@ -932,6 +952,7 @@ fn shortcut_with_ctrl(key: u32, shift: bool) -> Option<Shortcut> {
     match u8::try_from(key).ok()? {
         b'T' if shift => Some(Shortcut::ReopenTab),
         b'T' => Some(Shortcut::NewTab),
+        b'N' if !shift => Some(Shortcut::PrivateWindow),
         b'W' if !shift => Some(Shortcut::CloseTab),
         b'D' if !shift => Some(Shortcut::Bookmark),
         b'L' if !shift => Some(Shortcut::FocusAddress),
@@ -1092,9 +1113,10 @@ fn data_dir() -> Result<PathBuf> {
 
 fn run() -> Result<()> {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
-    let mut browser = Browser::new(&event_loop)?;
+    let (switches, urls): (Vec<_>, Vec<_>) = std::env::args().skip(1).partition(|arg| arg.starts_with("--"));
+    let mut browser = Browser::new(&event_loop, switches.iter().any(|switch| switch == PRIVATE))?;
     browser.layout()?;
-    let start = std::env::args().nth(1).and_then(|arg| address::resolve(&arg));
+    let start = urls.first().and_then(|arg| address::resolve(arg));
     log(browser.restore_tabs());
     match start {
         Some(url) => browser.open_tab(&url)?,
@@ -1157,6 +1179,7 @@ mod tests {
         let key = |key: u8, shift| shortcut_with_ctrl(key.into(), shift);
         assert_eq!(key(b'T', false), Some(Shortcut::NewTab));
         assert_eq!(key(b'T', true), Some(Shortcut::ReopenTab));
+        assert_eq!(key(b'N', false), Some(Shortcut::PrivateWindow));
         assert_eq!(key(b'W', false), Some(Shortcut::CloseTab));
         assert_eq!(key(b'W', true), None);
         assert_eq!(key(b'D', false), Some(Shortcut::Bookmark));

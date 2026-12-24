@@ -3,7 +3,7 @@
 1. Keresés az oldalon (Ctrl+F) – kész
 2. Bezárt lap visszahozása (Ctrl+Shift+T) – kész
 3. Könyvjelzők átvétele a Chrome-ból – kész
-4. Privát ablak (Ctrl+N), reklámszűréssel
+4. Privát ablak (Ctrl+N), reklámszűréssel – kész
 5. Alapértelmezett böngésző
 6. Telepítő, Start menü-ikon
 7. Beállítások: kereső, téma, altatási idő

@@ -28,13 +28,15 @@ pub struct Blocker {
     /// Hosts where the user switched blocking off, one per line in the file.
     allowed: RefCell<BTreeSet<String>>,
     allowed_file: PathBuf,
+    /// Whether changes to `allowed` outlive this window.
+    remember: bool,
 }
 
 impl Blocker {
-    pub fn new(allowed_file: PathBuf) -> Self {
+    pub fn new(allowed_file: PathBuf, remember: bool) -> Self {
         let allowed = fs::read_to_string(&allowed_file).unwrap_or_default();
         let allowed = RefCell::new(allowed.lines().map(str::to_owned).collect());
-        Self { engine: RefCell::new(None), allowed, allowed_file }
+        Self { engine: RefCell::new(None), allowed, allowed_file, remember }
     }
 
     pub fn set_engine(&self, engine: Engine) {
@@ -59,6 +61,9 @@ impl Blocker {
         let mut allowed = self.allowed.borrow_mut();
         if !allowed.remove(&host) {
             allowed.insert(host);
+        }
+        if !self.remember {
+            return Ok(());
         }
         let lines: Vec<&str> = allowed.iter().map(String::as_str).collect();
         Ok(fs::write(&self.allowed_file, lines.join("\n"))?)
@@ -127,7 +132,8 @@ fn is_fresh(file: &Path) -> bool {
 }
 
 fn download(url: &str, file: &Path) -> Result<(), Box<dyn Error>> {
-    let temporary = file.with_extension("tmp");
+    // Another window may be downloading the same list.
+    let temporary = file.with_extension(format!("{}.tmp", std::process::id()));
     // SAFETY: both strings are null-terminated and outlive this blocking call.
     unsafe {
         URLDownloadToFileW(None, &HSTRING::from(url), &HSTRING::from(temporary.as_path()), 0, None)?;
@@ -165,7 +171,7 @@ mod tests {
              ##.banner\nnews.test##.promo\nquiet.test#@#.banner\n",
         )?;
         let (page, ad) = ("https://news.test/a", "https://cdn.ads.test/x.js");
-        let blocker = Blocker::new(dir.join("allowed.txt"));
+        let blocker = Blocker::new(dir.join("allowed.txt"), true);
         assert!(!blocker.blocks(ad, page, "script"), "nothing is blocked before the lists load");
         blocker.set_engine(build(&dir).ok_or("no engine")?);
 
@@ -185,7 +191,14 @@ mod tests {
         blocker.toggle(page)?;
         assert!(!blocker.blocks(ad, page, "script") && blocker.site_css(page).is_empty());
         assert!(blocker.is_on("https://other.test/"));
-        assert!(!Blocker::new(dir.join("allowed.txt")).is_on(page), "remembered after a restart");
+        let private = Blocker::new(dir.join("allowed.txt"), false);
+        assert!(!private.is_on(page), "remembered after a restart");
+        private.toggle("https://secret.test/")?;
+        assert!(!private.is_on("https://secret.test/"));
+        assert!(
+            !fs::read_to_string(dir.join("allowed.txt"))?.contains("secret"),
+            "a private window leaves no trace"
+        );
         blocker.toggle(page)?;
         assert!(blocker.blocks(ad, page, "script"));
         Ok(fs::remove_dir_all(&dir)?)
