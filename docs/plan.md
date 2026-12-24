@@ -67,6 +67,7 @@ Szabályok:
 2. **Alapböngésző.** Fülek, címsor kereséssel, vissza/előre, letöltés; az új ablakok új fülön nyílnak.
 3. **Alvó fülek** és a RAM-mérő szkript.
 4. **Reklámblokkoló.** EasyList és EasyPrivacy helyi gyorsítótárral; oldalanként kikapcsolható.
+2b. **Jelszavak** (kész). DPAPI-val titkosított fájl, kitöltés kattintásra, CSV export és import.
 5. **Könyvjelző, előzmény, munkamenet-visszaállítás.** Keresés a címsorból.
 6. **Kiadás.** Méretre optimalizált build, `rust-review` átnézés, ikon.
 

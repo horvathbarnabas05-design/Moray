@@ -6,9 +6,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod address;
+mod passwords;
 mod tabs;
 
-use std::{collections::HashMap, error::Error, path::PathBuf};
+use std::{collections::HashMap, error::Error, os::windows::ffi::OsStringExt, path::PathBuf};
+
+use passwords::Login;
 
 use serde::{Deserialize, Serialize};
 use tabs::{TabId, Tabs};
@@ -16,6 +19,7 @@ use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy},
+    platform::windows::WindowExtWindows,
     window::{Fullscreen, Window, WindowBuilder},
 };
 use webview2_com::{
@@ -26,11 +30,16 @@ use webview2_com::{
     SourceChangedEventHandler,
 };
 use windows::{
+    Win32::Foundation::HWND,
     Win32::UI::{
+        Controls::Dialogs::{
+            GetOpenFileNameW, GetSaveFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT,
+            OPENFILENAMEW,
+        },
         Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT, VK_TAB},
-        WindowsAndMessaging::{MB_ICONERROR, MessageBoxW},
+        WindowsAndMessaging::{IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONWARNING, MB_YESNO, MessageBoxW},
     },
-    core::{BOOL, HSTRING, w},
+    core::{BOOL, HSTRING, PWSTR, w},
 };
 use wry::{
     NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows,
@@ -40,11 +49,12 @@ use wry::{
 
 /// Height of the tab strip plus address bar; `ui/index.html` fills it.
 const UI_HEIGHT: f64 = 84.0;
+const PASSWORD_BAR_HEIGHT: f64 = 44.0;
 const BLANK: &str = "about:blank";
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-#[derive(Debug)]
+// No `Debug`: `LoginRead` carries a password.
 enum UserEvent {
     Ui(UiCommand),
     Shortcut(Shortcut),
@@ -53,6 +63,8 @@ enum UserEvent {
     Loading(TabId, bool),
     SourceChanged,
     Fullscreen(TabId, bool),
+    /// The page address when the user asked to save, and what `login.js` found.
+    LoginRead(String, String),
 }
 
 /// Messages from our own tab strip. Web pages have no way to send these.
@@ -67,6 +79,18 @@ enum UiCommand {
     Back,
     Forward,
     Reload,
+    Passwords(PasswordCommand),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+enum PasswordCommand {
+    Toggle,
+    Save,
+    Fill { username: String },
+    Delete { username: String },
+    Export,
+    Import,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -85,6 +109,13 @@ struct UiState<'a> {
     url: String,
     can_back: bool,
     can_forward: bool,
+    passwords: Option<PasswordBar<'a>>,
+}
+
+#[derive(Serialize)]
+struct PasswordBar<'a> {
+    usernames: Vec<String>,
+    notice: &'a str,
 }
 
 #[derive(Serialize)]
@@ -104,6 +135,9 @@ struct Browser {
     tabs: Tabs,
     shown: Option<TabId>,
     fullscreen: bool,
+    password_file: PathBuf,
+    password_bar: bool,
+    notice: String,
 }
 
 impl Browser {
@@ -115,7 +149,9 @@ impl Browser {
             .build(event_loop)?;
         let proxy = event_loop.create_proxy();
 
-        let mut context = WebContext::new(Some(data_dir()?));
+        let data = data_dir()?;
+        let password_file = data.join("passwords.bin");
+        let mut context = WebContext::new(Some(data));
         let ipc = proxy.clone();
         let ui = WebViewBuilder::new_with_web_context(&mut context)
             .with_html(include_str!("../ui/index.html"))
@@ -144,6 +180,9 @@ impl Browser {
             tabs: Tabs::default(),
             shown: None,
             fullscreen: false,
+            password_file,
+            password_bar: false,
+            notice: String::new(),
         })
     }
 
@@ -208,6 +247,12 @@ impl Browser {
                     tab.fullscreen = fullscreen;
                 }
             }
+            UserEvent::Ui(UiCommand::Passwords(command)) => {
+                self.notice = self.password_command(command).unwrap_or_else(|error| format!("Hiba: {error}"));
+            }
+            UserEvent::LoginRead(url, found) => {
+                self.notice = self.save_login(url, &found).unwrap_or_else(|error| format!("Hiba: {error}"));
+            }
             UserEvent::SourceChanged | UserEvent::Ui(UiCommand::Ready) => {}
             UserEvent::Ui(UiCommand::NewTab) | UserEvent::Shortcut(Shortcut::NewTab) => {
                 self.open_tab(BLANK)?;
@@ -252,6 +297,104 @@ impl Browser {
         self.focus_page()
     }
 
+    /// Returns the notice to show in the password bar.
+    fn password_command(&mut self, command: PasswordCommand) -> Result<String> {
+        let file = &self.password_file;
+        let page = self.active_view().map(WebView::url).transpose()?.unwrap_or_default();
+        let site = passwords::site(&page);
+        Ok(match command {
+            PasswordCommand::Toggle => {
+                self.password_bar = !self.password_bar;
+                self.layout()?;
+                String::new()
+            }
+            PasswordCommand::Save => {
+                let proxy = self.proxy.clone();
+                if let Some(view) = self.active_view() {
+                    view.evaluate_script_with_callback(&login_script(&site, None)?, move |found| {
+                        post(&proxy, UserEvent::LoginRead(page.clone(), found));
+                    })?;
+                }
+                String::new()
+            }
+            PasswordCommand::Fill { username } => {
+                let logins = passwords::load(file)?;
+                let login = logins.iter().find(|l| passwords::site(&l.url) == site && l.username == username);
+                if let (Some(login), Some(view)) = (login, self.active_view()) {
+                    view.evaluate_script(&login_script(&site, Some(login))?)?;
+                    view.focus()?;
+                }
+                String::new()
+            }
+            PasswordCommand::Delete { username } => {
+                if !self.confirm(&format!("Törlöd ezt a mentett jelszót?\n\n{site}\n{username}")) {
+                    return Ok(String::new());
+                }
+                passwords::delete(file, &site, &username)?;
+                "Jelszó törölve.".into()
+            }
+            PasswordCommand::Export => {
+                let warning = "Az exportált fájlban minden jelszavad titkosítás nélkül, olvashatóan lesz benne.\n\n\
+                    Használat után töröld. Folytatod?";
+                if !self.confirm(warning) {
+                    return Ok(String::new());
+                }
+                let Some(csv) = self.pick_csv(true) else { return Ok(String::new()) };
+                format!("{} jelszó exportálva.", passwords::export(file, &csv)?)
+            }
+            PasswordCommand::Import => {
+                let Some(csv) = self.pick_csv(false) else { return Ok(String::new()) };
+                let (added, skipped) = passwords::import(file, &csv)?;
+                format!("{added} új jelszó, {skipped} kihagyva. A CSV fájlt most már töröld.")
+            }
+        })
+    }
+
+    fn save_login(&self, url: String, found: &str) -> Result<String> {
+        let Some((username, password)) = serde_json::from_str::<Option<(String, String)>>(found)? else {
+            return Ok("Nem találtam kitöltött jelszómezőt ezen az oldalon.".into());
+        };
+        let name = url::Url::parse(&url)?.host_str().unwrap_or_default().to_owned();
+        // The address can hold one-time tokens, so keep only the site.
+        let url = passwords::site(&url);
+        passwords::save(&self.password_file, Login { name, url, username, password, note: String::new() })?;
+        Ok("Jelszó mentve.".into())
+    }
+
+    fn hwnd(&self) -> HWND {
+        HWND(self.window.hwnd() as *mut _)
+    }
+
+    fn confirm(&self, text: &str) -> bool {
+        let style = MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2;
+        // SAFETY: both strings are null-terminated and the window is alive.
+        unsafe { MessageBoxW(Some(self.hwnd()), &HSTRING::from(text), w!("Hellbender"), style) == IDYES }
+    }
+
+    /// Windows' own file dialog; `None` when the user cancels.
+    fn pick_csv(&self, save: bool) -> Option<PathBuf> {
+        let mut path = [0u16; 4096];
+        if save {
+            let name = "jelszavak.csv".encode_utf16();
+            path.iter_mut().zip(name).for_each(|(slot, unit)| *slot = unit);
+        }
+        let mut dialog = OPENFILENAMEW {
+            lStructSize: size_of::<OPENFILENAMEW>() as u32,
+            hwndOwner: self.hwnd(),
+            lpstrFilter: w!("CSV\0*.csv\0"),
+            lpstrDefExt: w!("csv"),
+            lpstrFile: PWSTR(path.as_mut_ptr()),
+            nMaxFile: path.len() as u32,
+            Flags: OFN_NOCHANGEDIR | OFN_OVERWRITEPROMPT | OFN_FILEMUSTEXIST,
+            ..Default::default()
+        };
+        // SAFETY: every pointer in `dialog` outlives the call; `nMaxFile` bounds the write.
+        let picked =
+            unsafe { if save { GetSaveFileNameW(&mut dialog) } else { GetOpenFileNameW(&mut dialog) } };
+        let end = path.iter().position(|&unit| unit == 0)?;
+        picked.as_bool().then(|| std::ffi::OsString::from_wide(&path[..end]).into())
+    }
+
     /// Brings the window in line with `tabs`.
     fn sync(&mut self) -> Result<()> {
         let active = self.tabs.active().map(|tab| tab.id);
@@ -278,7 +421,15 @@ impl Browser {
     fn render(&self) -> Result<()> {
         let view = self.active_view();
         let url = view.map(WebView::url).transpose()?.unwrap_or_default();
+        let passwords = self.password_bar.then(|| {
+            let site = passwords::site(&url);
+            // A damaged file already reports its error on every action.
+            let logins = passwords::load(&self.password_file).unwrap_or_default();
+            let here = logins.into_iter().filter(|login| passwords::site(&login.url) == site);
+            PasswordBar { usernames: here.map(|login| login.username).collect(), notice: &self.notice }
+        });
         let state = UiState {
+            passwords,
             tabs: self
                 .tabs
                 .iter()
@@ -319,7 +470,8 @@ impl Browser {
     }
 
     fn ui_height(&self) -> u32 {
-        (UI_HEIGHT * self.window.scale_factor()).round() as u32
+        let height = UI_HEIGHT + if self.password_bar { PASSWORD_BAR_HEIGHT } else { 0.0 };
+        (height * self.window.scale_factor()).round() as u32
     }
 
     fn active_view(&self) -> Option<&WebView> {
@@ -343,6 +495,13 @@ impl Browser {
         }
         Ok(())
     }
+}
+
+/// `login` fills the page's form; without it the script reads the form.
+fn login_script(site: &str, login: Option<&Login>) -> Result<String> {
+    let fill = login.map(|login| (&login.username, &login.password));
+    let (site, fill) = (serde_json::to_string(site)?, serde_json::to_string(&fill)?);
+    Ok(format!("({})({site}, {fill})", include_str!("../ui/login.js")))
 }
 
 fn post(proxy: &EventLoopProxy<UserEvent>, event: UserEvent) {

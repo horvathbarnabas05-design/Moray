@@ -7,12 +7,15 @@ publish = false
 description = "A lightweight Windows browser"
 
 [dependencies]
+csv = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tao = "0.38"
 url = "2"
 webview2-com = "0.39"
 windows = { version = "0.62", features = [
+    "Win32_Security_Cryptography",
+    "Win32_UI_Controls_Dialogs",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }

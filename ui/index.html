@@ -33,6 +33,11 @@
   #new { width: 32px; height: 30px; font-size: 18px; flex: none }
   #bar { display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 8px; background: var(--face) }
   #bar button { width: 34px; height: 32px; font-size: 16px }
+  #passwords { display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 10px; overflow-x: auto;
+    white-space: nowrap; background: var(--face); border-top: 1px solid var(--bar) }
+  #passwords[hidden] { display: none }
+  #passwords button { height: 28px; padding: 0 10px; background: var(--bar) }
+  #notice { flex: 1; color: var(--dim) }
   #address { flex: 1; min-width: 0; height: 32px; padding: 0 14px; border: 0; border-radius: 8px;
     background: var(--field); color: inherit; font: inherit; font-size: 14px }
 </style>
@@ -46,7 +51,15 @@
   <button type="button" id="reload" title="Újratöltés (F5)" aria-label="Újratöltés">↻</button>
   <input id="address" spellcheck="false" autocomplete="off" placeholder="Keresés vagy webcím"
     aria-label="Keresés vagy webcím">
+  <button type="button" id="key" title="Jelszavak" aria-label="Jelszavak" aria-expanded="false">🔑</button>
 </form>
+<div id="passwords" hidden>
+  <span id="logins"></span>
+  <button id="save">Mentés erről az oldalról</button>
+  <span id="notice" role="status"></span>
+  <button id="import">Import</button>
+  <button id="export">Export</button>
+</div>
 <script>
   const $ = id => document.getElementById(id)
   const send = (cmd, rest) => window.ipc.postMessage(JSON.stringify({ cmd, ...rest }))
@@ -82,6 +95,25 @@
     if (!editing && address.value !== url) address.value = url
     $('back').disabled = !state.canBack
     $('forward').disabled = !state.canForward
+
+    const bar = state.passwords
+    $('passwords').hidden = !bar
+    $('key').setAttribute('aria-expanded', Boolean(bar))
+    if (!bar) return
+    $('notice').textContent = bar.notice || (bar.usernames.length ? '' : 'Ehhez az oldalhoz nincs mentett jelszó.')
+    $('logins').replaceChildren(...bar.usernames.flatMap(username => {
+      const label = username || '(név nélkül)'
+      const fill = document.createElement('button')
+      fill.textContent = label
+      fill.title = 'Kitöltés: ' + label
+      fill.onclick = () => passwords('fill', { username })
+      const remove = document.createElement('button')
+      remove.textContent = '×'
+      remove.title = 'Törlés: ' + label
+      remove.setAttribute('aria-label', remove.title)
+      remove.onclick = () => passwords('delete', { username })
+      return [fill, ' ', remove, ' ']
+    }))
   }
   window.focusAddress = () => { address.focus(); address.select() }
 
@@ -91,6 +123,10 @@
     const close = event.button === 1 || event.target.closest('.close')
     send(close ? 'close' : 'activate', { id: Number(box.dataset.id) })
   }
+  const passwords = (action, rest) => send('passwords', { action, ...rest })
+  $('key').onclick = () => passwords('toggle')
+  for (const id of ['save', 'import', 'export']) $(id).onclick = () => passwords(id)
+
   $('new').onclick = () => send('new_tab')
   for (const id of ['back', 'forward', 'reload']) $(id).onclick = () => send(id)
 

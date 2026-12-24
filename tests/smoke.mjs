@@ -18,6 +18,8 @@ const site = createServer((request, response) => {
   response.setHeader('content-type', 'text/html; charset=utf-8')
   response.end(request.url === '/evil'
     ? `<title>${escape(EVIL)}</title><h1>evil</h1>`
+    : request.url === '/login'
+    ? `<title>Login</title><input type=search><form><input id=u name=user><input id=p type=password></form>`
     : `<title>Page ${request.url}</title><h1>Page ${request.url}</h1><a id=blank target=_blank href=/two>two</a>`)
 })
 await new Promise(done => site.listen(0, '127.0.0.1', done))
@@ -137,6 +139,25 @@ try {
   await popup.run('setTimeout(() => window.close(), 50); 1')
   await until('popup closed', async () => (await targets()).length === before)
   step('sized popup keeps its opener')
+
+  await go(`${base}/login`)
+  const login = await page('/login')
+  const field = id => login.run(`document.querySelector('#${id}').value`)
+  const notice = text => until(text, async () => (await ui.run(`$('notice').textContent`)).includes(text))
+  await ui.run(`$('key').click()`)
+  await notice('nincs mentett')
+  await ui.run(`$('save').click()`)
+  await notice('Nem találtam')
+  await login.run(`u.value = 'teszt'; p.value = 'a"b</script>é'; 1`)
+  await ui.run(`$('save').click()`)
+  await notice('mentve')
+  await login.run(`u.value = p.value = ''; addEventListener('input', () => window.told = 1); 1`)
+  await shoot(ui, 'passwords')
+  await ui.run(`document.querySelector('#logins button').click()`)
+  await until('filled', async () => (await field('p')) === 'a"b</script>é' && (await field('u')) === 'teszt')
+  assert.equal(await login.run('window.told'), 1)
+  await ui.run(`$('key').click()`)
+  step('password is saved and filled on click')
 
   await ui.run(`location.href = ${JSON.stringify(base)}; 1`).catch(() => {})
   await sleep(500)

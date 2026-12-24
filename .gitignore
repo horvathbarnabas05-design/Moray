@@ -1,3 +1,5 @@
 target/
 # Throwaway sign-in test; its data/ holds login cookies
 /spike/
+# Exported passwords are plain text
+*.csv
