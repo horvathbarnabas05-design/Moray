@@ -40,6 +40,12 @@ Tíz valódi oldallal, privát memória, 2026. december 24-én:
 
 Egyetlen mérés, rövidített altatási idővel (25 és 50 másodperc). A Chrome fél perc után lett mérve, a saját memóriakímélője addig nem lépett működésbe. Megismételhető: `node tests/ram.mjs`.
 
+## Telepítés
+
+Indítsd el a `hellbender-setup.exe` fájlt. Csak a te felhasználódnak telepít (`%LOCALAPPDATA%\Programs\Hellbender`), rendszergazdai jog nem kell hozzá, és a Start menübe kerül. Frissíteni ugyanígy lehet. Eltávolítás: Windows beállítások → Alkalmazások. Az adataid ilyenkor megmaradnak.
+
+A program nincs digitálisan aláírva, ezért letöltés után a Windows figyelmeztethet.
+
 ## Fordítás
 
 Kell hozzá Windows 10 vagy 11, [Rust](https://rustup.rs) 1.92 vagy újabb, és a Visual Studio C++ Build Tools.
@@ -48,7 +54,11 @@ Kell hozzá Windows 10 vagy 11, [Rust](https://rustup.rs) 1.92 vagy újabb, és 
 cargo build --release
 ```
 
-A program a `target\release\hellbender.exe` fájlba kerül.
+A program a `target\release\hellbender.exe` fájlba kerül. A telepítő ugyanez a fájl más néven:
+
+```powershell
+Copy-Item target\release\hellbender.exe target\release\hellbender-setup.exe
+```
 
 ## Tesztek
 
@@ -58,7 +68,7 @@ cargo build
 node tests/smoke.mjs
 ```
 
-A `tests` mappa többi próbája (`sleep`, `history`, `hostile`, `import`, `private`, `links`) ugyanígy indítható. A valódi böngészőt vezérlik, átmeneti profillal, és Node.js 22 vagy újabb kell hozzájuk.
+A `tests` mappa többi próbája (`sleep`, `history`, `hostile`, `import`, `private`, `links`, `install`) ugyanígy indítható. A valódi böngészőt vezérlik, átmeneti profillal, és Node.js 22 vagy újabb kell hozzájuk.
 
 ## Hol vannak az adataid
 

@@ -5,5 +5,5 @@
 3. Könyvjelzők átvétele a Chrome-ból – kész
 4. Privát ablak (Ctrl+N), reklámszűréssel – kész
 5. Alapértelmezett böngésző – kész (telepítés után érdemes beállítani)
-6. Telepítő, Start menü-ikon
+6. Telepítő, Start menü-ikon – kész
 7. Beállítások: kereső, téma, altatási idő

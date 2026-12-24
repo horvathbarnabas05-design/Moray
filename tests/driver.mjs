@@ -1,5 +1,5 @@
 // Starts a local site and the real browser, and drives it over the DevTools protocol.
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -15,6 +15,33 @@ export async function until(what, check, seconds = 15) {
   }
   throw new Error(`timed out: ${what} (last: ${last})`)
 }
+
+// Presses the first button (Yes or OK) of the program's next message box and returns its text.
+export const answer = pid => new Promise((done, fail) => execFile('powershell', ['-NoProfile', '-Command', `
+  [Console]::OutputEncoding = [Text.Encoding]::UTF8
+  Add-Type @'
+  using System; using System.Text; using System.Runtime.InteropServices;
+  public static class D {
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  }
+'@
+  for ($i = 0; $i -lt 100; $i++) {
+    $h = [IntPtr]::Zero
+    while (($h = [D]::FindWindowEx([IntPtr]::Zero, $h, '#32770', 'Hellbender')) -ne [IntPtr]::Zero) {
+      $owner = 0; [void][D]::GetWindowThreadProcessId($h, [ref]$owner)
+      if ($owner -ne ${pid}) { continue }
+      $text = ''; $c = [IntPtr]::Zero
+      while (($c = [D]::FindWindowEx($h, $c, 'Static', [NullString]::Value)) -ne [IntPtr]::Zero) {
+        $s = New-Object Text.StringBuilder 2000; [void][D]::GetWindowText($c, $s, 2000); $text += $s }
+      [void][D]::PostMessage([D]::FindWindowEx($h, [IntPtr]::Zero, 'Button', [NullString]::Value), 0xF5, [IntPtr]::Zero, [IntPtr]::Zero)
+      Write-Output $text; exit 0
+    }
+    Start-Sleep -Milliseconds 100
+  }
+  exit 1`], (error, out) => error ? fail(new Error('no dialog')) : done(out.trim())))
 
 export async function serve(answer) {
   const hits = []

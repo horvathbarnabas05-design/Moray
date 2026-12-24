@@ -10,6 +10,7 @@ mod address;
 mod block;
 mod chrome;
 mod default_browser;
+mod install;
 mod instance;
 mod passwords;
 mod store;
@@ -68,9 +69,9 @@ use windows::{
         },
         Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT, VK_TAB},
         WindowsAndMessaging::{
-            ASFW_ANY, AllowSetForegroundWindow, HWND_TOP, IDYES, MB_DEFBUTTON2, MB_ICONERROR,
-            MB_ICONINFORMATION, MB_ICONWARNING, MB_YESNO, MessageBoxW, SWP_NOACTIVATE, SWP_NOMOVE,
-            SWP_NOSIZE, SetWindowPos,
+            ASFW_ANY, AllowSetForegroundWindow, HWND_TOP, IDRETRY, IDYES, MB_DEFBUTTON2, MB_ICONERROR,
+            MB_ICONINFORMATION, MB_ICONQUESTION, MB_ICONWARNING, MB_RETRYCANCEL, MB_YESNO, MESSAGEBOX_RESULT,
+            MESSAGEBOX_STYLE, MessageBoxW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
         },
     },
     core::{BOOL, HSTRING, Interface, PWSTR, w},
@@ -92,6 +93,8 @@ const PRIVATE: &str = "--private";
 /// Command line switches that add Hellbender to Windows' list of browsers and remove it.
 const REGISTER: &str = "--register";
 const UNREGISTER: &str = "--unregister";
+/// Command line switch that Windows' Settings use to remove the program.
+const UNINSTALL: &str = "--uninstall";
 const BLANK: &str = "about:blank";
 /// Background tabs sleep after 5 minutes and are released after 30.
 const REST: Limits = Limits { sleep: Duration::from_secs(5 * 60), release: Duration::from_secs(30 * 60) };
@@ -678,14 +681,11 @@ impl Browser {
     }
 
     fn confirm(&self, text: &str) -> bool {
-        let style = MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2;
-        // SAFETY: both strings are null-terminated and the window is alive.
-        unsafe { MessageBoxW(Some(self.hwnd()), &HSTRING::from(text), w!("Hellbender"), style) == IDYES }
+        message(Some(self.hwnd()), text, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES
     }
 
     fn inform(&self, text: &str) {
-        // SAFETY: both strings are null-terminated and the window is alive.
-        unsafe { MessageBoxW(Some(self.hwnd()), &HSTRING::from(text), w!("Hellbender"), MB_ICONINFORMATION) };
+        message(Some(self.hwnd()), text, MB_ICONINFORMATION);
     }
 
     /// Windows' own file dialog; `None` when the user cancels.
@@ -932,6 +932,11 @@ fn open_store(path: &Path) -> Result<Store> {
     })
 }
 
+fn message(owner: Option<HWND>, text: &str, style: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT {
+    // SAFETY: both strings are null-terminated, and an owner is a window of this thread.
+    unsafe { MessageBoxW(owner, &HSTRING::from(text), w!("Hellbender"), style) }
+}
+
 fn post(proxy: &EventLoopProxy<UserEvent>, event: UserEvent) {
     // Fails only when the event loop has ended, and then nobody needs the event.
     let _ = proxy.send_event(event);
@@ -1135,6 +1140,37 @@ fn data_dir() -> Result<PathBuf> {
     Ok(PathBuf::from(base).join("Hellbender"))
 }
 
+/// Installs or removes the program, after asking.
+fn set_up(remove: bool) -> Result<()> {
+    let question = if remove {
+        "Eltávolítod a Hellbendert?\n\nA könyvjelzőid, a jelszavaid és a többi adatod a gépeden marad.".into()
+    } else {
+        format!(
+            "Telepíted a Hellbender {} változatát?\n\n\
+             Csak a te felhasználódnak települ, a Start menübe kerül, és a Windows beállításaiban távolítható el.",
+            env!("CARGO_PKG_VERSION")
+        )
+    };
+    if message(None, &question, MB_YESNO | MB_ICONQUESTION) != IDYES {
+        return Ok(());
+    }
+    let data = data_dir()?;
+    while install::is_running(&data) {
+        let text = "A Hellbender most fut. Zárd be az ablakait, aztán kattints az Ismét gombra.";
+        if message(None, text, MB_RETRYCANCEL | MB_ICONWARNING) != IDRETRY {
+            return Ok(());
+        }
+    }
+    if remove {
+        install::uninstall()?;
+        let text = format!("A Hellbendert eltávolítottam. Az adataid itt maradtak:\n{}", data.display());
+        message(None, &text, MB_ICONINFORMATION);
+    } else {
+        std::process::Command::new(install::install()?).spawn()?;
+    }
+    Ok(())
+}
+
 fn run() -> Result<()> {
     let (switches, urls): (Vec<_>, Vec<_>) = std::env::args().skip(1).partition(|arg| arg.starts_with("--"));
     let has = |name| switches.iter().any(|switch| switch == name);
@@ -1143,6 +1179,10 @@ fn run() -> Result<()> {
     }
     if has(UNREGISTER) {
         return Ok(default_browser::unregister()?);
+    }
+    let remove = has(UNINSTALL);
+    if remove || install::is_setup(&std::env::current_exe()?) {
+        return set_up(remove);
     }
     if let (Some(link), false) = (urls.first(), has(PRIVATE)) {
         // This process was just started by the user, so it may pass on the right to come forward.
@@ -1206,7 +1246,7 @@ fn run() -> Result<()> {
 
 fn main() {
     if let Err(error) = run() {
-        let text = HSTRING::from(format!("A Hellbender nem tudott elindulni:\n{error}"));
+        let text = HSTRING::from(format!("Hiba történt a Hellbenderben:\n{error}"));
         // SAFETY: both strings are valid and null-terminated for the call.
         unsafe { MessageBoxW(None, &text, w!("Hellbender"), MB_ICONERROR) };
         std::process::exit(1);

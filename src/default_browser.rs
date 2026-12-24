@@ -48,16 +48,20 @@ fn entries(exe: &str) -> Vec<(String, &'static str, String)> {
 
 pub fn register(exe: &Path) -> Result<()> {
     for (key, name, text) in entries(&exe.display().to_string()) {
-        let text: Vec<u16> = text.encode_utf16().chain([0]).collect();
-        let size = u32::try_from(size_of_val(text.as_slice())).expect("registry texts are short");
-        // SAFETY: `text` is null-terminated, `size` is its length in bytes, and it outlives the call.
-        unsafe {
-            let (key, name) = (HSTRING::from(key), HSTRING::from(name));
-            RegSetKeyValueW(HKEY_CURRENT_USER, &key, &name, REG_SZ.0, Some(text.as_ptr().cast()), size)
-                .ok()?;
-        }
+        set(&key, name, &text)?;
     }
     Ok(())
+}
+
+/// Writes one text into the current user's part of the registry.
+pub fn set(key: &str, name: &str, text: &str) -> Result<()> {
+    let (key, name) = (HSTRING::from(key), HSTRING::from(name));
+    let text: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    let size = u32::try_from(size_of_val(text.as_slice())).expect("registry texts are short");
+    // SAFETY: `text` is null-terminated, `size` is its length in bytes, and it outlives the call.
+    unsafe {
+        RegSetKeyValueW(HKEY_CURRENT_USER, &key, &name, REG_SZ.0, Some(text.as_ptr().cast()), size).ok()
+    }
 }
 
 pub fn unregister() -> Result<()> {
