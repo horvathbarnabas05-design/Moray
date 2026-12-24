@@ -1198,8 +1198,13 @@ impl Browser {
             .collect();
         rows.extend(texts.iter().map(|text| (PCWSTR(text.as_ptr()), MF_STRING)));
         let mut at = POINT::default();
-        // SAFETY: the out-pointer is a valid local.
-        unsafe { GetCursorPos(&mut at)? };
+        // SAFETY: the pointers are valid locals and the window is ours. Windows keeps the place of
+        // the mouse to itself on a desktop that is not in front; the corner of the window will do.
+        unsafe {
+            if GetCursorPos(&mut at).is_err() {
+                ClientToScreen(self.hwnd(), &mut at).ok()?;
+            }
+        }
         match self.choose(&rows, at, TPM_LEFTALIGN)? {
             0 => self.tabs.toggle_pin(id),
             1 => self.toggle_mute(id)?,
