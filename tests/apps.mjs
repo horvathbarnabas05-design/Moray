@@ -1,5 +1,5 @@
 // A site gets a window, an icon and a shortcut of its own, and loses them again. The Start menu is a temporary folder.
-// Usage: node tests/apps.mjs [path to hellbender.exe] [screenshot folder]
+// Usage: node tests/apps.mjs [path to moray.exe] [screenshot folder]
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -16,12 +16,12 @@ const { base, hits, close } = await serve((request, response) => {
   response.end(`<title>Mail ${request.url.slice(1, 6)}</title><link rel=manifest href=/app.json>
     <a id=out href="/other" target=_blank>new</a><a id=in href="/next">here</a><script>document.cookie ||= 'in=1; max-age=999'</script>`)
 })
-const start = mkdtempSync(join(tmpdir(), 'hellbender-start-')), port = 9379
-const folder = join(start, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Hellbender alkalmazások')
+const start = mkdtempSync(join(tmpdir(), 'moray-start-')), port = 9379
+const folder = join(start, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Moray alkalmazások')
 const browser = await launch(`${base}/page`, { port, env: { APPDATA: start } })
 const { ui, profile, pid, targets, connect } = browser
-const exe = process.argv[2] ?? 'target/debug/hellbender.exe'
-const env = { ...process.env, APPDATA: start, HELLBENDER_DATA: profile, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` }
+const exe = process.argv[2] ?? 'target/debug/moray.exe'
+const env = { ...process.env, APPDATA: start, MORAY_DATA: profile, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` }
 const menu = async nth => {
   for (let tries = 1; ; tries++) {
     await ui.run(`$('more').click()`)
@@ -40,7 +40,7 @@ try {
   const [target, args, picture] = execFileSync('powershell', ['-NoProfile', '-Command',
     `[Console]::OutputEncoding = [Text.Encoding]::UTF8; $l = (New-Object -ComObject WScript.Shell).CreateShortcut((Get-ChildItem -LiteralPath $env:DIR)[0].FullName); $l.TargetPath; $l.Arguments; $l.IconLocation`],
     { env: { ...process.env, DIR: folder } }).toString().trim().split(/\r?\n/)
-  assert.match(target, /hellbender\.exe$/i)
+  assert.match(target, /moray\.exe$/i)
   assert.equal(args, `--app=${base}/inbox?x=%22y%20z`)
   const ico = readFileSync(picture.replace(/,0$/, ''))
   const colour = await ui.run(`(async () => { const i = new Image; i.src = 'data:image/png;base64,${ico.subarray(22).toString('base64')}'; await i.decode()
@@ -51,7 +51,7 @@ try {
   app = spawn(exe, [args], { stdio: 'inherit', env })
   const exited = new Promise(done => app.once('exit', done))
   const strip = await until('app window', async () => {
-    for (const target of (await targets()).filter(t => t.title === 'Hellbender UI')) {
+    for (const target of (await targets()).filter(t => t.title === 'Moray UI')) {
       const found = await connect(target)
       if (await found.run(`document.documentElement.classList.contains('app')`)) return found
       found.close()

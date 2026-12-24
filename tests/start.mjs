@@ -1,5 +1,5 @@
 // The start page: bookmarks as tiles, the parts the user wants, and a picture behind them.
-// Usage: node tests/start.mjs [path to hellbender.exe] [screenshot folder]
+// Usage: node tests/start.mjs [path to moray.exe] [screenshot folder]
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -83,7 +83,7 @@ try {
 
   await ui.run(`send('private_window')`)
   const secret = await until('private window', async () => {
-    for (const target of (await browser.targets()).filter(t => t.title === 'Hellbender UI')) {
+    for (const target of (await browser.targets()).filter(t => t.title === 'Moray UI')) {
       const strip = await browser.connect(target)
       if (await strip.run(`document.documentElement.classList.contains('private') && !!document.querySelector('.tab')`)) return strip
       strip.close()

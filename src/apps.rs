@@ -75,7 +75,7 @@ impl Apps {
 
 /// Keeps the windows of an app together on the taskbar, apart from the browser.
 pub fn id(host: &str) -> String {
-    format!("Hellbender.App.{}", host.chars().take(100).collect::<String>())
+    format!("Moray.App.{}", host.chars().take(100).collect::<String>())
 }
 
 /// Windows takes a PNG in an icon file as it is; only a header goes before it.

@@ -1,11 +1,11 @@
 // The shown tab must sleep in a minimised window, and go on where it was afterwards.
-// Usage: node tests/minimise.mjs [path to hellbender.exe]
+// Usage: node tests/minimise.mjs [path to moray.exe]
 import assert from 'node:assert/strict'
 import { launch, serve, showWindow, sleep, step, until, windowOf } from './driver.mjs'
 
 const { base, hits, close } = await serve((request, response) => response.end(`<title>page</title>
   <script>const me = Math.random(); setInterval(() => fetch('/tick?' + me), 200)</script>`))
-const browser = await launch(`${base}/page`, { port: 9340, env: { HELLBENDER_REST: '2,4' } })
+const browser = await launch(`${base}/page`, { port: 9340, env: { MORAY_REST: '2,4' } })
 const { ui, targets, connect, pid } = browser
 const ticks = () => hits.filter(url => url.startsWith('/tick'))
 const ticksDuring = async ms => { const before = ticks().length; await sleep(ms); return ticks().length - before }

@@ -1,5 +1,5 @@
 // A private window must not see the normal one's cookies, nor leave anything behind.
-// Usage: node tests/private.mjs [path to hellbender.exe]
+// Usage: node tests/private.mjs [path to moray.exe]
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFileSync, readdirSync, rmSync } from 'node:fs'
@@ -23,14 +23,14 @@ const openPrivate = async () => {
   await until('command', () => ui.run(`!!document.querySelector('.private_window')`))
   await ui.run(`document.querySelector('.private_window').click()`)
   return until('private window', async () => {
-    for (const target of (await targets()).filter(t => t.title === 'Hellbender UI')) {
+    for (const target of (await targets()).filter(t => t.title === 'Moray UI')) {
       const strip = await connect(target)
       if (await strip.run(`document.documentElement.classList.contains('private') && !!document.querySelector('.tab')`)) return strip
       strip.close()
     }
   })
 }
-const strips = async () => (await targets()).filter(t => t.title === 'Hellbender UI').length
+const strips = async () => (await targets()).filter(t => t.title === 'Moray UI').length
 
 try {
   const normal = await page('/normal')

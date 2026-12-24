@@ -1,4 +1,4 @@
-//! Puts Hellbender on Windows' list of browsers, for the current user only.
+//! Puts Moray on Windows' list of browsers, for the current user only.
 //! Which one is the default is for the user to pick in Settings.
 
 use std::path::Path;
@@ -11,19 +11,19 @@ use windows::{
     core::{HSTRING, Result},
 };
 
-const NAME: &str = "Hellbender";
-const CLASS: &str = r"Software\Classes\HellbenderHTML";
-const CLIENT: &str = r"Software\Clients\StartMenuInternet\Hellbender";
+const NAME: &str = "Moray";
+const CLASS: &str = r"Software\Classes\MorayHTML";
+const CLIENT: &str = r"Software\Clients\StartMenuInternet\Moray";
 const APPLICATIONS: &str = r"Software\RegisteredApplications";
 
-/// The page of Settings where the user can choose Hellbender.
-pub const SETTINGS: &str = "ms-settings:defaultapps?registeredAppUser=Hellbender";
+/// The page of Settings where the user can choose Moray.
+pub const SETTINGS: &str = "ms-settings:defaultapps?registeredAppUser=Moray";
 
 /// (key, value name, text); an empty name is the key's default value.
 fn entries(exe: &str) -> Vec<(String, &'static str, String)> {
     let icon = format!("{exe},0");
     let mut entries = vec![
-        (CLASS.into(), "", "Hellbender HTML".into()),
+        (CLASS.into(), "", "Moray HTML".into()),
         (CLASS.into(), "URL Protocol", String::new()),
         (format!(r"{CLASS}\DefaultIcon"), "", icon.clone()),
         (format!(r"{CLASS}\shell\open\command"), "", format!("\"{exe}\" \"%1\"")),
@@ -41,7 +41,7 @@ fn entries(exe: &str) -> Vec<(String, &'static str, String)> {
         ("FileAssociations", ".htm"),
         ("FileAssociations", ".html"),
     ] {
-        entries.push((format!(r"{CLIENT}\Capabilities\{kind}"), name, "HellbenderHTML".into()));
+        entries.push((format!(r"{CLIENT}\Capabilities\{kind}"), name, "MorayHTML".into()));
     }
     entries
 }
@@ -82,10 +82,10 @@ mod tests {
 
     #[test]
     fn the_link_stays_one_argument_and_every_association_has_a_class() {
-        let entries = entries(r"C:\My apps\hellbender.exe");
+        let entries = entries(r"C:\My apps\moray.exe");
         let command =
             entries.iter().find(|(key, ..)| *key == format!(r"{CLASS}\shell\open\command")).unwrap();
-        assert_eq!(command.2, r#""C:\My apps\hellbender.exe" "%1""#);
+        assert_eq!(command.2, r#""C:\My apps\moray.exe" "%1""#);
         let linked = entries.iter().filter(|(key, ..)| key.ends_with("Associations"));
         assert!(
             linked.clone().count() == 4 && linked.clone().all(|(.., class)| CLASS.ends_with(class.as_str()))

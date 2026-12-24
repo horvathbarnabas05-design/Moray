@@ -1,5 +1,5 @@
 // Zoom that belongs to a site, and the offer to save a password.
-// Usage: node tests/sites.mjs [path to hellbender.exe] [screenshot folder]
+// Usage: node tests/sites.mjs [path to moray.exe] [screenshot folder]
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'

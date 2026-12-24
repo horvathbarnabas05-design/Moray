@@ -1,5 +1,5 @@
 // What the shield stopped: on this page, and over the last month.
-// Usage: node tests/report.mjs [path to hellbender.exe] [screenshot folder]
+// Usage: node tests/report.mjs [path to moray.exe] [screenshot folder]
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { launch, serve, sleep, step, until } from './driver.mjs'
@@ -59,7 +59,7 @@ try {
   // It shares the engine with the first window, and so the port.
   await ui.run(`send('private_window')`)
   const secret = { ui: await until('private window', async () => {
-    for (const target of (await browser.targets()).filter(t => t.title === 'Hellbender UI')) {
+    for (const target of (await browser.targets()).filter(t => t.title === 'Moray UI')) {
       const strip = await browser.connect(target)
       if (await strip.run(`document.documentElement.classList.contains('private') && !!document.querySelector('.tab')`)) return strip
       strip.close()

@@ -32,25 +32,25 @@ use crate::default_browser;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 /// Windows lists the program in Settings by this key.
-const LISTING: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Hellbender";
+const LISTING: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Moray";
 
 fn folder(variable: &str, rest: &str) -> Result<PathBuf> {
     Ok(PathBuf::from(env::var_os(variable).ok_or(format!("{variable} is not set"))?).join(rest))
 }
 
 fn program_dir() -> Result<PathBuf> {
-    folder("LOCALAPPDATA", r"Programs\Hellbender")
+    folder("LOCALAPPDATA", r"Programs\Moray")
 }
 
 fn shortcut() -> Result<PathBuf> {
-    folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Hellbender.lnk")
+    folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Moray.lnk")
 }
 
 fn app_shortcut(name: &str) -> Result<PathBuf> {
-    folder("APPDATA", &format!(r"Microsoft\Windows\Start Menu\Programs\Hellbender alkalmazások\{name}.lnk"))
+    folder("APPDATA", &format!(r"Microsoft\Windows\Start Menu\Programs\Moray alkalmazások\{name}.lnk"))
 }
 
-/// The installer is this program under another name, such as "hellbender-setup (1).exe".
+/// The installer is this program under another name, such as "moray-setup (1).exe".
 pub fn is_setup(exe: &Path) -> bool {
     exe.file_stem().is_some_and(|name| name.to_string_lossy().to_lowercase().contains("setup"))
 }
@@ -63,18 +63,18 @@ pub fn is_running(data: &Path) -> bool {
 /// Returns the installed program. Also serves as the update: it replaces an older one.
 pub fn install() -> Result<PathBuf> {
     let (dir, from) = (program_dir()?, env::current_exe()?);
-    let exe = dir.join("hellbender.exe");
+    let exe = dir.join("moray.exe");
     fs::create_dir_all(&dir)?;
     if from != exe {
         // Whole or not at all: a half-written program would not start.
-        let new = dir.join("hellbender.new");
+        let new = dir.join("moray.new");
         fs::write(&new, fs::read(from)?)?;
         fs::rename(new, &exe)?;
     }
     create_shortcut(&shortcut()?, &exe, None)?;
     let path = exe.display();
     for (name, text) in [
-        ("DisplayName", "Hellbender".into()),
+        ("DisplayName", "Moray".into()),
         ("DisplayVersion", env!("CARGO_PKG_VERSION").into()),
         ("DisplayIcon", format!("{path},0")),
         ("Publisher", "horvathbarnabas05-design".into()),
@@ -141,8 +141,8 @@ pub fn uninstall() -> Result<()> {
     // waits two seconds. It removes our file, and the folder only if that is empty.
     let windows = folder("SystemRoot", "System32")?;
     Command::new(windows.join("cmd.exe"))
-        .raw_arg(r#"/d /c ping -n 3 127.0.0.1 >nul & del "%HELLBENDER_DIR%\hellbender.exe" & rmdir "%HELLBENDER_DIR%""#)
-        .env("HELLBENDER_DIR", program_dir()?)
+        .raw_arg(r#"/d /c ping -n 3 127.0.0.1 >nul & del "%MORAY_DIR%\moray.exe" & rmdir "%MORAY_DIR%""#)
+        .env("MORAY_DIR", program_dir()?)
         .current_dir(windows)
         .creation_flags(CREATE_NO_WINDOW.0)
         .spawn()?;
@@ -155,7 +155,7 @@ mod tests {
 
     #[test]
     fn only_the_setup_file_installs() {
-        assert!(is_setup(Path::new(r"C:\Downloads\Hellbender-Setup (1).exe")));
-        assert!(!is_setup(Path::new(r"C:\setup\hellbender.exe")));
+        assert!(is_setup(Path::new(r"C:\Downloads\Moray-Setup (1).exe")));
+        assert!(!is_setup(Path::new(r"C:\setup\moray.exe")));
     }
 }

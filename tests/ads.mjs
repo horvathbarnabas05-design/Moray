@@ -1,6 +1,6 @@
 // Ads that no address gives away: inside YouTube's data, and added while scrolling.
 // The YouTube page is a made-up one, so nothing leaves this computer.
-// Usage: node tests/ads.mjs [path to hellbender.exe]
+// Usage: node tests/ads.mjs [path to moray.exe]
 import assert from 'node:assert/strict'
 import { launch, serve, sleep, step, until } from './driver.mjs'
 

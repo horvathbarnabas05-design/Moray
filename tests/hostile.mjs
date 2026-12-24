@@ -1,5 +1,5 @@
 // What a hostile web page must not be able to do.
-// Usage: node tests/hostile.mjs [path to hellbender.exe]
+// Usage: node tests/hostile.mjs [path to moray.exe]
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -11,9 +11,9 @@ import { launch, serve, sleep, step, until } from './driver.mjs'
 const { base, close } = await serve((request, response) => response.end(request.url === '/spam'
   ? `<title>spam</title><script>for (let i = 0; i < 5; i++) { open('/ad' + i); open('/small' + i, '', 'width=200,height=200') }</script>`
   : `<title>${request.url.slice(1)}</title><h1>page</h1>`))
-const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'hellbender-hostile-'))
+const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'moray-hostile-'))
 const local = path.join(folder, 'local.html')
-fs.writeFileSync(local, '<title>local</title><a href="file://127.0.0.1/hellbender-none/a.html">share</a>')
+fs.writeFileSync(local, '<title>local</title><a href="file://127.0.0.1/moray-none/a.html">share</a>')
 const browser = await launch(`${base}/spam`, { port: 9339 })
 const { ui, targets, connect } = browser
 const failures = []
@@ -84,7 +84,7 @@ try {
     await ui.call('Page.enable')
     await ui.call('Page.navigate', { url: 'data:text/html,<title>owned</title>' }).catch(() => {})
     await sleep(500)
-    assert.equal(await ui.run('document.title'), 'Hellbender UI')
+    assert.equal(await ui.run('document.title'), 'Moray UI')
   })
 } finally {
   await browser.stop()

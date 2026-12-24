@@ -1,5 +1,5 @@
 // The tab strip is also the title bar.
-// Usage: node tests/window.mjs [path to hellbender.exe]
+// Usage: node tests/window.mjs [path to moray.exe]
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { choose, launch, serve, sleep, step, until, windowOf } from './driver.mjs'

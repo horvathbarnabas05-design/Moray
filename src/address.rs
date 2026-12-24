@@ -151,7 +151,7 @@ mod tests {
     fn everything_else_is_searched() {
         check("rust lang", "https://www.google.com/search?q=rust+lang");
         check("c++ & rust", "https://www.google.com/search?q=c%2B%2B+%26+rust");
-        check("hellbender", "https://www.google.com/search?q=hellbender");
+        check("moray", "https://www.google.com/search?q=moray");
         check("3.14", "https://www.google.com/search?q=3.14");
         check("me@example.com", "https://www.google.com/search?q=me%40example.com");
         check("javascript:alert(1)", "https://www.google.com/search?q=javascript%3Aalert%281%29");

@@ -32,7 +32,7 @@ export const answer = pid => new Promise((done, fail) => execFile('powershell', 
 '@
   for ($i = 0; $i -lt 100; $i++) {
     $h = [IntPtr]::Zero
-    while (($h = [D]::FindWindowEx([IntPtr]::Zero, $h, '#32770', 'Hellbender')) -ne [IntPtr]::Zero) {
+    while (($h = [D]::FindWindowEx([IntPtr]::Zero, $h, '#32770', 'Moray')) -ne [IntPtr]::Zero) {
       $owner = 0; [void][D]::GetWindowThreadProcessId($h, [ref]$owner)
       if ($owner -ne ${pid}) { continue }
       if (-not [D]::IsWindowVisible($h)) { continue }
@@ -110,8 +110,15 @@ export const choose = (pid, nth) => new Promise((done, fail) => execFile('powers
   }
   exit 1`], error => error ? fail(new Error('no menu')) : done()))
 
-// Ask before minimising: afterwards Windows may name another window of the program.
-export const windowOf = pid => execFileSync('powershell', ['-NoProfile', '-Command', `(Get-Process -Id ${pid}).MainWindowHandle`]).toString().trim()
+// The browser's own window. Windows adds invisible ones to the process, and may call one of those the main window.
+export const windowOf = pid => execFileSync('powershell', ['-NoProfile', '-Command', `
+  Add-Type -Name F -Namespace T -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);'
+  $h = [IntPtr]::Zero
+  while (($h = [T.F]::FindWindowEx([IntPtr]::Zero, $h, 'Window Class', [NullString]::Value)) -ne [IntPtr]::Zero) {
+    $owner = 0; [void][T.F]::GetWindowThreadProcessId($h, [ref]$owner)
+    if ($owner -eq ${pid}) { "$h"; exit 0 }
+  }
+  exit 1`]).toString().trim()
 
 // Minimises (6) or restores (9) a window.
 export const showWindow = (window, how) => execFileSync('powershell', ['-NoProfile', '-Command', `
@@ -153,7 +160,7 @@ export async function connect(target) {
   return { call, run, close: () => socket.close() }
 }
 
-export async function launch(url, { port, exe = process.argv[2] ?? 'target/debug/hellbender.exe', filters = '', release = 'v0.0.1', env = {}, profile = mkdtempSync(join(tmpdir(), 'hellbender-test-')) }) {
+export async function launch(url, { port, exe = process.argv[2] ?? 'target/debug/moray.exe', filters = '', release = 'v0.0.1', env = {}, profile = mkdtempSync(join(tmpdir(), 'moray-test-')) }) {
   if (filters !== null) mkdirSync(join(profile, 'filters'), { recursive: true }) // null: download the real lists
   for (const name of filters === null ? [] : ['easylist', 'easyprivacy', 'hufilter']) // fresh files, so nothing is downloaded
     writeFileSync(join(profile, 'filters', name + '.txt'), '[Adblock Plus 2.0]\n' + filters)
@@ -163,7 +170,7 @@ export async function launch(url, { port, exe = process.argv[2] ?? 'target/debug
     stdio: 'inherit',
     env: {
       ...process.env,
-      HELLBENDER_DATA: profile,
+      MORAY_DATA: profile,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
       ...env,
     },
@@ -179,7 +186,7 @@ export async function launch(url, { port, exe = process.argv[2] ?? 'target/debug
   }
   try {
     const strip = await until('tab strip', async () =>
-      (await targets()).find(t => t.title === 'Hellbender UI'))
+      (await targets()).find(t => t.title === 'Moray UI'))
     return { ui: await connect(strip), targets, connect, exited, stop, profile, pid: browser.pid }
   } catch (error) {
     await stop()

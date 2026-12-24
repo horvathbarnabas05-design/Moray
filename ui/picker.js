@@ -1,7 +1,7 @@
 // Runs when the user wants to hide something: the next click names an element, and its
 // selector goes to Rust. An empty answer means the user changed their mind.
 (() => {
-  window.__hellbenderPick?.()
+  window.__morayPick?.()
   const cover = document.createElement('div'), frame = document.createElement('div')
   Object.assign(cover.style, { all: 'initial', position: 'fixed', inset: 0, width: '100vw', height: '100vh',
     zIndex: 2147483647, cursor: 'crosshair', touchAction: 'none' })
@@ -37,7 +37,7 @@
   const stop = () => {
     cover.remove()
     removeEventListener('keydown', key, true)
-    delete window.__hellbenderPick
+    delete window.__morayPick
   }
   const finish = answer => { stop(); chrome.webview.postMessage(answer) }
   const key = event => {
@@ -55,6 +55,6 @@
     if (target) setTimeout(finish, 0, selector(target))
   }
   addEventListener('keydown', key, true)
-  Object.defineProperty(window, '__hellbenderPick', { value: stop, configurable: true })
+  Object.defineProperty(window, '__morayPick', { value: stop, configurable: true })
   ;(document.querySelector('dialog:modal') ?? document.documentElement).append(cover)
 })()

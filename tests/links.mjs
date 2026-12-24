@@ -1,19 +1,19 @@
 // Links opened by other programs become tabs of the running window.
-// Usage: node tests/links.mjs [path to hellbender.exe]
+// Usage: node tests/links.mjs [path to moray.exe]
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launch, serve, sleep, step, until } from './driver.mjs'
 
-const exe = process.argv[2] ?? 'target/debug/hellbender.exe'
+const exe = process.argv[2] ?? 'target/debug/moray.exe'
 const { base, close } = await serve((request, response) => response.end(`<title>${request.url}</title>`))
 const browser = await launch(`${base}/first`, { port: 9345 })
 const { ui, targets, profile } = browser
 const titles = () => ui.run(`[...document.querySelectorAll('.name')].map(n => n.textContent).sort().join()`)
 // Resolves with the exit code, or fails if it became a browser of its own.
 const open = link => new Promise((done, fail) => {
-  const child = spawn(exe, [link], { env: { ...process.env, HELLBENDER_DATA: profile,
+  const child = spawn(exe, [link], { env: { ...process.env, MORAY_DATA: profile,
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9345' } })
   const timer = setTimeout(() => { child.kill(); fail(new Error('a second window opened for ' + link)) }, 8000)
   child.once('exit', code => { clearTimeout(timer); done(code) })
@@ -38,7 +38,7 @@ try {
   step('a local file opens too')
 
   await sleep(300)
-  assert.equal((await targets()).filter(t => t.title === 'Hellbender UI').length, 1)
+  assert.equal((await targets()).filter(t => t.title === 'Moray UI').length, 1)
 } finally {
   await browser.stop()
   close()

@@ -1,5 +1,5 @@
 // All tabs as small pictures: search, jump, close. The pictures never reach the disk.
-// Usage: node tests/overview.mjs [path to hellbender.exe]
+// Usage: node tests/overview.mjs [path to moray.exe]
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'

@@ -73,7 +73,7 @@ mod tests {
 
     #[test]
     fn choices_belong_to_a_site_and_can_be_taken_back() {
-        let file = std::env::temp_dir().join(format!("hellbender-hidden-{}.json", std::process::id()));
+        let file = std::env::temp_dir().join(format!("moray-hidden-{}.json", std::process::id()));
         let (page, other) = ("https://news.test/a", "https://other.test/");
         let mut hidden = Hidden::load(&file, true);
         for selector in ["#promo", "div.box", "#promo", "", "x{}body"] {

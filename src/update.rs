@@ -1,4 +1,4 @@
-//! Tells when a newer Hellbender is on GitHub. Downloading it is up to the user.
+//! Tells when a newer Moray is on GitHub. Downloading it is up to the user.
 
 use std::{fs, path::PathBuf, thread, time::Duration};
 
@@ -6,9 +6,9 @@ use serde::Deserialize;
 
 use crate::block::{download, is_fresh};
 
-const LATEST: &str = "https://api.github.com/repos/horvathbarnabas05-design/hellbender/releases/latest";
+const LATEST: &str = "https://api.github.com/repos/horvathbarnabas05-design/moray/releases/latest";
 /// Where the user can read about it and get it.
-pub const PAGE: &str = "https://github.com/horvathbarnabas05-design/hellbender/releases/latest";
+pub const PAGE: &str = "https://github.com/horvathbarnabas05-design/moray/releases/latest";
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 
 #[derive(Deserialize)]

@@ -1,5 +1,5 @@
 // Hiding page elements by clicking them, and taking it back. Also the notice about a new version.
-// Usage: node tests/hide.mjs [path to hellbender.exe]
+// Usage: node tests/hide.mjs [path to moray.exe]
 import assert from 'node:assert/strict'
 import { launch, serve, sleep, step, until } from './driver.mjs'
 
@@ -26,7 +26,7 @@ try {
   }
 
   await ui.run(`send('toggle_hiding')`)
-  await until('picking', async () => /^Kattints/.test(await hint()) && one.run(`!!window.__hellbenderPick`))
+  await until('picking', async () => /^Kattints/.test(await hint()) && one.run(`!!window.__morayPick`))
   await click(one, 50, 80)
   await until('box hidden', async () => !(await shown(one, '.box')))
   assert.ok(await shown(one, '#other'))
@@ -35,9 +35,9 @@ try {
   step('a click hides the whole box, not only the link in it')
 
   await ui.run(`$('pick').click()`)
-  await until('picking again', () => one.run(`!!window.__hellbenderPick`))
+  await until('picking again', () => one.run(`!!window.__morayPick`))
   await one.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
-  await until('cancelled', async () => /: 1$/.test(await hint()) && !(await one.run(`!!window.__hellbenderPick`)))
+  await until('cancelled', async () => /: 1$/.test(await hint()) && !(await one.run(`!!window.__morayPick`)))
   await one.run(`chrome.webview.postMessage('#other'); 1`)
   await sleep(500)
   assert.ok(await shown(one, '#other'))

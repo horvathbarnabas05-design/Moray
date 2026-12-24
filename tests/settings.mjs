@@ -1,5 +1,5 @@
 // Settings apply at once, to pages too, and survive a restart.
-// Usage: node tests/settings.mjs [path to hellbender.exe] [screenshot folder]
+// Usage: node tests/settings.mjs [path to moray.exe] [screenshot folder]
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'

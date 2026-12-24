@@ -25,7 +25,7 @@ const MAX_LINK: u64 = 64 * 1024;
 
 /// One pipe per data folder, so test profiles stay apart.
 fn name(data: &Path) -> String {
-    format!(r"\\.\pipe\hellbender-{}", data.display().to_string().replace(['\\', '/', ':'], "-"))
+    format!(r"\\.\pipe\moray-{}", data.display().to_string().replace(['\\', '/', ':'], "-"))
 }
 
 /// Returns whether a running window took the link.

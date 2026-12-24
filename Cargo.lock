@@ -936,24 +936,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
-name = "hellbender"
-version = "0.1.0"
-dependencies = [
- "adblock",
- "base64",
- "csv",
- "rusqlite",
- "serde",
- "serde_json",
- "tao",
- "url",
- "webview2-com",
- "windows",
- "winresource",
- "wry",
-]
-
-[[package]]
 name = "html5ever"
 version = "0.40.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1259,6 +1241,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
 dependencies = [
  "autocfg",
+]
+
+[[package]]
+name = "moray"
+version = "0.1.0"
+dependencies = [
+ "adblock",
+ "base64",
+ "csv",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tao",
+ "url",
+ "webview2-com",
+ "windows",
+ "winresource",
+ "wry",
 ]
 
 [[package]]

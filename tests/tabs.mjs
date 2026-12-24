@@ -1,5 +1,5 @@
 // Icons, sound, dragging and pinning on the tab strip.
-// Usage: node tests/tabs.mjs [path to hellbender.exe]
+// Usage: node tests/tabs.mjs [path to moray.exe]
 import assert from 'node:assert/strict'
 import { choose, launch, serve, step, until } from './driver.mjs'
 

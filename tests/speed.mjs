@@ -1,5 +1,5 @@
 // Measures how fast the browser starts, opens and shows tabs, and what the ad blocker costs.
-// Usage: node tests/speed.mjs start|tabs|requests|idle [hellbender.exe]
+// Usage: node tests/speed.mjs start|tabs|requests|idle [moray.exe]
 // Uses the real filter lists of the installed browser. Run one part at a time: they disturb each other.
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { launch, serve, showWindow, sleep, until, windowOf } from './driver.mjs'
 
-const [part, exe = 'target/release/hellbender.exe'] = process.argv.slice(2)
+const [part, exe = 'target/release/moray.exe'] = process.argv.slice(2)
 const report = (what, values, unit = 'ms') => {
   const sorted = values.toSorted((a, b) => a - b), at = share => sorted[Math.round((sorted.length - 1) * share)].toFixed(0)
   console.log(`${what}: median ${at(0.5)} ${unit}, middle half ${at(0.25)}-${at(0.75)}, all ${at(0)}-${at(1)}, n=${values.length}`)
@@ -29,10 +29,10 @@ const { base, close } = await serve((request, response) => {
 })
 const hit = path => seen.find(([url]) => url.startsWith(path))
 
-const profile = mkdtempSync(join(tmpdir(), 'hellbender-speed-'))
+const profile = mkdtempSync(join(tmpdir(), 'moray-speed-'))
 mkdirSync(join(profile, 'filters'))
 for (const name of ['easylist.txt', 'easyprivacy.txt', 'hufilter.txt'])
-  copyFileSync(join(process.env.LOCALAPPDATA, 'Hellbender', 'filters', name), join(profile, 'filters', name))
+  copyFileSync(join(process.env.LOCALAPPDATA, 'Moray', 'filters', name), join(profile, 'filters', name))
 appendFileSync(join(profile, 'filters', 'hufilter.txt'), '\n/speed-test-ad?\n')
 writeFileSync(join(profile, 'release.json'), '{"tag_name":"v0.0.1"}') // so nobody asks GitHub
 // `filters: null` leaves the copied lists alone; their fresh copies are not downloaded again.
@@ -73,7 +73,7 @@ const parts = {
   },
 
   async tabs() {
-    const browser = await start(`${base}/a`, 9361, { HELLBENDER_REST: '1,2' })
+    const browser = await start(`${base}/a`, 9361, { MORAY_REST: '1,2' })
     const { ui } = browser
     // Clicks, then waits until the strip shows the result.
     const timed = (click, done) => ui.run(`new Promise(ready => { const began = performance.now()
@@ -130,7 +130,7 @@ const parts = {
   },
 
   async idle() {
-    const browser = await start(`${base}/page`, 9363, { HELLBENDER_REST: '3,600' })
+    const browser = await start(`${base}/page`, 9363, { MORAY_REST: '3,600' })
     const usage = async what => {
       const [own, all] = cpu(browser.pid), began = Date.now()
       await sleep(8000)

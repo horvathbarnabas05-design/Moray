@@ -1,12 +1,12 @@
 // Imports bookmarks from a made-up Chrome profile, clicking the real dialogs.
-// Usage: node tests/import.mjs [path to hellbender.exe]
+// Usage: node tests/import.mjs [path to moray.exe]
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { answer, launch, step, until } from './driver.mjs'
 
-const home = mkdtempSync(join(tmpdir(), 'hellbender-import-'))
+const home = mkdtempSync(join(tmpdir(), 'moray-import-'))
 const profile = join(home, 'Google/Chrome/User Data/Default')
 mkdirSync(profile, { recursive: true })
 const file = join(profile, 'Bookmarks')

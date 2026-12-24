@@ -1,5 +1,5 @@
 // Drives the real browser over the DevTools protocol against a local site.
-// Usage: node tests/smoke.mjs [path to hellbender.exe] [screenshot folder]
+// Usage: node tests/smoke.mjs [path to moray.exe] [screenshot folder]
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -131,7 +131,7 @@ try {
 
   await ui.run(`location.href = ${JSON.stringify(base)}; 1`).catch(() => {})
   await sleep(500)
-  assert.equal(await ui.run('document.title'), 'Hellbender UI')
+  assert.equal(await ui.run('document.title'), 'Moray UI')
   step('tab strip cannot be navigated away')
 
   await ui.run(`$('new').click()`)

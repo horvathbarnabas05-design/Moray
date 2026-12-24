@@ -1,7 +1,7 @@
 // Shows only the text and pictures of an article, over the page. Run again to close it.
 // Answers false if the page has no article.
 (() => {
-  if (window.__hellbenderReader) return window.__hellbenderReader(), true
+  if (window.__morayReader) return window.__morayReader(), true
   const shown = element => element.checkVisibility()
   const paragraphs = [...document.querySelectorAll('p')].filter(p => shown(p) && !p.closest('a, aside, footer, nav, form, dialog, [role=dialog]'))
     .map(p => [p, p.innerText.trim().length]).filter(([, length]) => length > 40)
@@ -90,12 +90,12 @@
     document.documentElement.style.overflow = overflow
     removeEventListener('keydown', key, true)
     navigation.removeEventListener('navigate', leave)
-    delete window.__hellbenderReader
+    delete window.__morayReader
   }
   close.onclick = leave
   addEventListener('keydown', key, true)
   navigation.addEventListener('navigate', leave) // the page under it changes, as on sites that never reload
-  Object.defineProperty(window, '__hellbenderReader', { value: leave, configurable: true })
+  Object.defineProperty(window, '__morayReader', { value: leave, configurable: true })
   document.documentElement.style.overflow = 'hidden'
   document.documentElement.append(host)
   main.focus()

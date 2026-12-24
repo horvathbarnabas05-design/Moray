@@ -1,5 +1,5 @@
 # Runs a command on a desktop of its own, so no window of the tests ever shows up in front of the user.
-# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File tests/quiet.ps1 "node tests/smoke.mjs target/debug/hellbender.exe"
+# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File tests/quiet.ps1 "node tests/smoke.mjs target/debug/moray.exe"
 param([Parameter(Mandatory)][string]$Command)
 Add-Type @'
 using System; using System.ComponentModel; using System.Runtime.InteropServices;
@@ -15,8 +15,8 @@ public static class Quiet {
   [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
   [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr h, out int code);
   public static int Run(string line, string dir) {
-    if (CreateDesktop("hellbender-tests", IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero) == IntPtr.Zero) throw new Win32Exception();
-    var s = new Startup { desktop = "winsta0\\hellbender-tests", flags = 0x100, input = GetStdHandle(-10), output = GetStdHandle(-11), error = GetStdHandle(-12) };
+    if (CreateDesktop("moray-tests", IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero) == IntPtr.Zero) throw new Win32Exception();
+    var s = new Startup { desktop = "winsta0\\moray-tests", flags = 0x100, input = GetStdHandle(-10), output = GetStdHandle(-11), error = GetStdHandle(-12) };
     s.cb = Marshal.SizeOf(s);
     foreach (var h in new[] { s.input, s.output, s.error }) SetHandleInformation(h, 1, 1);
     Info i; // 0x08000000: no console window either

@@ -10,7 +10,7 @@ fn main() -> std::io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
     winresource::WindowsResource::new()
         .set_icon("ui/icon.ico")
-        .set("ProductName", "Hellbender")
+        .set("ProductName", "Moray")
         .set_manifest(MANIFEST)
         .compile()
 }

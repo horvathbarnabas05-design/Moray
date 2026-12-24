@@ -1,5 +1,5 @@
 // Other sites get no cookies, and links lose the codes that tell where a visitor came from.
-// Usage: node tests/privacy.mjs [path to hellbender.exe]
+// Usage: node tests/privacy.mjs [path to moray.exe]
 import assert from 'node:assert/strict'
 import { launch, serve, sleep, step, until } from './driver.mjs'
 

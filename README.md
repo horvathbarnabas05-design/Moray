@@ -1,6 +1,6 @@
 <img src="ui/icon.svg" width="96" alt="">
 
-# Hellbender
+# Moray
 
 *A lightweight Windows browser: a Rust shell around WebView2 that puts background tabs to sleep. The interface is in Hungarian.*
 
@@ -30,7 +30,7 @@ Könnyű böngésző Windowsra. A keret Rustban készült, az oldalakat a Window
 - **Privát ablak:** nem ment előzményt, a sütiket és a belépéseket bezáráskor elfelejti. A reklámszűrés ott is működik.
 - **Lapok visszaállítása** újraindítás vagy összeomlás után.
 - **Jelszavak:** belépés után felajánlja a mentést, kitöltés kattintásra, import és export a Chrome, az Edge és a Firefox CSV-formátumában.
-- **Alapértelmezett böngésző** lehet: a címsor listájának alján vehető fel a Windows böngészőlistájára. Visszavonás: `hellbender.exe --unregister`.
+- **Alapértelmezett böngésző** lehet: a címsor listájának alján vehető fel a Windows böngészőlistájára. Visszavonás: `moray.exe --unregister`.
 - **Kezdőlap:** az új lapon a könyvjelzők és a legutóbbi oldalak várnak.
 - **Beállítások:** a „…” menüben kereső (Google, DuckDuckGo, Bing, Brave), világos vagy sötét téma és altatási idő választható.
 - **Felugró ablakok tiltása:** új ablak csak kattintásra nyílik.
@@ -54,15 +54,15 @@ Tíz valódi oldallal, privát memória, 2026. december 24-én:
 | | |
 |---|---:|
 | Chrome | 2017 MB |
-| Hellbender, minden fül ébren | 2070 MB |
-| Hellbender, 9 fül alszik | 1715 MB |
-| Hellbender, 8 fül elengedve | 650 MB |
+| Moray, minden fül ébren | 2070 MB |
+| Moray, 9 fül alszik | 1715 MB |
+| Moray, 8 fül elengedve | 650 MB |
 
 Egyetlen mérés, rövidített altatási idővel (25 és 50 másodperc). A Chrome fél perc után lett mérve, a saját memóriakímélője addig nem lépett működésbe. Megismételhető: `node tests/ram.mjs`.
 
 ## Telepítés
 
-Indítsd el a `hellbender-setup.exe` fájlt. Csak a te felhasználódnak telepít (`%LOCALAPPDATA%\Programs\Hellbender`), rendszergazdai jog nem kell hozzá, és a Start menübe kerül. Frissíteni ugyanígy lehet. Eltávolítás: Windows beállítások → Alkalmazások. Az adataid ilyenkor megmaradnak.
+Indítsd el a `moray-setup.exe` fájlt. Csak a te felhasználódnak telepít (`%LOCALAPPDATA%\Programs\Moray`), rendszergazdai jog nem kell hozzá, és a Start menübe kerül. Frissíteni ugyanígy lehet. Eltávolítás: Windows beállítások → Alkalmazások. Az adataid ilyenkor megmaradnak.
 
 A program nincs digitálisan aláírva, ezért letöltés után a Windows figyelmeztethet.
 
@@ -74,10 +74,10 @@ Kell hozzá Windows 10 vagy 11, [Rust](https://rustup.rs) 1.92 vagy újabb, és 
 cargo build --release
 ```
 
-A program a `target\release\hellbender.exe` fájlba kerül. A telepítő ugyanez a fájl más néven:
+A program a `target\release\moray.exe` fájlba kerül. A telepítő ugyanez a fájl más néven:
 
 ```powershell
-Copy-Item target\release\hellbender.exe target\release\hellbender-setup.exe
+Copy-Item target\release\moray.exe target\release\moray-setup.exe
 ```
 
 ## Tesztek
@@ -92,7 +92,7 @@ A `tests` mappa többi próbája (`sleep`, `history`, `hostile`, `import`, `priv
 
 ## Hol vannak az adataid
 
-Minden a gépeden marad, a `%LOCALAPPDATA%\Hellbender` mappában. A böngésző magától a szűrőlistákat tölti le, és naponta megkérdezi a GitHubot, van-e új változat. A titkosítatlan oldalakat piros „Nem biztonságos” felirat jelzi. A veszélyes oldalak ellen a Microsoft SmartScreen véd, ez a megnyitott címek egy részét ellenőrzésre elküldheti a Microsoftnak. A jelszavakat a Windows titkosítja a felhasználói fiókodhoz (DPAPI). Az előzmények és a könyvjelzők nincsenek titkosítva. Az exportált CSV-ben a jelszavak olvashatók, ezért használat után töröld.
+Minden a gépeden marad, a `%LOCALAPPDATA%\Moray` mappában. A böngésző magától a szűrőlistákat tölti le, és naponta megkérdezi a GitHubot, van-e új változat. A titkosítatlan oldalakat piros „Nem biztonságos” felirat jelzi. A veszélyes oldalak ellen a Microsoft SmartScreen véd, ez a megnyitott címek egy részét ellenőrzésre elküldheti a Microsoftnak. A jelszavakat a Windows titkosítja a felhasználói fiókodhoz (DPAPI). Az előzmények és a könyvjelzők nincsenek titkosítva. Az exportált CSV-ben a jelszavak olvashatók, ezért használat után töröld.
 
 ## Korlátok
 

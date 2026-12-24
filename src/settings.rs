@@ -94,9 +94,9 @@ impl Settings {
     }
 
     /// A sleeping tab is released after six times as long: 5 minutes, then 30.
-    /// `HELLBENDER_REST=2,6` sets both in seconds instead, for tests and measurements.
+    /// `MORAY_REST=2,6` sets both in seconds instead, for tests and measurements.
     pub fn limits(self) -> Limits {
-        let custom = std::env::var("HELLBENDER_REST").ok().and_then(|text| {
+        let custom = std::env::var("MORAY_REST").ok().and_then(|text| {
             let (sleep, release) = text.split_once(',')?;
             let seconds = |text: &str| text.trim().parse().ok().map(Duration::from_secs);
             Some(Limits { sleep: seconds(sleep)?, release: seconds(release)? })
@@ -117,7 +117,7 @@ mod tests {
 
     #[test]
     fn choices_survive_a_restart_and_damage_means_the_defaults() {
-        let file = std::env::temp_dir().join(format!("hellbender-settings-{}.json", std::process::id()));
+        let file = std::env::temp_dir().join(format!("moray-settings-{}.json", std::process::id()));
         assert_eq!(Settings::load(&file), Settings::default());
         let chosen = Settings {
             search: Search::DuckDuckGo,

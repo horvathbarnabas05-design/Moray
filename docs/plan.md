@@ -8,9 +8,9 @@ Saját, napi használatra alkalmas böngészőt szeretnél, ami jól fut és nem
 
 **Korlát:** egy aktív oldal nagyjából annyi memóriát kér, mint Edge-ben, mert ugyanaz a motor. A megtakarítás az alvó fülekből, a reklámszűrésből és a vékony keretből jön. Publikált összehasonlító mérést nem találtunk, ezért magunk mérünk.
 
-## Név: Hellbender (korábbi ötlet: Szunya)
+## Név: Moray (korábban Hellbender, még előbb Szunya)
 
-A hellbender egy óriásszalamandra: mozdulatlanul lapul, aztán lecsap. A crates.io-n szabad, és a GitHub-keresés nem talált ilyen nevű böngészőt (2026-12-24). Védjegyet és domaint nem néztünk.
+A moray a muréna angol neve: mozdulatlanul lapul az üregében, aztán lecsap. A crates.io-n szabad, és a GitHub-keresés nem talált ilyen nevű böngészőt (2026-12-24). Védjegyet és domaint nem néztünk.
 
 ## Skillek és pluginok
 

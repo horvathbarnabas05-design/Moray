@@ -1,5 +1,5 @@
 // The bar takes the colour of the site, and whatever that is, its text stays readable.
-// Usage: node tests/colour.mjs [path to hellbender.exe]
+// Usage: node tests/colour.mjs [path to moray.exe]
 import assert from 'node:assert/strict'
 import { launch, serve, sleep, step, until } from './driver.mjs'
 

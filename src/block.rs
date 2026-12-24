@@ -181,7 +181,7 @@ mod tests {
 
     #[test]
     fn lists_decide_and_the_user_can_overrule_them() -> Result<(), Box<dyn Error>> {
-        let dir = std::env::temp_dir().join(format!("hellbender-block-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("moray-block-{}", std::process::id()));
         fs::create_dir_all(&dir)?;
         fs::write(
             dir.join("easylist.txt"),

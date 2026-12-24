@@ -142,7 +142,7 @@ mod tests {
     /// One pass over the whole life of the file, in a folder of its own.
     #[test]
     fn logins_survive_storage_export_and_import() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("hellbender-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("moray-test-{}", std::process::id()));
         fs::create_dir_all(&dir)?;
         let (file, other, csv) = (dir.join("a.bin"), dir.join("b.bin"), dir.join("out.csv"));
         let tricky = "pá,ss\"wörd\n;=1";

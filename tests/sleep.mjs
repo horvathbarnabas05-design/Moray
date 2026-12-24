@@ -1,5 +1,5 @@
 // Background tabs must sleep, then be released, without losing the user's work.
-// Usage: node tests/sleep.mjs [path to hellbender.exe]
+// Usage: node tests/sleep.mjs [path to moray.exe]
 import assert from 'node:assert/strict'
 import { launch, serve, sleep, step, until } from './driver.mjs'
 
@@ -10,7 +10,7 @@ const { base, hits, close } = await serve((request, response) => {
   }
   response.end(`<title>${request.url.slice(1)}</title><textarea id=draft></textarea><input type=search id=search>`)
 })
-const browser = await launch(`${base}/plain`, { port: 9334, env: { HELLBENDER_REST: '2,5' } })
+const browser = await launch(`${base}/plain`, { port: 9334, env: { MORAY_REST: '2,5' } })
 const { ui, targets, connect } = browser
 
 try {

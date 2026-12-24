@@ -75,7 +75,7 @@ mod tests {
 
     #[test]
     fn choices_belong_to_a_site_and_survive() {
-        let file = std::env::temp_dir().join(format!("hellbender-sites-{}.json", std::process::id()));
+        let file = std::env::temp_dir().join(format!("moray-sites-{}.json", std::process::id()));
         let mut sites = Sites::load(&file, true);
         sites.set_zoom("https://news.test/a", 1.5).unwrap();
         sites.set_zoom("https://other.test/", 1.25).unwrap();

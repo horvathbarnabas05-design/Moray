@@ -1,5 +1,5 @@
 // The reader view: only the article, nothing that could run, and no trace after closing.
-// Usage: node tests/reader.mjs [path to hellbender.exe]
+// Usage: node tests/reader.mjs [path to moray.exe]
 import assert from 'node:assert/strict'
 import { answer, launch, serve, step, until } from './driver.mjs'
 

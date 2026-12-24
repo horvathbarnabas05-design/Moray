@@ -40,7 +40,7 @@ mod tests {
 
     #[test]
     fn finds_web_bookmarks_in_every_profile_and_folder() -> Result<(), Box<dyn Error>> {
-        let dir = std::env::temp_dir().join(format!("hellbender-chrome-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("moray-chrome-{}", std::process::id()));
         for folder in ["Default", "Profile 1", "Crashpad"] {
             fs::create_dir_all(dir.join(folder))?;
         }

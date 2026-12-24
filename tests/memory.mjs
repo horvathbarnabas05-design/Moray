@@ -1,5 +1,5 @@
 // The memory list shows real numbers, and its button gives memory back without losing typed text.
-// Usage: node tests/memory.mjs [path to hellbender.exe]
+// Usage: node tests/memory.mjs [path to moray.exe]
 import assert from 'node:assert/strict'
 import { launch, serve, step, until } from './driver.mjs'
 

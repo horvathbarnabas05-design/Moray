@@ -18,7 +18,7 @@ pub fn set(data: &Path, block: bool, allowed: &[String]) -> Result<(), Box<dyn E
     };
     let new = with_choice(old.clone(), block, allowed).ok_or("unexpected engine settings")?;
     if new != old {
-        let temporary = dir.join("Preferences.hellbender");
+        let temporary = dir.join("Preferences.moray");
         fs::create_dir_all(&dir)?;
         fs::write(&temporary, serde_json::to_vec(&new)?)?;
         fs::rename(temporary, file)?;

@@ -1,4 +1,4 @@
-//! Hellbender: a lightweight Windows browser on top of WebView2.
+//! Moray: a lightweight Windows browser on top of WebView2.
 //!
 //! WebView2 callbacks only post a [`UserEvent`]; state changes in the event
 //! loop alone, so a callback can never re-enter code that is changing it. The one
@@ -133,7 +133,7 @@ const MAX_BACKGROUND: usize = 8 * 1024 * 1024;
 const ENGINE_SWITCHES: &str = "--disable-features=msWebOOUI,msPdfOOUI";
 /// Command line switch of a private window.
 const PRIVATE: &str = "--private";
-/// Command line switches that add Hellbender to Windows' list of browsers and remove it.
+/// Command line switches that add Moray to Windows' list of browsers and remove it.
 const REGISTER: &str = "--register";
 const UNREGISTER: &str = "--unregister";
 /// Command line switch that Windows' Settings use to remove the program.
@@ -495,8 +495,8 @@ impl Browser {
         let host = app.and_then(block::host).unwrap_or_default();
         let title = match app {
             Some(url) => apps.name(url).unwrap_or(&host),
-            None if private => "Hellbender – privát",
-            None => "Hellbender",
+            None if private => "Moray – privát",
+            None => "Moray",
         };
         if app.is_some() {
             // SAFETY: the string is null-terminated and outlives the call.
@@ -1019,7 +1019,7 @@ impl Browser {
                 }
             }
             UserEvent::Ui(UiCommand::DefaultBrowser) => {
-                let question = "Felveszem a Hellbendert a Windows böngészőlistájára, és megnyitom a Windows beállításait. \
+                let question = "Felveszem a Moray böngészőt a Windows böngészőlistájára, és megnyitom a Windows beállításait. \
                     Ott neked kell kiválasztanod alapértelmezettnek.\n\nFolytatod?";
                 if self.confirm(question) {
                     default_browser::register(&std::env::current_exe()?)?;
@@ -1324,7 +1324,7 @@ impl Browser {
         let added =
             BASE64_STANDARD.decode(icon).map_err(Into::into).and_then(|png| self.apps.add(url, name, &png));
         self.inform(&match added {
-            Ok(()) => format!("Kész. A Start menüben a „Hellbender alkalmazások” mappában találod: {name}"),
+            Ok(()) => format!("Kész. A Start menüben a „Moray alkalmazások” mappában találod: {name}"),
             Err(error) => format!("Nem tudtam létrehozni.\n\n{error}"),
         });
     }
@@ -1379,7 +1379,7 @@ impl Browser {
             post(&proxy, UserEvent::Free(id, tab.typed));
             return Ok(());
         }
-        Ok(view.evaluate_script_with_callback("window.__hellbenderTyped?.()", move |typed| {
+        Ok(view.evaluate_script_with_callback("window.__morayTyped?.()", move |typed| {
             if typed != WATCHING {
                 post(&proxy, UserEvent::Free(id, typed != "false"));
             }
@@ -1406,7 +1406,7 @@ impl Browser {
 
     fn stop_picking(&mut self) -> Result<()> {
         let view = self.picking.take().and_then(|id| self.views.get(&id));
-        Ok(view.map_or(Ok(()), |view| view.evaluate_script("window.__hellbenderPick?.()"))?)
+        Ok(view.map_or(Ok(()), |view| view.evaluate_script("window.__morayPick?.()"))?)
     }
 
     /// Brings open pages of the same site in line with what the user hides there.
@@ -1736,7 +1736,7 @@ impl Browser {
             if step == Step::Sleep {
                 // A sleeping page cannot answer, so ask first; `suspend` follows.
                 let proxy = self.proxy.clone();
-                view.evaluate_script_with_callback("window.__hellbenderTyped?.()", move |typed| {
+                view.evaluate_script_with_callback("window.__morayTyped?.()", move |typed| {
                     post(&proxy, UserEvent::Typed(id, typed));
                 })?;
                 continue;
@@ -2022,7 +2022,7 @@ fn file_name(title: &str) -> String {
         title.chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { ' ' } else { c }).collect();
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect::<String>();
     let name = name.trim_matches(['.', ' ']);
-    if name.is_empty() { "Hellbender".into() } else { name.into() }
+    if name.is_empty() { "Moray".into() } else { name.into() }
 }
 
 /// Characters that could make a name look like another one.
@@ -2129,14 +2129,14 @@ fn open_store(path: &Path) -> Result<Store> {
             path.display()
         ));
         // SAFETY: both strings are null-terminated for the call.
-        unsafe { MessageBoxW(None, &text, w!("Hellbender"), MB_ICONWARNING) };
+        unsafe { MessageBoxW(None, &text, w!("Moray"), MB_ICONWARNING) };
         Ok(Store::in_memory()?)
     })
 }
 
 fn message(owner: Option<HWND>, text: &str, style: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT {
     // SAFETY: both strings are null-terminated, and an owner is a window of this thread.
-    unsafe { MessageBoxW(owner, &HSTRING::from(text), w!("Hellbender"), style) }
+    unsafe { MessageBoxW(owner, &HSTRING::from(text), w!("Moray"), style) }
 }
 
 fn post(proxy: &EventLoopProxy<UserEvent>, event: UserEvent) {
@@ -2386,8 +2386,8 @@ fn add_css(view: &WebView, css: &str) -> Result<()> {
 /// Unlike [`add_css`] this replaces what it set before, so that hiding can be taken back.
 fn set_hidden(view: &WebView, css: &str) -> Result<()> {
     let script = format!(
-        "{{ const sheet = window.__hellbenderHidden ?? new CSSStyleSheet(); sheet.replaceSync({}); \
-         Object.defineProperty(window, '__hellbenderHidden', {{ value: sheet, configurable: true }}); \
+        "{{ const sheet = window.__morayHidden ?? new CSSStyleSheet(); sheet.replaceSync({}); \
+         Object.defineProperty(window, '__morayHidden', {{ value: sheet, configurable: true }}); \
          if (!document.adoptedStyleSheets.includes(sheet)) document.adoptedStyleSheets.push(sheet) }}",
         serde_json::to_string(css)?
     );
@@ -2486,20 +2486,32 @@ fn attach_downloads(view: &WebView, id: TabId, downloads: Downloads) -> Result<(
 }
 
 fn data_dir() -> Result<PathBuf> {
-    if let Some(dir) = std::env::var_os("HELLBENDER_DATA") {
+    if let Some(dir) = std::env::var_os("MORAY_DATA") {
         return Ok(dir.into());
     }
     let base = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?;
-    Ok(PathBuf::from(base).join("Hellbender"))
+    data_in(Path::new(&base))
+}
+
+/// Until December 2026 the browser was called Hellbender. Its data moves as a whole or not at all.
+fn data_in(base: &Path) -> Result<PathBuf> {
+    let (data, old) = (base.join("Moray"), base.join("Hellbender"));
+    if !data.exists() && old.join("pages.db").exists() {
+        std::fs::rename(&old, &data).map_err(|error| {
+            format!("Az adataid átviteléhez zárd be a Hellbender minden ablakát, aztán indítsd újra a Moray böngészőt. ({error})")
+        })?;
+    }
+    Ok(data)
 }
 
 /// Installs or removes the program, after asking.
 fn set_up(remove: bool) -> Result<()> {
     let question = if remove {
-        "Eltávolítod a Hellbendert?\n\nA könyvjelzőid, a jelszavaid és a többi adatod a gépeden marad.".into()
+        "Eltávolítod a Moray böngészőt?\n\nA könyvjelzőid, a jelszavaid és a többi adatod a gépeden marad."
+            .into()
     } else {
         format!(
-            "Telepíted a Hellbender {} változatát?\n\n\
+            "Telepíted a Moray {} változatát?\n\n\
              Csak a te felhasználódnak települ, a Start menübe kerül, és a Windows beállításaiban távolítható el.",
             env!("CARGO_PKG_VERSION")
         )
@@ -2509,7 +2521,7 @@ fn set_up(remove: bool) -> Result<()> {
     }
     let data = data_dir()?;
     while install::is_running(&data) {
-        let text = "A Hellbender most fut. Zárd be az ablakait, aztán kattints az Ismét gombra.";
+        let text = "A Moray most fut. Zárd be az ablakait, aztán kattints az Ismét gombra.";
         if message(None, text, MB_RETRYCANCEL | MB_ICONWARNING) != IDRETRY {
             return Ok(());
         }
@@ -2517,7 +2529,7 @@ fn set_up(remove: bool) -> Result<()> {
     if remove {
         Apps::load(&data).remove_all()?;
         install::uninstall()?;
-        let text = format!("A Hellbendert eltávolítottam. Az adataid itt maradtak:\n{}", data.display());
+        let text = format!("A Moray böngészőt eltávolítottam. Az adataid itt maradtak:\n{}", data.display());
         message(None, &text, MB_ICONINFORMATION);
     } else {
         std::process::Command::new(install::install()?).spawn()?;
@@ -2607,9 +2619,9 @@ fn run() -> Result<()> {
 
 fn main() {
     if let Err(error) = run() {
-        let text = HSTRING::from(format!("Hiba történt a Hellbenderben:\n{error}"));
+        let text = HSTRING::from(format!("Hiba történt a Moray böngészőben:\n{error}"));
         // SAFETY: both strings are valid and null-terminated for the call.
-        unsafe { MessageBoxW(None, &text, w!("Hellbender"), MB_ICONERROR) };
+        unsafe { MessageBoxW(None, &text, w!("Moray"), MB_ICONERROR) };
         std::process::exit(1);
     }
 }
@@ -2619,9 +2631,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn data_of_the_old_name_moves_whole_or_not_at_all() {
+        let base = std::env::temp_dir().join(format!("moray-move-{}", std::process::id()));
+        let old = base.join("Hellbender");
+        std::fs::create_dir_all(old.join("EBWebView")).unwrap();
+        std::fs::write(old.join("pages.db"), "pages").unwrap();
+
+        let open = std::fs::File::open(old.join("pages.db")).unwrap();
+        assert!(data_in(&base).is_err(), "still in use");
+        assert!(old.join("pages.db").exists() && !base.join("Moray").exists());
+        drop(open);
+
+        let data = data_in(&base).unwrap();
+        assert_eq!(std::fs::read_to_string(data.join("pages.db")).unwrap(), "pages");
+        assert!(data.join("EBWebView").exists() && !old.exists());
+
+        // Started once more by its old name: what it leaves there must not replace anything.
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("pages.db"), "other").unwrap();
+        assert_eq!(std::fs::read_to_string(data_in(&base).unwrap().join("pages.db")).unwrap(), "pages");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
     fn titles_become_names_of_files() {
         assert_eq!(file_name("a/b: \"c\"?\n<d>..."), "a b c d");
-        assert_eq!(file_name(" ... "), "Hellbender");
+        assert_eq!(file_name(" ... "), "Moray");
         assert_eq!(file_name(&"ő".repeat(200)).chars().count(), 80);
     }
 

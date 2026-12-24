@@ -1,5 +1,5 @@
 // Named groups of tabs: the strip shows one of them, and no tab gets lost.
-// Usage: node tests/groups.mjs [path to hellbender.exe]
+// Usage: node tests/groups.mjs [path to moray.exe]
 import assert from 'node:assert/strict'
 import { choose, launch, serve, step, until } from './driver.mjs'
 

@@ -1,5 +1,5 @@
 // The reading list: a tab goes on it and closes, and waits on the start page until it is opened.
-// Usage: node tests/later.mjs [path to hellbender.exe]
+// Usage: node tests/later.mjs [path to moray.exe]
 import assert from 'node:assert/strict'
 import { choose, launch, serve, step, until } from './driver.mjs'
 

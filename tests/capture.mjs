@@ -1,5 +1,5 @@
 // A video in its small window, and a picture of a whole page.
-// Usage: node tests/capture.mjs [path to hellbender.exe]
+// Usage: node tests/capture.mjs [path to moray.exe]
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -23,9 +23,9 @@ const { base, close } = await serve((request, response) => {
   const endless = '<title>endless</title><body style="margin:0"><div style="height:40000px;background:#c80000"></div>'
   response.end({ '/video': VIDEO, '/long': LONG, '/endless': endless }[request.url] ?? '<title>plain</title>')
 })
-const profile = mkdtempSync(join(tmpdir(), 'hellbender-test-'))
+const profile = mkdtempSync(join(tmpdir(), 'moray-test-'))
 writeFileSync(join(profile, 'sites.json'), '{"zoom":{"127.0.0.1":1.5}}') // the engine counts differently on zoomed pages
-const browser = await launch(`${base}/video`, { port: 9368, profile, env: { HELLBENDER_REST: '1,2' } })
+const browser = await launch(`${base}/video`, { port: 9368, profile, env: { MORAY_REST: '1,2' } })
 const { ui, pid } = browser
 const menu = async nth => {
   for (let tries = 1; ; tries++) { // another window can close the menu

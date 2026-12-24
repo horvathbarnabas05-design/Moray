@@ -1,5 +1,5 @@
 // History, bookmarks, and tabs that come back after the browser is killed.
-// Usage: node tests/history.mjs [path to hellbender.exe]
+// Usage: node tests/history.mjs [path to moray.exe]
 import assert from 'node:assert/strict'
 import { launch, serve, sleep, step, until } from './driver.mjs'
 
@@ -103,7 +103,7 @@ try {
   // Windows of one profile share their pages' process, hence also the port.
   second = await launch(null, { port: 9336, profile })
   const strips = await until('two windows', async () => {
-    const all = (await browser.targets()).filter(t => t.title === 'Hellbender UI')
+    const all = (await browser.targets()).filter(t => t.title === 'Moray UI')
     return all.length === 2 && Promise.all(all.map(browser.connect))
   })
   await until('second window starts empty', async () => {
