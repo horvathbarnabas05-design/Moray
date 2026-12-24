@@ -12,7 +12,13 @@ mod passwords;
 mod tabs;
 
 use std::{
-    cell::RefCell, collections::HashMap, error::Error, os::windows::ffi::OsStringExt, path::PathBuf, rc::Rc,
+    cell::RefCell,
+    collections::HashMap,
+    error::Error,
+    os::windows::ffi::OsStringExt,
+    path::PathBuf,
+    rc::Rc,
+    time::{Duration, Instant},
 };
 
 use adblock::Engine;
@@ -20,27 +26,30 @@ use block::Blocker;
 use passwords::Login;
 
 use serde::{Deserialize, Serialize};
-use tabs::{TabId, Tabs};
+use tabs::{Limits, Rest, Step, TabId, Tabs};
 use tao::{
     dpi::LogicalSize,
-    event::{Event, WindowEvent},
+    event::{Event, StartCause, WindowEvent},
     event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy},
     platform::windows::WindowExtWindows,
     window::{Fullscreen, Window, WindowBuilder},
 };
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, ContainsFullScreenElementChangedEventHandler,
+    DownloadStartingEventHandler,
     Microsoft::Web::WebView2::Win32::{
-        COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
+        COREWEBVIEW2_DOWNLOAD_STATE, COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS, COREWEBVIEW2_KEY_EVENT_KIND,
+        COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
-        COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, ICoreWebView2_22, ICoreWebView2Environment,
+        COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, ICoreWebView2_3, ICoreWebView2_4,
+        ICoreWebView2_8, ICoreWebView2_22, ICoreWebView2DownloadOperation, ICoreWebView2Environment,
     },
-    SourceChangedEventHandler, WebResourceRequestedEventHandler, take_pwstr,
+    SourceChangedEventHandler, TrySuspendCompletedHandler, WebResourceRequestedEventHandler, take_pwstr,
 };
 use windows::{
     Win32::Foundation::HWND,
@@ -64,6 +73,10 @@ use wry::{
 const UI_HEIGHT: f64 = 84.0;
 const PASSWORD_BAR_HEIGHT: f64 = 44.0;
 const BLANK: &str = "about:blank";
+/// Background tabs sleep after 5 minutes and are released after 30.
+const REST: Limits = Limits { sleep: Duration::from_secs(5 * 60), release: Duration::from_secs(30 * 60) };
+
+type Downloads = Rc<RefCell<Vec<(TabId, ICoreWebView2DownloadOperation)>>>;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -80,6 +93,9 @@ enum UserEvent {
     LoginRead(String, String),
     /// Fresh filter lists.
     Filters(Engine),
+    /// Whether a page about to sleep holds typed text: "true" or "false".
+    Typed(TabId, String),
+    Asleep(TabId, bool),
     /// Classes and ids on a loaded page, as JSON.
     PageNames(TabId, String),
 }
@@ -142,6 +158,7 @@ struct UiTab<'a> {
     id: TabId,
     title: &'a str,
     loading: bool,
+    rest: Rest,
 }
 
 struct Browser {
@@ -154,6 +171,8 @@ struct Browser {
     tabs: Tabs,
     shown: Option<TabId>,
     fullscreen: bool,
+    limits: Limits,
+    downloads: Downloads,
     blocker: Rc<Blocker>,
     password_file: PathBuf,
     password_bar: bool,
@@ -203,6 +222,8 @@ impl Browser {
             tabs: Tabs::default(),
             shown: None,
             fullscreen: false,
+            limits: limits(),
+            downloads: Downloads::default(),
             blocker,
             password_file,
             password_bar: false,
@@ -234,6 +255,7 @@ impl Browser {
                 true
             })
             .with_environment(self.environment.clone())
+            .with_initialization_script(include_str!("../ui/typed.js"))
             .with_visible(false)
             .with_focused(false)
             .with_hotkeys_zoom(true)
@@ -254,6 +276,7 @@ impl Browser {
             .build_as_child(&self.window)?;
         attach_shortcuts(&view, &self.proxy)?;
         attach_page_events(&view, id, &self.proxy)?;
+        attach_downloads(&view, id, self.downloads.clone())?;
         attach_blocker(&view, self.blocker.clone(), main_url)?;
         view.load_url(url)?; // last, so the blocker sees the very first request
         Ok(view)
@@ -286,6 +309,15 @@ impl Browser {
                 self.notice = self.save_login(url, &found).unwrap_or_else(|error| format!("Hiba: {error}"));
             }
             UserEvent::Filters(engine) => self.blocker.set_engine(engine),
+            UserEvent::Typed(id, typed) => self.suspend(id, typed != "false")?,
+            UserEvent::Asleep(id, asleep) => {
+                if let Some(tab) = self.tabs.get_mut(id)
+                    && tab.hidden_since.is_some()
+                    && asleep
+                {
+                    tab.rest = Rest::Asleep;
+                }
+            }
             UserEvent::PageNames(id, names) => {
                 // Pages that failed to answer send an empty string.
                 if let (Some(view), Ok((classes, ids))) =
@@ -460,6 +492,68 @@ impl Browser {
         picked.as_bool().then(|| std::ffi::OsString::from_wide(&path[..end]).into())
     }
 
+    /// Runs now and then: puts background tabs to sleep, later releases them.
+    fn rest_tabs(&mut self) -> Result<()> {
+        let now = Instant::now();
+        let steps: Vec<_> = self.tabs.iter().map(|tab| (tab.id, tab.next_step(now, self.limits))).collect();
+        for (id, step) in steps {
+            if step == Step::Wait || self.is_busy(id)? {
+                continue;
+            }
+            let (Some(view), Some(tab)) = (self.views.get(&id), self.tabs.get_mut(id)) else { continue };
+            if step == Step::Sleep {
+                // A sleeping page cannot answer, so ask first; `suspend` follows.
+                let proxy = self.proxy.clone();
+                view.evaluate_script_with_callback("window.__hellbenderTyped?.()", move |typed| {
+                    post(&proxy, UserEvent::Typed(id, typed));
+                })?;
+                continue;
+            }
+            let mut suspended = BOOL::default();
+            // SAFETY: the out-pointer is a valid local and `view` is alive.
+            unsafe { view.webview().cast::<ICoreWebView2_3>()?.IsSuspended(&mut suspended)? };
+            if suspended.as_bool() {
+                tab.url = view.url()?;
+                tab.rest = Rest::Released;
+                self.views.remove(&id);
+            } else {
+                tab.rest = Rest::Awake; // something woke it, so it has to sleep again first
+            }
+        }
+        self.render()
+    }
+
+    /// Playing sound or downloading.
+    fn is_busy(&self, id: TabId) -> Result<bool> {
+        let Some(view) = self.views.get(&id) else { return Ok(false) };
+        let mut playing = BOOL::default();
+        // SAFETY: the out-pointer is a valid local and `view` is alive.
+        unsafe { view.webview().cast::<ICoreWebView2_8>()?.IsDocumentPlayingAudio(&mut playing)? };
+        let mut downloads = self.downloads.borrow_mut();
+        downloads.retain(|(_, download)| {
+            let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
+            // SAFETY: the out-pointer is a valid local; `download` holds a reference.
+            unsafe { download.State(&mut state) }.is_ok() && state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS
+        });
+        Ok(playing.as_bool() || downloads.iter().any(|(tab, _)| *tab == id))
+    }
+
+    fn suspend(&mut self, id: TabId, typed: bool) -> Result<()> {
+        let (Some(view), Some(tab)) = (self.views.get(&id), self.tabs.get_mut(id)) else { return Ok(()) };
+        if tab.hidden_since.is_none() {
+            return Ok(()); // shown again in the meantime
+        }
+        tab.typed = typed;
+        let proxy = self.proxy.clone();
+        let done = TrySuspendCompletedHandler::create(Box::new(move |result, suspended| {
+            post(&proxy, UserEvent::Asleep(id, result.is_ok() && suspended));
+            Ok(())
+        }));
+        // SAFETY: `view` is alive and we are on its thread.
+        unsafe { view.webview().cast::<ICoreWebView2_3>()?.TrySuspend(&done)? };
+        Ok(())
+    }
+
     /// Brings the window in line with `tabs`.
     fn sync(&mut self) -> Result<()> {
         let active = self.tabs.active().map(|tab| tab.id);
@@ -471,12 +565,22 @@ impl Browser {
             self.layout()?;
         }
         if active != self.shown {
+            if let Some(tab) = active.and_then(|id| self.tabs.get_mut(id)) {
+                (tab.rest, tab.hidden_since, tab.typed) = (Rest::Awake, None, false);
+                let (id, url) = (tab.id, tab.url.clone());
+                if !self.views.contains_key(&id) {
+                    self.views.insert(id, self.build_view(id, &url)?);
+                }
+            }
             if let Some(view) = self.active_view() {
                 view.set_bounds(self.page_bounds())?;
                 view.set_visible(true)?;
             }
             if let Some(old) = self.shown.and_then(|id| self.views.get(&id)) {
                 old.set_visible(false)?;
+            }
+            if let Some(old) = self.shown.and_then(|id| self.tabs.get_mut(id)) {
+                old.hidden_since = Some(Instant::now());
             }
             self.shown = active;
         }
@@ -499,7 +603,7 @@ impl Browser {
             tabs: self
                 .tabs
                 .iter()
-                .map(|tab| UiTab { id: tab.id, title: &tab.title, loading: tab.loading })
+                .map(|tab| UiTab { id: tab.id, title: &tab.title, loading: tab.loading, rest: tab.rest })
                 .collect(),
             active: self.tabs.active().map(|tab| tab.id),
             url: if url == BLANK { String::new() } else { url },
@@ -710,6 +814,29 @@ fn attach_blocker(view: &WebView, blocker: Rc<Blocker>, main_url: Rc<RefCell<Str
     Ok(())
 }
 
+fn attach_downloads(view: &WebView, id: TabId, downloads: Downloads) -> Result<()> {
+    let handler = DownloadStartingEventHandler::create(Box::new(move |_, args| {
+        if let Some(args) = args {
+            // SAFETY: `args` lives for this call.
+            downloads.borrow_mut().push((id, unsafe { args.DownloadOperation()? }));
+        }
+        Ok(())
+    }));
+    // SAFETY: the webview is live and we are on its thread.
+    unsafe { view.webview().cast::<ICoreWebView2_4>()?.add_DownloadStarting(&handler, &mut 0)? };
+    Ok(())
+}
+
+/// `HELLBENDER_REST=2,6` sets both limits in seconds, for tests and measurements.
+fn limits() -> Limits {
+    let custom = std::env::var("HELLBENDER_REST").ok().and_then(|text| {
+        let (sleep, release) = text.split_once(',')?;
+        let seconds = |text: &str| text.trim().parse().ok().map(Duration::from_secs);
+        Some(Limits { sleep: seconds(sleep)?, release: seconds(release)? })
+    });
+    custom.unwrap_or(REST)
+}
+
 fn data_dir() -> Result<PathBuf> {
     if let Some(dir) = std::env::var_os("HELLBENDER_DATA") {
         return Ok(dir.into());
@@ -725,11 +852,16 @@ fn run() -> Result<()> {
     let start = std::env::args().nth(1).and_then(|arg| address::resolve(&arg));
     browser.open_tab(start.as_deref().unwrap_or(BLANK))?;
 
+    let check_every = (browser.limits.sleep / 4).clamp(Duration::from_millis(500), Duration::from_secs(60));
+    let mut next_check = Instant::now() + check_every;
     let mut browser = Some(browser);
     event_loop.run(move |event, _, flow| {
-        *flow = ControlFlow::Wait;
         let Some(live) = &mut browser else { return };
         let result = match event {
+            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
+                next_check = Instant::now() + check_every;
+                live.rest_tabs().map(|()| true)
+            }
             Event::UserEvent(event) => live.handle(event),
             Event::WindowEvent { window_id, event, .. } if window_id == live.window.id() => match event {
                 WindowEvent::CloseRequested => Ok(false),
@@ -741,6 +873,7 @@ fn run() -> Result<()> {
             },
             _ => Ok(true),
         };
+        *flow = ControlFlow::WaitUntil(next_check);
         match result {
             Ok(true) => {}
             Ok(false) => {

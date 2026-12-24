@@ -27,6 +27,7 @@
   .name { flex: 1; min-width: 0; height: 100%; padding: 0 4px 0 12px; text-align: left;
     overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
   .name:hover:enabled { background: none }
+  .resting .name { opacity: .55; font-style: italic }
   .loading .name { color: var(--accent) }
   .close { width: 24px; height: 24px; margin-right: 5px; flex: none }
   .tab:not(.active):not(:hover) .close { opacity: .55 }
@@ -77,16 +78,18 @@
         box.className = 'tab'
         box.classList.toggle('active', tab.id === state.active)
         box.classList.toggle('loading', tab.loading)
+        box.classList.toggle('resting', tab.rest !== 'awake')
         box.dataset.id = tab.id
         const name = document.createElement('button')
         name.className = 'name'
         name.textContent = name.title = tab.title || 'Új lap'
+        if (tab.rest !== 'awake') name.title += tab.rest === 'asleep' ? ' (alszik)' : ' (alszik, kattintásra újratölt)'
         if (tab.id === state.active) name.setAttribute('aria-current', 'page')
         const close = document.createElement('button')
         close.className = 'close'
         close.textContent = '×'
         close.title = 'Lap bezárása (Ctrl+W)'
-        close.setAttribute('aria-label', 'Lap bezárása: ' + name.title)
+        close.setAttribute('aria-label', 'Lap bezárása: ' + name.textContent)
         box.append(name, close)
         return box
       }))

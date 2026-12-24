@@ -1,23 +1,15 @@
 // Drives the real browser over the DevTools protocol against a local site.
 // Usage: node tests/smoke.mjs [path to hellbender.exe] [screenshot folder]
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:http'
-import { tmpdir } from 'node:os'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { launch, serve, sleep, step, until } from './driver.mjs'
 
-const exe = process.argv[2] ?? 'target/debug/hellbender.exe'
 const shots = process.argv[3]
-const PORT = 9333
-const sleep = ms => new Promise(done => setTimeout(done, ms))
 
 const EVIL = `<img src=x onerror="window.hacked=1"></script>'"`
 const escape = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;')
-const hits = []
-const site = createServer((request, response) => {
-  hits.push(request.url)
-  response.setHeader('content-type', 'text/html; charset=utf-8')
+const { base, hits, close } = await serve((request, response) => {
   response.end(request.url === '/evil'
     ? `<title>${escape(EVIL)}</title><h1>evil</h1>`
     : request.url === '/news'
@@ -27,56 +19,12 @@ const site = createServer((request, response) => {
     ? `<title>Login</title><input type=search><form><input id=u name=user><input id=p type=password></form>`
     : `<title>Page ${request.url}</title><h1>Page ${request.url}</h1><a id=blank target=_blank href=/two>two</a>`)
 })
-await new Promise(done => site.listen(0, '127.0.0.1', done))
-const base = `http://127.0.0.1:${site.address().port}`
 
-const profile = mkdtempSync(join(tmpdir(), 'hellbender-smoke-'))
-mkdirSync(join(profile, 'filters'))
-for (const name of ['easylist', 'easyprivacy', 'hufilter']) // fresh files, so nothing is downloaded
-  writeFileSync(join(profile, 'filters', name + '.txt'), '[Adblock Plus 2.0]\n/ad/*\n##.banner\n127.0.0.1##.promo\n')
-const browser = spawn(exe, [`${base}/one`], {
-  stdio: 'inherit',
-  env: {
-    ...process.env,
-    HELLBENDER_DATA: profile,
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`,
-  },
+const browser = await launch(`${base}/one`, {
+  port: 9333,
+  filters: '/ad/*\n##.banner\n127.0.0.1##.promo\n',
 })
-const exited = new Promise(done => browser.once('exit', done))
-
-async function until(what, check) {
-  let last
-  for (const end = Date.now() + 15000; Date.now() < end; await sleep(100)) {
-    try { if ((last = await check())) return last } catch (error) { last = error }
-  }
-  throw new Error(`timed out: ${what} (last: ${last})`)
-}
-
-const targets = async () =>
-  (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()).filter(t => t.type === 'page')
-
-async function connect(target) {
-  const socket = new WebSocket(target.webSocketDebuggerUrl)
-  await new Promise((done, fail) => { socket.onopen = done; socket.onerror = fail })
-  const waiting = new Map()
-  let next = 0
-  socket.onmessage = ({ data }) => {
-    const message = JSON.parse(data)
-    waiting.get(message.id)?.(message)
-    waiting.delete(message.id)
-  }
-  const call = (method, params = {}) => new Promise((done, fail) => {
-    waiting.set(++next, m => m.error ? fail(new Error(m.error.message)) : done(m.result))
-    socket.send(JSON.stringify({ id: next, method, params }))
-  })
-  const run = async expression => {
-    const { result, exceptionDetails } = await call('Runtime.evaluate',
-      { expression, awaitPromise: true, returnByValue: true, userGesture: true })
-    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
-    return result.value
-  }
-  return { call, run }
-}
+const { ui, targets, connect, exited } = browser
 
 async function shoot(page, name) {
   if (!shots) return
@@ -88,13 +36,10 @@ const page = async path => connect(await until(`page ${path}`, async () =>
   (await targets()).find(t => t.url === base + path)))
 
 try {
-  const ui = await connect(await until('tab strip', async () =>
-    (await targets()).find(t => t.title === 'Hellbender UI')))
   const titles = () => ui.run(`[...document.querySelectorAll('.name')].map(n => n.textContent)`)
   const current = () => ui.run(`document.querySelector('.active .name')?.textContent`)
   const address = () => ui.run(`document.querySelector('#address').value`)
   const go = text => ui.run(`address.value = ${JSON.stringify(text)}; $('bar').requestSubmit()`)
-  const step = name => console.log('ok', name)
 
   await until('first page', async () => (await current()) === 'Page /one' && (await address()) === `${base}/one`)
   step('start page, title and address')
@@ -200,8 +145,6 @@ try {
   assert.equal(await Promise.race([exited, sleep(10000).then(() => 'still running')]), 0)
   step('closing the last tab exits')
 } finally {
-  browser.kill()
-  site.close()
-  await sleep(1000) // WebView2 lets go of the profile a moment after exit
-  try { rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }) } catch {}
+  await browser.stop()
+  close()
 }

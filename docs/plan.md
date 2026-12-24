@@ -65,7 +65,7 @@ Szabályok:
 0. **Környezet.** Projektmappa kiválasztása veled, git init. Rust (legalább 1.92) és Visual Studio C++ Build Tools telepítése, külön engedéllyel. Több GB helyet kér; most 27,9 GB szabad. Utána a skillek.
 1. **Próba, döntési pont.** Egyablakos, eldobható program. Te belépsz a Google-fiókodba (a jelszót csak te írod be), majd Gmail, YouTube és a bankod kipróbálása. **Ha a Google nem enged be, itt megállunk.** A Microsoft dokumentációja szerint tiltják, tehát ez valós kockázat. Álcázással nem kerüljük meg.
 2. **Alapböngésző.** Fülek, címsor kereséssel, vissza/előre, letöltés; az új ablakok új fülön nyílnak.
-3. **Alvó fülek** és a RAM-mérő szkript.
+3. **Alvó fülek** (kész) és a RAM-mérő szkript.
 4. **Reklámblokkoló** (kész). EasyList, EasyPrivacy és hufilter helyi gyorsítótárral; oldalanként kikapcsolható.
 2b. **Jelszavak** (kész). DPAPI-val titkosított fájl, kitöltés kattintásra, CSV export és import.
 5. **Könyvjelző, előzmény, munkamenet-visszaállítás.** Keresés a címsorból.
@@ -79,3 +79,9 @@ Minden lépés végén futó program és egy commit. A kódolás előtt minden l
 - `cargo clippy -- -D warnings` tiszta.
 - Kézi próba valódi oldalakon: Gmail, YouTube, bank, letöltés, felugró ablak.
 - **RAM-mérés:** ugyanaz a 10 oldal Hellbenderben és a mostani böngésződben, a teljes folyamatfa privát memóriájával, induláskor, 10 és 35 perc után. Javasolt cél: 35 perc után legalább 40%-kal kevesebb. Ez cél, nem ígéret; az Edge is altat füleket.
+
+### Mérés, 2026-12-24
+
+`node tests/ram.mjs`, 10 valódi oldal, privát memória, rövidített altatási idővel (25 és 50 mp):
+Chrome 2017 MB; Hellbender ébren 2070 MB, 9 alvó füllel 1715 MB, 8 elengedettel 650 MB.
+A Chrome fél perc után lett mérve, a saját memóriakímélője addig nem lépett működésbe.

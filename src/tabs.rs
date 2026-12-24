@@ -1,9 +1,35 @@
 //! Tab order and selection. Knows nothing about windows or webviews.
 
+use std::time::{Duration, Instant};
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TabId(u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Rest {
+    Awake,
+    /// Suspended: scripts stop and Windows may reclaim the memory. Nothing is lost.
+    Asleep,
+    /// The page is gone and only its address is kept; it loads again when shown.
+    Released,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Step {
+    Wait,
+    Sleep,
+    Release,
+}
+
+/// How long a tab stays in the background before each step.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    pub sleep: Duration,
+    pub release: Duration,
+}
 
 #[derive(Debug)]
 pub struct Tab {
@@ -12,6 +38,26 @@ pub struct Tab {
     pub loading: bool,
     /// A page element, such as a video, asked for the whole screen.
     pub fullscreen: bool,
+    pub rest: Rest,
+    /// When the tab went to the background; `None` while it is shown.
+    pub hidden_since: Option<Instant>,
+    /// Holds typed text that a reload would lose.
+    pub typed: bool,
+    /// Where to go when a released tab is shown again.
+    pub url: String,
+}
+
+impl Tab {
+    pub fn next_step(&self, now: Instant, limits: Limits) -> Step {
+        let Some(since) = self.hidden_since else { return Step::Wait };
+        let hidden = now.saturating_duration_since(since);
+        match self.rest {
+            Rest::Awake if hidden >= limits.sleep => Step::Sleep,
+            // Only from sleep: a page that refuses to sleep, such as a call, is in use.
+            Rest::Asleep if hidden >= limits.release && !self.typed => Step::Release,
+            _ => Step::Wait,
+        }
+    }
 }
 
 /// Invariant: `active` names a tab in `list`, or `list` is empty.
@@ -28,7 +74,19 @@ impl Tabs {
         let id = TabId(self.next_id);
         self.next_id += 1;
         let at = self.active_index().map_or(self.list.len(), |i| i + 1);
-        self.list.insert(at, Tab { id, title: String::new(), loading: false, fullscreen: false });
+        self.list.insert(
+            at,
+            Tab {
+                id,
+                title: String::new(),
+                loading: false,
+                fullscreen: false,
+                rest: Rest::Awake,
+                hidden_since: None,
+                typed: false,
+                url: String::new(),
+            },
+        );
         self.active = Some(id);
         id
     }
@@ -136,5 +194,27 @@ mod tests {
         assert!(tabs.get_mut(b).is_none());
         assert_eq!(active(&tabs), Some(c));
         assert_eq!(tabs.iter().count(), 2);
+    }
+
+    #[test]
+    fn background_tabs_sleep_first_and_are_released_later() {
+        let limits = Limits { sleep: Duration::from_secs(5), release: Duration::from_secs(30) };
+        let (mut tabs, [a, ..]) = three();
+        let tab = tabs.get_mut(a).unwrap();
+        let start = Instant::now();
+        let after = |seconds| start + Duration::from_secs(seconds);
+
+        assert_eq!(tab.next_step(after(99), limits), Step::Wait, "shown");
+        tab.hidden_since = Some(start);
+        assert_eq!(tab.next_step(after(4), limits), Step::Wait);
+        assert_eq!(tab.next_step(after(5), limits), Step::Sleep);
+        assert_eq!(tab.next_step(after(99), limits), Step::Sleep, "never released while awake");
+        tab.rest = Rest::Asleep;
+        assert_eq!(tab.next_step(after(29), limits), Step::Wait);
+        assert_eq!(tab.next_step(after(30), limits), Step::Release);
+        tab.typed = true;
+        assert_eq!(tab.next_step(after(99), limits), Step::Wait, "typed text is kept");
+        tab.rest = Rest::Released;
+        assert_eq!(tab.next_step(after(99), limits), Step::Wait);
     }
 }
