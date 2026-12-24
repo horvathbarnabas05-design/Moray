@@ -342,9 +342,9 @@
     if (!address) return
     const picture = Object.assign(new Image, { src: address })
     await picture.decode()
-    const canvas = Object.assign(document.createElement('canvas'), { width: 440, height: 275 })
-    const scale = canvas.width / picture.width
-    canvas.getContext('2d').drawImage(picture, 0, 0, canvas.width, picture.height * scale)
+    const width = 440, height = Math.round(picture.height * width / picture.width)
+    const canvas = Object.assign(document.createElement('canvas'), { width, height: Math.min(height, 275) })
+    canvas.getContext('2d').drawImage(picture, 0, 0, width, height)
     shots.set(id, canvas.toDataURL('image/jpeg', 0.75))
     // Only this one: redrawing them all mid-click would swallow the click.
     document.querySelector(`.tile[data-id="${id}"] .shot`)?.replaceChildren(shotOf(id))
