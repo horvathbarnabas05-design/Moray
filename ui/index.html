@@ -10,51 +10,54 @@
     --river: #0f3d44; /* also in main.rs, for the title bar */
     --on-river: #c3d9d7;
     --deep: #8db1ae;
-    --face: light-dark(#e6edeb, #1c2b2e);
-    --field: light-dark(#fff, #101b1d);
+    --face: light-dark(#e6edeb, #121c1e);
+    --field: light-dark(#fff, #1d2a2d);
+    --edge: light-dark(#7d9294, #5d7476); /* 3:1, so that fields stand out */
     --text: light-dark(#12282b, #e3ecea);
     --dim: light-dark(#4f6668, #93a9a8);
     --accent: light-dark(#8a5700, #f2b33d);
     --mark: #f2b33d;
   }
   .private { color-scheme: dark; --river: #35204a; --on-river: #dccdeb; --deep: #a98fc4; --face: #2a1b38;
-    --field: #1a1024; --text: #efe6f7; --dim: #b19fc2; --accent: #cba6ff; --mark: #cba6ff }
+    --field: #1a1024; --edge: #7f6a94; --text: #efe6f7; --dim: #b19fc2; --accent: #cba6ff; --mark: #cba6ff }
   * { box-sizing: border-box }
-  body { margin: 0; height: 100vh; overflow: hidden; user-select: none; background: var(--river); color: var(--text);
+  ::selection { background: var(--accent); color: var(--face) }
+  body { margin: 0; height: 100vh; overflow: clip; accent-color: var(--accent); caret-color: var(--accent); scrollbar-color: var(--edge) transparent; user-select: none; background: var(--river); color: var(--text);
     display: flex; flex-direction: column; font: 13px "Segoe UI Variable Text", "Segoe UI", sans-serif }
   [hidden] { display: none !important }
   button { border: 0; background: none; color: inherit; font: inherit; border-radius: 7px }
   button:hover:enabled { background: color-mix(in srgb, currentColor 14%, transparent) }
+  button:active:enabled { background: color-mix(in srgb, currentColor 24%, transparent) }
   button:disabled { opacity: .35 }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
   svg { display: block; width: 18px; height: 18px; margin: auto; fill: none; stroke: currentColor; stroke-width: 1.7;
     stroke-linecap: round; stroke-linejoin: round; pointer-events: none }
 
-  #strip { flex: none; display: flex; height: 40px; padding: 5px 8px 0; gap: 2px; color: var(--on-river); overflow: hidden }
+  #strip { flex: none; display: flex; height: 40px; padding: 4px 8px 0; gap: 2px; color: var(--on-river); overflow: hidden }
   #strip :focus-visible { outline-color: var(--mark) }
   #tabs { display: flex; min-width: 0; gap: 2px }
   .tab { display: flex; align-items: center; flex: 0 1 220px; min-width: 36px; width: 220px; border-radius: 11px 11px 0 0 }
   .tab:hover { background: color-mix(in srgb, var(--on-river) 12%, transparent) }
   .tab.active { background: var(--face); color: var(--text); min-width: 90px }
-  .name { flex: 1; min-width: 0; height: 100%; padding: 0 4px 0 13px; text-align: left;
+  .name { flex: 1; min-width: 0; height: 100%; padding: 0 4px 0 12px; text-align: left;
     overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
-  .name:hover:enabled { background: none }
+  .name:hover:enabled, .name:active:enabled { background: none }
   .active .name { font-weight: 600 }
   .asleep, .released { color: var(--deep); background: color-mix(in srgb, #000 14%, transparent) }
-  .asleep { margin-top: 5px }
-  .released { margin-top: 10px }
+  .asleep { margin-top: 4px }
+  .released { margin-top: 8px }
   .loading .name { color: var(--mark) }
   .active.loading .name { color: var(--accent) }
-  .close { width: 24px; height: 22px; margin-right: 6px; flex: none; padding: 0 }
+  .close { width: 24px; height: 24px; margin-right: 4px; flex: none; padding: 0 }
   .close svg { width: 12px; height: 12px; stroke-width: 2.2 }
-  .tab:not(.active):not(:hover) .close { opacity: .5 }
+  .tab:not(.active):not(:hover) .close { opacity: .75 }
   #new { width: 32px; height: 30px; flex: none; padding: 0 }
-  #private { margin: auto 4px auto auto; padding: 3px 11px; border-radius: 10px; background: var(--mark); color: var(--river); font-weight: 600 }
+  #private { margin: auto 4px auto auto; padding: 4px 12px; border-radius: 10px; background: var(--mark); color: var(--river); font-weight: 600 }
 
-  #bar { flex: none; display: flex; align-items: center; gap: 3px; height: 44px; padding: 0 8px; background: var(--face) }
+  #bar { flex: none; display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 8px; background: var(--face) }
   #bar button { width: 34px; height: 32px; padding: 0 }
   #bar button[aria-expanded=true] { background: color-mix(in srgb, currentColor 14%, transparent) }
-  #address { flex: 1; min-width: 0; height: 32px; margin: 0 6px; padding: 0 14px; border: 0; border-radius: 9px;
+  #address { flex: 1; min-width: 0; height: 32px; margin: 0 4px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 9px;
     background: var(--field); color: inherit; font: inherit; font-size: 14px }
   #address::placeholder { color: var(--dim) }
   #star[aria-pressed=true] { color: var(--accent) }
@@ -62,41 +65,44 @@
   #shield[aria-pressed=true]:enabled { color: var(--accent) }
   #shield[aria-pressed=true] .off, #shield[aria-pressed=false] .on { display: none }
 
-  .extra { flex: none; display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 12px; overflow-x: auto;
+  .extra { flex: none; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 12px; overflow-x: auto;
     white-space: nowrap; background: var(--face); border-top: 1px solid color-mix(in srgb, var(--text) 12%, transparent) }
-  .extra button, .extra select { height: 28px; padding: 0 10px; background: var(--field) }
-  .extra select { margin-right: 14px; border: 0; border-radius: 7px; color: inherit; font: inherit }
+  .extra button, .extra select { height: 32px; padding: 0 12px; background: var(--field); border: 1px solid var(--edge); border-radius: 7px }
+  .extra button:hover:enabled { background: color-mix(in srgb, currentColor 14%, var(--field)) }
+  .extra select { margin-right: 12px; color: inherit; font: inherit }
   #notice { flex: 1; color: var(--dim) }
 
   main { flex: 1; min-height: 0; position: relative }
   #found { position: absolute; inset: 0 0 auto; z-index: 1; max-height: 306px; overflow-y: auto; background: var(--field);
     box-shadow: inset 0 1px color-mix(in srgb, var(--text) 12%, transparent) }
-  #found > * { display: flex; align-items: center; height: 34px; padding: 0 8px 0 14px; gap: 8px }
+  #found > * { display: flex; align-items: center; height: 34px; padding: 0 8px 0 12px; gap: 8px }
   #found > :hover, #found > [aria-selected=true] { background: var(--face) }
   #found span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
   .mark { flex: none; width: 16px; color: var(--accent) }
+  .mark svg { width: 14px; height: 14px; fill: currentColor }
   .title { flex: 0 1 auto }
   .where { flex: 1 1 0; min-width: 80px; color: var(--dim) }
-  #found button { flex: none; height: 26px; min-width: 26px; color: var(--dim) }
+  #found button { flex: none; height: 28px; min-width: 28px; color: var(--dim) }
+  .remove svg { width: 11px; height: 11px }
 
   /* The start page: what you keep lies on the bank, the animal below the waterline. */
   #start { height: 100%; display: flex; flex-direction: column; background: var(--face) }
   #lists { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
     gap: 0 48px; align-content: start; width: 100%; max-width: 1040px; margin: 0 auto; padding: clamp(20px, 7vh, 64px) 32px 20px }
-  h2 { margin: 0 0 10px 12px; font: 600 21px Bahnschrift, "Segoe UI Variable Display", sans-serif }
+  h2 { margin: 0 0 8px 12px; font: 600 21px Bahnschrift, "Segoe UI Variable Display", sans-serif }
   #lists p { margin: 0 12px; max-width: 60ch; color: var(--dim); font-size: 14px; line-height: 1.55 }
-  .page { display: block; width: 100%; padding: 7px 12px; text-align: left }
+  .page { display: block; width: 100%; padding: 8px 12px; text-align: left }
   .page span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
   .page span:first-child { font-size: 14px }
   .page span + span { color: var(--dim) }
   #water { flex: none; position: relative; height: clamp(96px, 27vh, 230px); overflow: hidden; background: var(--river); color: var(--on-river) }
   #water > svg { position: absolute; right: max(32px, calc(50vw - 488px)); bottom: 0; width: auto; height: calc(100% - 24px); margin: 0; aspect-ratio: 212 / 216; fill: var(--mark); stroke: none }
   #commands { position: absolute; left: max(32px, calc(50vw - 488px)); top: 22px; display: flex; flex-direction: column; align-items: flex-start }
-  #commands button { padding: 6px 12px }
+  #commands button { padding: 8px 12px }
   #water :focus-visible { outline-color: var(--mark) }
   @media (max-width: 640px) { #water > svg { right: 16px; opacity: .3 } }
 </style>
-<svg hidden>
+<svg hidden aria-hidden="true">
   <symbol id="i-back" viewBox="0 0 20 20"><path d="M16 10H4.5M9.5 4.5 4 10l5.5 5.5"/></symbol>
   <symbol id="i-forward" viewBox="0 0 20 20"><path d="M4 10h11.500M10.500 4.500 16 10l-5.500 5.500"/></symbol>
   <symbol id="i-reload" viewBox="0 0 20 20"><path d="M16 10a6 6 0 1 1-1.800-4.300M16 3v3.700h-3.700"/></symbol>
@@ -107,23 +113,23 @@
   <symbol id="i-plus" viewBox="0 0 20 20"><path d="M10 4v12M4 10h12"/></symbol>
   <symbol id="i-close" viewBox="0 0 12 12"><path d="m2 2 8 8M10 2l-8 8"/></symbol>
   <symbol id="i-off" viewBox="0 0 20 20"><path d="M10 2.500 16 4.700v4.500c0 3.900-2.500 6.800-6 8.300-3.500-1.500-6-4.400-6-8.300V4.700zM3 17 17 3"/></symbol>
-  <symbol id="i-mark" viewBox="28 18 212 216"><path fill-rule="evenodd" d="M28 40L82 18V92C93 83 107 79 122 79C164 79 194 107 194 148L230 170C238 175 241 184 238 193L230 216C226 228 217 234 204 234H132C119 234 110 228 106 216L98 193C95 184 98 175 106 170L140 149C140 137 132 130 119 130C98 130 82 143 82 164V234H28Z M118 184L148 197C146 206 138 210 130 207C122 204 117 195 118 184ZM218 184L188 197C190 206 198 210 206 207C214 204 219 195 218 184Z"/></symbol>
+  <symbol id="i-mark" viewBox="28 18 212 216"><path fill-rule="evenodd" d="M28 40L82 18V92C93 83 107 79 122 79C164 79 194 107 194 148L230 168.800C238 173.500 241 183 238 193L230 216C226 228 217 234 204 234H132C119 234 110 228 106 216L98 193C95 183 98 173.500 106 168.800L142 148C142 137 133 130 119 130C98 130 82 143 82 164V234H28Z M118 184L148 197C146 206 138 210 130 207C122 204 117 195 118 184Z M218 184L188 197C190 206 198 210 206 207C214 204 219 195 218 184Z"/></symbol>
 </svg>
 <div id="strip">
   <div id="tabs"></div>
-  <button id="new" title="Új lap (Ctrl+T)&#10;Jobb gomb: bezárt lap visszahozása (Ctrl+Shift+T)" aria-label="Új lap"><svg><use href="#i-plus"/></svg></button>
+  <button id="new" title="Új lap (Ctrl+T)&#10;Jobb gomb: bezárt lap visszahozása (Ctrl+Shift+T)" aria-label="Új lap"><svg aria-hidden="true"><use href="#i-plus"/></svg></button>
   <span id="private" title="Az előzmények, a sütik és a belépések a privát ablakok bezárásakor elvesznek" hidden>Privát</span>
 </div>
 <form id="bar">
-  <button type="button" id="back" title="Vissza (Alt+←)" aria-label="Vissza"><svg><use href="#i-back"/></svg></button>
-  <button type="button" id="forward" title="Előre (Alt+→)" aria-label="Előre"><svg><use href="#i-forward"/></svg></button>
-  <button type="button" id="reload" title="Újratöltés (F5)" aria-label="Újratöltés"><svg><use href="#i-reload"/></svg></button>
+  <button type="button" id="back" title="Vissza (Alt+←)" aria-label="Vissza"><svg aria-hidden="true"><use href="#i-back"/></svg></button>
+  <button type="button" id="forward" title="Előre (Alt+→)" aria-label="Előre"><svg aria-hidden="true"><use href="#i-forward"/></svg></button>
+  <button type="button" id="reload" title="Újratöltés (F5)" aria-label="Újratöltés"><svg aria-hidden="true"><use href="#i-reload"/></svg></button>
   <input id="address" spellcheck="false" autocomplete="off" placeholder="Keresés vagy webcím"
     aria-label="Keresés vagy webcím" role="combobox" aria-controls="found" aria-expanded="false" aria-autocomplete="list">
-  <button type="button" id="star"><svg><use href="#i-star"/></svg></button>
-  <button type="button" id="shield"><svg class="on"><use href="#i-shield"/></svg><svg class="off"><use href="#i-off"/></svg></button>
-  <button type="button" id="key" title="Jelszavak" aria-label="Jelszavak" aria-expanded="false"><svg><use href="#i-key"/></svg></button>
-  <button type="button" id="gear" title="Beállítások" aria-label="Beállítások" aria-expanded="false"><svg><use href="#i-settings"/></svg></button>
+  <button type="button" id="star"><svg aria-hidden="true"><use href="#i-star"/></svg></button>
+  <button type="button" id="shield"><svg class="on" aria-hidden="true"><use href="#i-shield"/></svg><svg class="off" aria-hidden="true"><use href="#i-off"/></svg></button>
+  <button type="button" id="key" title="Jelszavak" aria-label="Jelszavak" aria-expanded="false"><svg aria-hidden="true"><use href="#i-key"/></svg></button>
+  <button type="button" id="gear" title="Beállítások" aria-label="Beállítások" aria-expanded="false"><svg aria-hidden="true"><use href="#i-settings"/></svg></button>
 </form>
 <div id="passwords" class="extra" hidden>
   <span id="logins"></span>
@@ -159,7 +165,7 @@
   <div id="found" role="listbox" aria-label="Könyvjelzők és előzmények" hidden></div>
   <div id="start" hidden>
     <div id="lists"></div>
-    <div id="water"><svg><use href="#i-mark"/></svg><div id="commands"></div></div>
+    <div id="water"><svg aria-hidden="true"><use href="#i-mark"/></svg><div id="commands"></div></div>
   </div>
 </main>
 <script>
@@ -168,6 +174,8 @@
   const address = $('address')
   let editing = false, active = null, url = '', drawn = '', listed = ''
   const part = (tag, className, text) => Object.assign(document.createElement(tag), { className, textContent: text })
+  const icon = (tag, className, name) => Object.assign(part(tag, className, ''),
+    { innerHTML: name && `<svg aria-hidden="true"><use href="#i-${name}"/></svg>` })
   const COMMANDS = {
     private_window: 'Privát ablak (Ctrl+N)',
     import_bookmarks: 'Könyvjelzők átvétele a Chrome-ból…',
@@ -196,7 +204,7 @@
         if (tab.id === state.active) name.setAttribute('aria-current', 'page')
         const close = document.createElement('button')
         close.className = 'close'
-        close.innerHTML = '<svg><use href="#i-close"/></svg>'
+        close.innerHTML = '<svg aria-hidden="true"><use href="#i-close"/></svg>'
         close.title = 'Lap bezárása (Ctrl+W)'
         close.setAttribute('aria-label', 'Lap bezárása: ' + name.textContent)
         box.append(name, close)
@@ -245,7 +253,8 @@
       fill.title = 'Kitöltés: ' + label
       fill.onclick = () => passwords('fill', { username })
       const remove = document.createElement('button')
-      remove.textContent = '×'
+      remove.innerHTML = '<svg aria-hidden="true"><use href="#i-close"/></svg>'
+      remove.className = 'remove'
       remove.title = 'Törlés: ' + label
       remove.setAttribute('aria-label', remove.title)
       remove.onclick = () => passwords('delete', { username })
@@ -312,11 +321,11 @@
       row.setAttribute('role', 'option')
       row.setAttribute('aria-selected', false)
       row.dataset.url = page.url
-      const remove = part('button', 'remove', '×')
+      const remove = icon('button', 'remove', 'close')
       remove.tabIndex = -1
       remove.title = 'Eltávolítás a listából' + (page.bookmark ? ' és a könyvjelzők közül' : '')
       remove.setAttribute('aria-label', remove.title)
-      row.append(part('span', 'mark', page.bookmark ? '★' : ''), part('span', 'title', page.title || page.url),
+      row.append(icon('span', 'mark', page.bookmark ? 'star' : ''), part('span', 'title', page.title || page.url),
         part('span', 'where', page.title ? page.url : ''), remove)
       return row
     })
