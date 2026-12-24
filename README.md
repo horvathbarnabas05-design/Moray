@@ -18,6 +18,7 @@ Könnyű böngésző Windowsra. A keret Rustban készült, az oldalakat a Window
 | Billentyű | |
 |---|---|
 | Ctrl+T, Ctrl+W | új lap, lap bezárása |
+| Ctrl+Shift+T | bezárt lap visszahozása |
 | Ctrl+Tab, Ctrl+Shift+Tab | váltás a lapok között |
 | Ctrl+L | címsor |
 | Ctrl+D | könyvjelző |

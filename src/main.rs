@@ -117,6 +117,7 @@ enum UserEvent {
 enum UiCommand {
     Ready,
     NewTab,
+    ReopenTab,
     Close {
         id: TabId,
     },
@@ -157,9 +158,10 @@ enum PasswordCommand {
     Import,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Shortcut {
     NewTab,
+    ReopenTab,
     CloseTab,
     FocusAddress,
     Bookmark,
@@ -213,6 +215,8 @@ struct Browser {
     /// Held by the first window only: that one restores and saves the open tabs.
     session_lock: Option<File>,
     saved_session: Vec<(String, bool)>,
+    /// Addresses of closed tabs, the latest last. Forgotten on exit.
+    closed: Vec<String>,
     /// Lines shown under the address bar.
     rows: usize,
 }
@@ -277,6 +281,7 @@ impl Browser {
             store,
             session_lock,
             saved_session: Vec::new(),
+            closed: Vec::new(),
             rows: 0,
         })
     }
@@ -437,10 +442,16 @@ impl Browser {
                     "Törlöd az összes előzményt?\n\nA könyvjelzők és a bejelentkezéseid megmaradnak.";
                 if self.confirm(question) {
                     self.store.clear_history()?;
+                    self.closed.clear();
                 }
             }
             UserEvent::Ui(UiCommand::NewTab) | UserEvent::Shortcut(Shortcut::NewTab) => {
                 self.open_tab(BLANK)?;
+            }
+            UserEvent::Ui(UiCommand::ReopenTab) | UserEvent::Shortcut(Shortcut::ReopenTab) => {
+                if let Some(url) = self.closed.pop() {
+                    self.open_tab(&url)?;
+                }
             }
             UserEvent::Ui(UiCommand::Close { id }) => self.close_tab(id)?,
             UserEvent::Shortcut(Shortcut::CloseTab) => {
@@ -497,6 +508,11 @@ impl Browser {
     }
 
     fn close_tab(&mut self, id: TabId) -> Result<()> {
+        if let Some(tab) = self.tabs.get_mut(id)
+            && tab.url != BLANK
+        {
+            self.closed.push(tab.url.clone());
+        }
         self.tabs.close(id);
         self.sync()?; // show the neighbour before the old page disappears
         self.views.remove(&id);
@@ -875,9 +891,13 @@ fn shortcut(key: u32) -> Option<Shortcut> {
     if !held(VK_CONTROL.0) || held(VK_MENU.0) {
         return None;
     }
-    let shift = held(VK_SHIFT.0);
+    shortcut_with_ctrl(key, held(VK_SHIFT.0))
+}
+
+fn shortcut_with_ctrl(key: u32, shift: bool) -> Option<Shortcut> {
     match u8::try_from(key).ok()? {
-        b'T' if !shift => Some(Shortcut::NewTab),
+        b'T' if shift => Some(Shortcut::ReopenTab),
+        b'T' => Some(Shortcut::NewTab),
         b'W' if !shift => Some(Shortcut::CloseTab),
         b'D' if !shift => Some(Shortcut::Bookmark),
         b'L' if !shift => Some(Shortcut::FocusAddress),
@@ -1091,5 +1111,23 @@ fn main() {
         // SAFETY: both strings are valid and null-terminated for the call.
         unsafe { MessageBoxW(None, &text, w!("Hellbender"), MB_ICONERROR) };
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ctrl_keys_map_to_their_shortcuts() {
+        let key = |key: u8, shift| shortcut_with_ctrl(key.into(), shift);
+        assert_eq!(key(b'T', false), Some(Shortcut::NewTab));
+        assert_eq!(key(b'T', true), Some(Shortcut::ReopenTab));
+        assert_eq!(key(b'W', false), Some(Shortcut::CloseTab));
+        assert_eq!(key(b'W', true), None);
+        assert_eq!(key(b'D', false), Some(Shortcut::Bookmark));
+        assert_eq!(key(b'L', false), Some(Shortcut::FocusAddress));
+        assert_eq!(shortcut_with_ctrl(VK_TAB.0.into(), true), Some(Shortcut::Cycle { forward: false }));
+        assert_eq!(key(b'F', false), None, "left to the engine");
     }
 }

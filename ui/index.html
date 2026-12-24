@@ -56,7 +56,7 @@
 </style>
 <div id="strip">
   <div id="tabs"></div>
-  <button id="new" title="Új lap (Ctrl+T)" aria-label="Új lap">+</button>
+  <button id="new" title="Új lap (Ctrl+T)&#10;Jobb gomb: bezárt lap visszahozása (Ctrl+Shift+T)" aria-label="Új lap">+</button>
 </div>
 <form id="bar">
   <button type="button" id="back" title="Vissza (Alt+←)" aria-label="Vissza">←</button>
@@ -228,6 +228,7 @@
   $('star').onclick = () => send('toggle_bookmark')
   $('shield').onclick = () => send('toggle_blocking')
   $('new').onclick = () => send('new_tab')
+  $('new').oncontextmenu = event => { event.preventDefault(); send('reopen_tab') }
   for (const id of ['back', 'forward', 'reload']) $(id).onclick = () => send(id)
 
   address.oninput = () => { editing = true; find(address.value) }

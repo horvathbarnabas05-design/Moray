@@ -71,6 +71,35 @@ try {
   await ui.run(`document.querySelector('.name').click()`)
   await loaded('ZÖLD Tükörfúrógép')
 
+  const reopen = () => ui.run(`$('new').dispatchEvent(new MouseEvent('contextmenu', { cancelable: true })); 1`)
+  const closeActive = () => ui.run(`document.querySelector('.active .close').click()`)
+  for (const path of ['/a', '/b']) {
+    await ui.run(`$('new').click()`)
+    await until('blank', async () => (await current()) === 'Új lap')
+    await go(base + path)
+    await loaded('Page ' + path)
+  }
+  for (let left = 3; left > 1; left--) {
+    await closeActive()
+    await until('closed', async () => (await titles()).length === left)
+    if (left > 2) await ui.run(`[...document.querySelectorAll('.name')].find(n => n.textContent === 'Page /a').click()`)
+    if (left > 2) await loaded('Page /a')
+  }
+  await reopen()
+  await loaded('Page /a')
+  await reopen()
+  await loaded('Page /b')
+  await reopen() // nothing left
+  await sleep(300)
+  assert.equal((await titles()).length, 4)
+  for (let left = 3; left > 1; left--) {
+    await ui.run(`[...document.querySelectorAll('.tab')].find(t => /Page .(a|b)$/.test(t.textContent.replace('×', ''))).querySelector('.close').click()`)
+    await until('closed again', async () => (await titles()).length === left)
+  }
+  await ui.run(`document.querySelector('.name').click()`)
+  await loaded('ZÖLD Tükörfúrógép')
+  step('closed tabs come back, the latest first')
+
   // Windows of one profile share their pages' process, hence also the port.
   second = await launch(null, { port: 9336, profile })
   const strips = await until('two windows', async () => {
