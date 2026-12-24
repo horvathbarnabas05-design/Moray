@@ -1,16 +1,22 @@
 //! Hellbender: a lightweight Windows browser on top of WebView2.
 //!
 //! WebView2 callbacks only post a [`UserEvent`]; state changes in the event
-//! loop alone, so a callback can never re-enter code that is changing it.
+//! loop alone, so a callback can never re-enter code that is changing it. The one
+//! exception is [`attach_blocker`], which must answer at once and only reads.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod address;
+mod block;
 mod passwords;
 mod tabs;
 
-use std::{collections::HashMap, error::Error, os::windows::ffi::OsStringExt, path::PathBuf};
+use std::{
+    cell::RefCell, collections::HashMap, error::Error, os::windows::ffi::OsStringExt, path::PathBuf, rc::Rc,
+};
 
+use adblock::Engine;
+use block::Blocker;
 use passwords::Login;
 
 use serde::{Deserialize, Serialize};
@@ -25,9 +31,16 @@ use tao::{
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, ContainsFullScreenElementChangedEventHandler,
     Microsoft::Web::WebView2::Win32::{
-        COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, ICoreWebView2Environment,
+        COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
+        COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, ICoreWebView2_22, ICoreWebView2Environment,
     },
-    SourceChangedEventHandler,
+    SourceChangedEventHandler, WebResourceRequestedEventHandler, take_pwstr,
 };
 use windows::{
     Win32::Foundation::HWND,
@@ -39,7 +52,7 @@ use windows::{
         Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT, VK_TAB},
         WindowsAndMessaging::{IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONWARNING, MB_YESNO, MessageBoxW},
     },
-    core::{BOOL, HSTRING, PWSTR, w},
+    core::{BOOL, HSTRING, Interface, PWSTR, w},
 };
 use wry::{
     NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows,
@@ -65,6 +78,10 @@ enum UserEvent {
     Fullscreen(TabId, bool),
     /// The page address when the user asked to save, and what `login.js` found.
     LoginRead(String, String),
+    /// Fresh filter lists.
+    Filters(Engine),
+    /// Classes and ids on a loaded page, as JSON.
+    PageNames(TabId, String),
 }
 
 /// Messages from our own tab strip. Web pages have no way to send these.
@@ -80,6 +97,7 @@ enum UiCommand {
     Forward,
     Reload,
     Passwords(PasswordCommand),
+    ToggleBlocking,
 }
 
 #[derive(Debug, Deserialize)]
@@ -110,6 +128,7 @@ struct UiState<'a> {
     can_back: bool,
     can_forward: bool,
     passwords: Option<PasswordBar<'a>>,
+    blocking: bool,
 }
 
 #[derive(Serialize)]
@@ -135,6 +154,7 @@ struct Browser {
     tabs: Tabs,
     shown: Option<TabId>,
     fullscreen: bool,
+    blocker: Rc<Blocker>,
     password_file: PathBuf,
     password_bar: bool,
     notice: String,
@@ -151,6 +171,9 @@ impl Browser {
 
         let data = data_dir()?;
         let password_file = data.join("passwords.bin");
+        let blocker = Rc::new(Blocker::new(data.join("allowed-sites.txt")));
+        let filters = proxy.clone();
+        block::keep_updated(data.join("filters"), move |engine| post(&filters, UserEvent::Filters(engine)));
         let mut context = WebContext::new(Some(data));
         let ipc = proxy.clone();
         let ui = WebViewBuilder::new_with_web_context(&mut context)
@@ -180,6 +203,7 @@ impl Browser {
             tabs: Tabs::default(),
             shown: None,
             fullscreen: false,
+            blocker,
             password_file,
             password_bar: false,
             notice: String::new(),
@@ -202,9 +226,14 @@ impl Browser {
 
     fn build_view(&self, id: TabId, url: &str) -> Result<WebView> {
         let (title, popup, load) = (self.proxy.clone(), self.proxy.clone(), self.proxy.clone());
+        let main_url = Rc::new(RefCell::new(String::new()));
+        let navigating = main_url.clone();
         let view = WebViewBuilder::new()
+            .with_navigation_handler(move |url| {
+                *navigating.borrow_mut() = url;
+                true
+            })
             .with_environment(self.environment.clone())
-            .with_url(url)
             .with_visible(false)
             .with_focused(false)
             .with_hotkeys_zoom(true)
@@ -225,6 +254,8 @@ impl Browser {
             .build_as_child(&self.window)?;
         attach_shortcuts(&view, &self.proxy)?;
         attach_page_events(&view, id, &self.proxy)?;
+        attach_blocker(&view, self.blocker.clone(), main_url)?;
+        view.load_url(url)?; // last, so the blocker sees the very first request
         Ok(view)
     }
 
@@ -241,6 +272,7 @@ impl Browser {
                 if let Some(tab) = self.tabs.get_mut(id) {
                     tab.loading = loading;
                 }
+                self.hide_ads(id, loading)?;
             }
             UserEvent::Fullscreen(id, fullscreen) => {
                 if let Some(tab) = self.tabs.get_mut(id) {
@@ -252,6 +284,21 @@ impl Browser {
             }
             UserEvent::LoginRead(url, found) => {
                 self.notice = self.save_login(url, &found).unwrap_or_else(|error| format!("Hiba: {error}"));
+            }
+            UserEvent::Filters(engine) => self.blocker.set_engine(engine),
+            UserEvent::PageNames(id, names) => {
+                // Pages that failed to answer send an empty string.
+                if let (Some(view), Ok((classes, ids))) =
+                    (self.views.get(&id), serde_json::from_str::<(Vec<String>, Vec<String>)>(&names))
+                {
+                    add_css(view, &self.blocker.names_css(&view.url()?, &classes, &ids))?;
+                }
+            }
+            UserEvent::Ui(UiCommand::ToggleBlocking) => {
+                if let Some(view) = self.active_view() {
+                    self.blocker.toggle(&view.url()?)?;
+                    view.reload()?;
+                }
             }
             UserEvent::SourceChanged | UserEvent::Ui(UiCommand::Ready) => {}
             UserEvent::Ui(UiCommand::NewTab) | UserEvent::Shortcut(Shortcut::NewTab) => {
@@ -295,6 +342,24 @@ impl Browser {
         self.sync()?; // show the neighbour before the old page disappears
         self.views.remove(&id);
         self.focus_page()
+    }
+
+    /// Hides ad slots: site rules as the page starts, general rules once it is loaded.
+    // ponytail: elements added later, while scrolling, are not looked at again;
+    // a MutationObserver would catch them at some cost on every page.
+    fn hide_ads(&self, id: TabId, loading: bool) -> Result<()> {
+        let Some(view) = self.views.get(&id) else { return Ok(()) };
+        let page = view.url()?;
+        if loading {
+            return add_css(view, &self.blocker.site_css(&page));
+        }
+        if page != BLANK && self.blocker.is_on(&page) {
+            let proxy = self.proxy.clone();
+            view.evaluate_script_with_callback(include_str!("../ui/names.js"), move |names| {
+                post(&proxy, UserEvent::PageNames(id, names));
+            })?;
+        }
+        Ok(())
     }
 
     /// Returns the notice to show in the password bar.
@@ -430,6 +495,7 @@ impl Browser {
         });
         let state = UiState {
             passwords,
+            blocking: self.blocker.is_on(&url),
             tabs: self
                 .tabs
                 .iter()
@@ -574,6 +640,72 @@ fn attach_page_events(view: &WebView, id: TabId, proxy: &EventLoopProxy<UserEven
     unsafe {
         webview.add_SourceChanged(&source_changed, &mut 0)?;
         webview.add_ContainsFullScreenElementChanged(&fullscreen_changed, &mut 0)?;
+    }
+    Ok(())
+}
+
+fn add_css(view: &WebView, css: &str) -> Result<()> {
+    if css.is_empty() {
+        return Ok(());
+    }
+    // An adopted sheet works even where the page's own policy forbids inline styles.
+    let script = format!(
+        "{{ const sheet = new CSSStyleSheet(); sheet.replaceSync({}); document.adoptedStyleSheets.push(sheet) }}",
+        serde_json::to_string(css)?
+    );
+    Ok(view.evaluate_script(&script)?)
+}
+
+/// Answers every request of the page; `main_url` is where the tab itself is going.
+fn attach_blocker(view: &WebView, blocker: Rc<Blocker>, main_url: Rc<RefCell<String>>) -> Result<()> {
+    let (webview, environment) = (view.webview(), view.environment());
+    let handler = WebResourceRequestedEventHandler::create(Box::new(move |sender, args| {
+        let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
+        let (mut page, mut url) = (PWSTR::null(), PWSTR::null());
+        let mut context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default();
+        // SAFETY: the out-pointers are valid locals; `take_pwstr` frees each string once.
+        let (page, url) = unsafe {
+            args.ResourceContext(&mut context)?;
+            sender.Source(&mut page)?;
+            args.Request()?.Uri(&mut url)?;
+            (take_pwstr(page), take_pwstr(url))
+        };
+        let kind = match context {
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT => {
+                if main_url.borrow().split('#').next() == url.split('#').next() {
+                    return Ok(()); // the user is going there: never block it
+                }
+                "subdocument"
+            }
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT => "script",
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE => "image",
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET => "stylesheet",
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT => "font",
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA => "media",
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING => "ping",
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET => "websocket",
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST => {
+                "xmlhttprequest"
+            }
+            _ => "other",
+        };
+        if blocker.blocks(&url, &page, kind) {
+            // SAFETY: the environment is alive and the strings are static.
+            unsafe {
+                let response = environment.CreateWebResourceResponse(None, 403, w!("Blocked"), w!(""))?;
+                args.SetResponse(&response)?;
+            }
+        }
+        Ok(())
+    }));
+    // SAFETY: the webview is live and we are on its thread.
+    unsafe {
+        webview.cast::<ICoreWebView2_22>()?.AddWebResourceRequestedFilterWithRequestSourceKinds(
+            w!("*"),
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+            COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
+        )?;
+        webview.add_WebResourceRequested(&handler, &mut 0)?;
     }
     Ok(())
 }

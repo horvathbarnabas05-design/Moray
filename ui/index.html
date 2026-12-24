@@ -38,6 +38,7 @@
   #passwords[hidden] { display: none }
   #passwords button { height: 28px; padding: 0 10px; background: var(--bar) }
   #notice { flex: 1; color: var(--dim) }
+  #shield[aria-pressed=false] { opacity: .35; text-decoration: line-through }
   #address { flex: 1; min-width: 0; height: 32px; padding: 0 14px; border: 0; border-radius: 8px;
     background: var(--field); color: inherit; font: inherit; font-size: 14px }
 </style>
@@ -51,6 +52,7 @@
   <button type="button" id="reload" title="Újratöltés (F5)" aria-label="Újratöltés">↻</button>
   <input id="address" spellcheck="false" autocomplete="off" placeholder="Keresés vagy webcím"
     aria-label="Keresés vagy webcím">
+  <button type="button" id="shield">🛡</button>
   <button type="button" id="key" title="Jelszavak" aria-label="Jelszavak" aria-expanded="false">🔑</button>
 </form>
 <div id="passwords" hidden>
@@ -96,6 +98,12 @@
     $('back').disabled = !state.canBack
     $('forward').disabled = !state.canForward
 
+    const shield = $('shield')
+    shield.setAttribute('aria-pressed', state.blocking)
+    shield.title = state.blocking ? 'Reklámszűrés bekapcsolva ezen az oldalon' : 'Reklámszűrés kikapcsolva ezen az oldalon'
+    shield.setAttribute('aria-label', shield.title)
+    shield.disabled = !state.url
+
     const bar = state.passwords
     $('passwords').hidden = !bar
     $('key').setAttribute('aria-expanded', Boolean(bar))
@@ -127,6 +135,7 @@
   $('key').onclick = () => passwords('toggle')
   for (const id of ['save', 'import', 'export']) $(id).onclick = () => passwords(id)
 
+  $('shield').onclick = () => send('toggle_blocking')
   $('new').onclick = () => send('new_tab')
   for (const id of ['back', 'forward', 'reload']) $(id).onclick = () => send(id)
 

@@ -2,7 +2,7 @@
 // Usage: node tests/smoke.mjs [path to hellbender.exe] [screenshot folder]
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,10 +14,15 @@ const sleep = ms => new Promise(done => setTimeout(done, ms))
 
 const EVIL = `<img src=x onerror="window.hacked=1"></script>'"`
 const escape = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+const hits = []
 const site = createServer((request, response) => {
+  hits.push(request.url)
   response.setHeader('content-type', 'text/html; charset=utf-8')
   response.end(request.url === '/evil'
     ? `<title>${escape(EVIL)}</title><h1>evil</h1>`
+    : request.url === '/news'
+    ? `<title>News</title><p id=text>text</p><p class=banner>a</p><p class=promo>b</p>
+      <iframe src=/ad/frame></iframe><iframe src=/fine></iframe><img src=/ad/img><script src=/ad/js></script><script src=/fine.js></script>`
     : request.url === '/login'
     ? `<title>Login</title><input type=search><form><input id=u name=user><input id=p type=password></form>`
     : `<title>Page ${request.url}</title><h1>Page ${request.url}</h1><a id=blank target=_blank href=/two>two</a>`)
@@ -26,6 +31,9 @@ await new Promise(done => site.listen(0, '127.0.0.1', done))
 const base = `http://127.0.0.1:${site.address().port}`
 
 const profile = mkdtempSync(join(tmpdir(), 'hellbender-smoke-'))
+mkdirSync(join(profile, 'filters'))
+for (const name of ['easylist', 'easyprivacy', 'hufilter']) // fresh files, so nothing is downloaded
+  writeFileSync(join(profile, 'filters', name + '.txt'), '[Adblock Plus 2.0]\n/ad/*\n##.banner\n127.0.0.1##.promo\n')
 const browser = spawn(exe, [`${base}/one`], {
   stdio: 'inherit',
   env: {
@@ -139,6 +147,23 @@ try {
   await popup.run('setTimeout(() => window.close(), 50); 1')
   await until('popup closed', async () => (await targets()).length === before)
   step('sized popup keeps its opener')
+
+  await go(`${base}/ad/page`)
+  await until('main page is never blocked', async () => (await current()) === 'Page /ad/page')
+  await go(`${base}/news`)
+  let news = await page('/news')
+  const shown = () => news.run(`['#text', '.banner', '.promo'].map(s => document.querySelector(s).getClientRects().length).join('')`)
+  await until('ads hidden', async () => (await shown()) === '100')
+  const ads = () => hits.filter(url => url.startsWith('/ad/') && url !== '/ad/page').sort().join()
+  assert.equal(ads(), '')
+  assert.ok(hits.includes('/fine') && hits.includes('/fine.js'))
+  step('ads are blocked and hidden, the rest loads')
+  await shoot(ui, 'shield')
+  await ui.run(`$('shield').click()`)
+  await until('ads allowed', async () => ads() === '/ad/frame,/ad/img,/ad/js' && (await shown()) === '111')
+  await ui.run(`$('shield').click()`)
+  await until('ads hidden again', async () => (await shown()) === '100')
+  step('blocking can be switched off for a site')
 
   await go(`${base}/login`)
   const login = await page('/login')

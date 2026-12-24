@@ -66,7 +66,7 @@ Szabályok:
 1. **Próba, döntési pont.** Egyablakos, eldobható program. Te belépsz a Google-fiókodba (a jelszót csak te írod be), majd Gmail, YouTube és a bankod kipróbálása. **Ha a Google nem enged be, itt megállunk.** A Microsoft dokumentációja szerint tiltják, tehát ez valós kockázat. Álcázással nem kerüljük meg.
 2. **Alapböngésző.** Fülek, címsor kereséssel, vissza/előre, letöltés; az új ablakok új fülön nyílnak.
 3. **Alvó fülek** és a RAM-mérő szkript.
-4. **Reklámblokkoló.** EasyList és EasyPrivacy helyi gyorsítótárral; oldalanként kikapcsolható.
+4. **Reklámblokkoló** (kész). EasyList, EasyPrivacy és hufilter helyi gyorsítótárral; oldalanként kikapcsolható.
 2b. **Jelszavak** (kész). DPAPI-val titkosított fájl, kitöltés kattintásra, CSV export és import.
 5. **Könyvjelző, előzmény, munkamenet-visszaállítás.** Keresés a címsorból.
 6. **Kiadás.** Méretre optimalizált build, `rust-review` átnézés, ikon.
