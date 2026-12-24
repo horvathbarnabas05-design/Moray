@@ -1,0 +1,70 @@
+<img src="ui/icon.svg" width="96" alt="">
+
+# Hellbender
+
+*A lightweight Windows browser: a Rust shell around WebView2 that puts background tabs to sleep. The interface is in Hungarian.*
+
+Könnyű böngésző Windowsra. A keret Rustban készült, az oldalakat a Windows WebView2 motorja (Chromium) jeleníti meg, amelyet a Windows frissít.
+
+## Mit tud
+
+- **Alvó fülek:** a háttérben lévő fül 5 perc után elalszik, 30 perc után elengedi a memóriát, és kattintásra újratölt. Nem alszik el, amiben hang szól vagy letöltés fut, és megmarad, amibe szöveget írtál.
+- **Reklámszűrés:** a Brave szűrőmotorja az EasyList, az EasyPrivacy és a hufilter listával. A 🛡 gomb oldalanként kikapcsolja.
+- **Könyvjelzők és előzmények:** keresés a címsorból. Az előzmény 90 napig marad meg.
+- **Lapok visszaállítása** újraindítás vagy összeomlás után.
+- **Jelszavak:** mentés és kitöltés kattintásra, import és export a Chrome, az Edge és a Firefox CSV-formátumában.
+- **Felugró ablakok tiltása:** új ablak csak kattintásra nyílik.
+
+| Billentyű | |
+|---|---|
+| Ctrl+T, Ctrl+W | új lap, lap bezárása |
+| Ctrl+Tab, Ctrl+Shift+Tab | váltás a lapok között |
+| Ctrl+L | címsor |
+| Ctrl+D | könyvjelző |
+
+## Memória
+
+Tíz valódi oldallal, privát memória, 2026. december 24-én:
+
+| | |
+|---|---:|
+| Chrome | 2017 MB |
+| Hellbender, minden fül ébren | 2070 MB |
+| Hellbender, 9 fül alszik | 1715 MB |
+| Hellbender, 8 fül elengedve | 650 MB |
+
+Egyetlen mérés, rövidített altatási idővel (25 és 50 másodperc). A Chrome fél perc után lett mérve, a saját memóriakímélője addig nem lépett működésbe. Megismételhető: `node tests/ram.mjs`.
+
+## Fordítás
+
+Kell hozzá Windows 10 vagy 11, [Rust](https://rustup.rs) 1.92 vagy újabb, és a Visual Studio C++ Build Tools.
+
+```powershell
+cargo build --release
+```
+
+A program a `target\release\hellbender.exe` fájlba kerül.
+
+## Tesztek
+
+```powershell
+cargo test
+cargo build
+node tests/smoke.mjs
+```
+
+A `tests` mappa többi próbája (`sleep`, `history`, `hostile`) ugyanígy indítható. A valódi böngészőt vezérlik, átmeneti profillal, és Node.js 22 vagy újabb kell hozzájuk.
+
+## Hol vannak az adataid
+
+Minden a gépeden marad, a `%LOCALAPPDATA%\Hellbender` mappában. A jelszavakat a Windows titkosítja a felhasználói fiókodhoz (DPAPI). Az előzmények és a könyvjelzők nincsenek titkosítva. Az exportált CSV-ben a jelszavak olvashatók, ezért használat után töröld.
+
+## Korlátok
+
+- Nincs bővítmény, szinkronizálás és automatikus frissítés.
+- A videók közbeni YouTube-reklámokat a szűrés nem mindig fogja meg.
+- A külön felugró ablakokban nincs reklámszűrés.
+
+## Licenc
+
+[MIT](LICENSE). A függőségek saját licencük alatt állnak, köztük az [adblock-rust](https://github.com/brave/adblock-rust) MPL-2.0 alatt.

@@ -13,7 +13,7 @@ mod store;
 mod tabs;
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     error::Error,
     fs::File,
@@ -34,8 +34,8 @@ use tao::{
     dpi::LogicalSize,
     event::{Event, StartCause, WindowEvent},
     event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy},
-    platform::windows::WindowExtWindows,
-    window::{Fullscreen, Window, WindowBuilder},
+    platform::windows::{IconExtWindows, WindowExtWindows},
+    window::{Fullscreen, Icon, Window, WindowBuilder},
 };
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, ContainsFullScreenElementChangedEventHandler,
@@ -52,7 +52,8 @@ use webview2_com::{
         COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, ICoreWebView2_3, ICoreWebView2_4,
         ICoreWebView2_8, ICoreWebView2_22, ICoreWebView2DownloadOperation, ICoreWebView2Environment,
     },
-    SourceChangedEventHandler, TrySuspendCompletedHandler, WebResourceRequestedEventHandler, take_pwstr,
+    NewWindowRequestedEventHandler, SourceChangedEventHandler, TrySuspendCompletedHandler,
+    WebResourceRequestedEventHandler, take_pwstr,
 };
 use windows::{
     Win32::Foundation::HWND,
@@ -218,6 +219,8 @@ impl Browser {
     fn new(event_loop: &EventLoop<UserEvent>) -> Result<Self> {
         let window = WindowBuilder::new()
             .with_title("Hellbender")
+            // The first icon that build.rs puts into the program.
+            .with_window_icon(Icon::from_resource(1, None).ok())
             .with_inner_size(LogicalSize::new(1280.0, 860.0))
             .with_min_inner_size(LogicalSize::new(480.0, 320.0))
             .build(event_loop)?;
@@ -234,14 +237,16 @@ impl Browser {
         block::keep_updated(data.join("filters"), move |engine| post(&filters, UserEvent::Filters(engine)));
         let mut context = WebContext::new(Some(data));
         let ipc = proxy.clone();
+        let loaded = Cell::new(false);
         let ui = WebViewBuilder::new_with_web_context(&mut context)
             .with_html(include_str!("../ui/index.html"))
             .with_ipc_handler(move |request| match serde_json::from_str(request.body()) {
                 Ok(command) => post(&ipc, UserEvent::Ui(command)),
                 Err(error) => eprintln!("bad UI message: {error}"),
             })
-            // The strip holds the IPC channel, so it may never load anything else.
-            .with_navigation_handler(|url| url.starts_with("data:") || url == BLANK)
+            // The strip holds the IPC channel, so after its own page it may load nothing,
+            // not even something dropped on it.
+            .with_navigation_handler(move |_| !loaded.replace(true))
             .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
             .with_browser_accelerator_keys(false)
             .with_default_context_menus(cfg!(debug_assertions))
@@ -322,7 +327,7 @@ impl Browser {
     }
 
     fn build_view(&self, id: TabId, url: &str) -> Result<WebView> {
-        let (title, popup, load) = (self.proxy.clone(), self.proxy.clone(), self.proxy.clone());
+        let (title, load) = (self.proxy.clone(), self.proxy.clone());
         let main_url = Rc::new(RefCell::new(String::new()));
         let navigating = main_url.clone();
         let view = WebViewBuilder::new()
@@ -340,18 +345,10 @@ impl Browser {
             .with_on_page_load_handler(move |event, _| {
                 post(&load, UserEvent::Loading(id, matches!(event, PageLoadEvent::Started)));
             })
-            // ponytail: a sized window.open is a real popup because sign-in flows
-            // need window.opener; an unsized one becomes a tab and loses its opener.
-            .with_new_window_req_handler(move |url, features| {
-                if features.size.is_some() {
-                    return NewWindowResponse::Allow;
-                }
-                post(&popup, UserEvent::OpenTab(url));
-                NewWindowResponse::Deny
-            })
             .build_as_child(&self.window)?;
         attach_shortcuts(&view, &self.proxy)?;
         attach_page_events(&view, id, &self.proxy)?;
+        attach_new_windows(&view, &self.proxy)?;
         attach_downloads(&view, id, self.downloads.clone())?;
         attach_blocker(&view, self.blocker.clone(), main_url)?;
         view.load_url(url)?; // last, so the blocker sees the very first request
@@ -896,6 +893,32 @@ fn attach_page_events(view: &WebView, id: TabId, proxy: &EventLoopProxy<UserEven
         webview.add_SourceChanged(&source_changed, &mut 0)?;
         webview.add_ContainsFullScreenElementChanged(&fullscreen_changed, &mut 0)?;
     }
+    Ok(())
+}
+
+/// wry's own hook does not tell whether the user clicked.
+// ponytail: a sized window.open is a real popup because sign-in flows need
+// window.opener; an unsized one becomes a tab and loses its opener.
+fn attach_new_windows(view: &WebView, proxy: &EventLoopProxy<UserEvent>) -> Result<()> {
+    let proxy = proxy.clone();
+    let handler = NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let (mut clicked, mut sized, mut url) = (BOOL::default(), BOOL::default(), PWSTR::null());
+        // SAFETY: the out-pointers are valid locals; `take_pwstr` frees the string once.
+        let url = unsafe {
+            args.IsUserInitiated(&mut clicked)?;
+            args.WindowFeatures()?.HasSize(&mut sized)?;
+            args.Uri(&mut url)?;
+            take_pwstr(url)
+        };
+        if clicked.as_bool() && !sized.as_bool() {
+            post(&proxy, UserEvent::OpenTab(url));
+        }
+        // SAFETY: `args` lives for this call.
+        unsafe { args.SetHandled(!(clicked.as_bool() && sized.as_bool())) }
+    }));
+    // SAFETY: the webview is live and we are on its thread.
+    unsafe { view.webview().add_NewWindowRequested(&handler, &mut 0)? };
     Ok(())
 }
 
