@@ -39,6 +39,17 @@
   #passwords[hidden] { display: none }
   #passwords button { height: 28px; padding: 0 10px; background: var(--bar) }
   #notice { flex: 1; color: var(--dim) }
+  #star[aria-pressed=true] { color: var(--accent) }
+  #found { height: calc(100vh - 84px); overflow-y: auto; background: var(--field); box-shadow: inset 0 1px var(--bar) }
+  #passwords:not([hidden]) + #found { height: calc(100vh - 128px) }
+  #found[hidden] { display: none }
+  #found > * { display: flex; align-items: center; height: 34px; padding: 0 8px 0 14px; gap: 8px }
+  #found > :hover, #found > [aria-selected=true] { background: var(--face) }
+  #found span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+  .mark { flex: none; width: 16px; color: var(--accent) }
+  .title { flex: 0 1 auto }
+  .where { flex: 1 1 0; min-width: 80px; color: var(--dim) }
+  #found button { flex: none; height: 26px; min-width: 26px; color: var(--dim) }
   #shield[aria-pressed=false] { opacity: .35; text-decoration: line-through }
   #address { flex: 1; min-width: 0; height: 32px; padding: 0 14px; border: 0; border-radius: 8px;
     background: var(--field); color: inherit; font: inherit; font-size: 14px }
@@ -52,7 +63,8 @@
   <button type="button" id="forward" title="Előre (Alt+→)" aria-label="Előre">→</button>
   <button type="button" id="reload" title="Újratöltés (F5)" aria-label="Újratöltés">↻</button>
   <input id="address" spellcheck="false" autocomplete="off" placeholder="Keresés vagy webcím"
-    aria-label="Keresés vagy webcím">
+    aria-label="Keresés vagy webcím" role="combobox" aria-controls="found" aria-expanded="false" aria-autocomplete="list">
+  <button type="button" id="star">☆</button>
   <button type="button" id="shield">🛡</button>
   <button type="button" id="key" title="Jelszavak" aria-label="Jelszavak" aria-expanded="false">🔑</button>
 </form>
@@ -63,6 +75,7 @@
   <button id="import">Import</button>
   <button id="export">Export</button>
 </div>
+<div id="found" role="listbox" aria-label="Könyvjelzők és előzmények" hidden></div>
 <script>
   const $ = id => document.getElementById(id)
   const send = (cmd, rest) => window.ipc.postMessage(JSON.stringify({ cmd, ...rest }))
@@ -107,6 +120,13 @@
     shield.setAttribute('aria-label', shield.title)
     shield.disabled = !state.url
 
+    const star = $('star')
+    star.textContent = state.bookmarked ? '★' : '☆'
+    star.setAttribute('aria-pressed', state.bookmarked)
+    star.title = (state.bookmarked ? 'Könyvjelző törlése' : 'Könyvjelző hozzáadása') + ' (Ctrl+D)'
+    star.setAttribute('aria-label', star.title)
+    star.disabled = !state.url
+
     const bar = state.passwords
     $('passwords').hidden = !bar
     $('key').setAttribute('aria-expanded', Boolean(bar))
@@ -126,7 +146,74 @@
       return [fill, ' ', remove, ' ']
     }))
   }
-  window.focusAddress = () => { address.focus(); address.select() }
+  window.focusAddress = () => { address.focus(); address.select(); find('') }
+
+  // The list under the address bar. Rust sizes this view to fit it.
+  const found = $('found')
+  let query = null, chosen = -1 // a null query means the list is closed
+  const find = text => { query = text; send('suggest', { text }) }
+  const closeList = () => {
+    if (query === null) return
+    query = null
+    window.suggest([])
+    send('close_suggestions')
+  }
+  const choose = index => {
+    const rows = found.querySelectorAll('[role=option]')
+    if (!rows.length) return
+    rows[chosen]?.setAttribute('aria-selected', false)
+    chosen = (index + rows.length) % rows.length
+    rows[chosen].setAttribute('aria-selected', true)
+    rows[chosen].scrollIntoView({ block: 'nearest' })
+    address.setAttribute('aria-activedescendant', rows[chosen].id)
+    address.value = rows[chosen].dataset.url
+    editing = true
+  }
+  window.suggest = pages => {
+    if (query === null) pages = [] // closed before the answer came
+    chosen = -1
+    address.removeAttribute('aria-activedescendant')
+    address.setAttribute('aria-expanded', pages.length > 0)
+    found.hidden = !pages.length
+    const part = (tag, className, text) => Object.assign(document.createElement(tag), { className, textContent: text })
+    const rows = pages.map((page, index) => {
+      const row = document.createElement('div')
+      row.id = 'row' + index
+      row.setAttribute('role', 'option')
+      row.setAttribute('aria-selected', false)
+      row.dataset.url = page.url
+      const remove = part('button', 'remove', '×')
+      remove.tabIndex = -1
+      remove.title = 'Eltávolítás a listából' + (page.bookmark ? ' és a könyvjelzők közül' : '')
+      remove.setAttribute('aria-label', remove.title)
+      row.append(part('span', 'mark', page.bookmark ? '★' : ''), part('span', 'title', page.title || page.url),
+        part('span', 'where', page.title ? page.url : ''), remove)
+      return row
+    })
+    if (rows.length) {
+      const last = document.createElement('div')
+      const clear = part('button', 'clear', 'Összes előzmény törlése…')
+      clear.tabIndex = -1
+      last.append(clear)
+      rows.push(last)
+    }
+    found.replaceChildren(...rows)
+    found.scrollTop = 0
+  }
+  found.onmousedown = event => event.preventDefault() // keep the focus in the address bar
+  found.onclick = event => {
+    if (event.target.className === 'clear') { closeList(); return send('clear_history') }
+    const url = event.target.closest('[role=option]')?.dataset.url
+    if (!url) return
+    if (event.target.className === 'remove') return send('forget', { url, text: query })
+    go(url)
+  }
+  const go = text => {
+    editing = false
+    closeList()
+    send('go', { text })
+    address.blur()
+  }
 
   $('tabs').onclick = $('tabs').onauxclick = event => {
     const box = event.target.closest('.tab')
@@ -138,24 +225,29 @@
   $('key').onclick = () => passwords('toggle')
   for (const id of ['save', 'import', 'export']) $(id).onclick = () => passwords(id)
 
+  $('star').onclick = () => send('toggle_bookmark')
   $('shield').onclick = () => send('toggle_blocking')
   $('new').onclick = () => send('new_tab')
   for (const id of ['back', 'forward', 'reload']) $(id).onclick = () => send(id)
 
-  address.oninput = () => { editing = true }
-  address.onfocus = () => setTimeout(() => address.select())
-  address.onblur = () => { if (!editing) address.value = url }
+  address.oninput = () => { editing = true; find(address.value) }
+  address.onfocus = () => { find(''); setTimeout(() => address.select()) }
+  address.onblur = () => { closeList(); if (!editing) address.value = url }
   address.onkeydown = event => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      if (query === null) return find('')
+      return choose(event.key === 'ArrowDown' ? chosen + 1 : Math.max(chosen, 0) - 1)
+    }
     if (event.key !== 'Escape') return
+    closeList()
     editing = false
     address.value = url
     address.select()
   }
   $('bar').onsubmit = event => {
     event.preventDefault()
-    editing = false
-    send('go', { text: address.value })
-    address.blur()
+    go(address.value)
   }
   send('ready')
 </script>

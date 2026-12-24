@@ -9,14 +9,16 @@
 mod address;
 mod block;
 mod passwords;
+mod store;
 mod tabs;
 
 use std::{
     cell::RefCell,
     collections::HashMap,
     error::Error,
+    fs::File,
     os::windows::ffi::OsStringExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -26,6 +28,7 @@ use block::Blocker;
 use passwords::Login;
 
 use serde::{Deserialize, Serialize};
+use store::Store;
 use tabs::{Limits, Rest, Step, TabId, Tabs};
 use tao::{
     dpi::LogicalSize,
@@ -59,7 +62,10 @@ use windows::{
             OPENFILENAMEW,
         },
         Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT, VK_TAB},
-        WindowsAndMessaging::{IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONWARNING, MB_YESNO, MessageBoxW},
+        WindowsAndMessaging::{
+            HWND_TOP, IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONWARNING, MB_YESNO, MessageBoxW,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
+        },
     },
     core::{BOOL, HSTRING, Interface, PWSTR, w},
 };
@@ -72,6 +78,9 @@ use wry::{
 /// Height of the tab strip plus address bar; `ui/index.html` fills it.
 const UI_HEIGHT: f64 = 84.0;
 const PASSWORD_BAR_HEIGHT: f64 = 44.0;
+/// One line of the list under the address bar; its last line clears the history.
+const ROW_HEIGHT: f64 = 34.0;
+const MAX_ROWS: usize = 9;
 const BLANK: &str = "about:blank";
 /// Background tabs sleep after 5 minutes and are released after 30.
 const REST: Limits = Limits { sleep: Duration::from_secs(5 * 60), release: Duration::from_secs(30 * 60) };
@@ -87,7 +96,7 @@ enum UserEvent {
     OpenTab(String),
     Title(TabId, String),
     Loading(TabId, bool),
-    SourceChanged,
+    SourceChanged(TabId),
     Fullscreen(TabId, bool),
     /// The page address when the user asked to save, and what `login.js` found.
     LoginRead(String, String),
@@ -106,14 +115,32 @@ enum UserEvent {
 enum UiCommand {
     Ready,
     NewTab,
-    Close { id: TabId },
-    Activate { id: TabId },
-    Go { text: String },
+    Close {
+        id: TabId,
+    },
+    Activate {
+        id: TabId,
+    },
+    Go {
+        text: String,
+    },
     Back,
     Forward,
     Reload,
     Passwords(PasswordCommand),
     ToggleBlocking,
+    ToggleBookmark,
+    /// Show the pages that match what is in the address bar.
+    Suggest {
+        text: String,
+    },
+    CloseSuggestions,
+    /// Remove a page from history and bookmarks.
+    Forget {
+        url: String,
+        text: String,
+    },
+    ClearHistory,
 }
 
 #[derive(Debug, Deserialize)]
@@ -132,6 +159,7 @@ enum Shortcut {
     NewTab,
     CloseTab,
     FocusAddress,
+    Bookmark,
     Cycle { forward: bool },
 }
 
@@ -145,6 +173,7 @@ struct UiState<'a> {
     can_forward: bool,
     passwords: Option<PasswordBar<'a>>,
     blocking: bool,
+    bookmarked: bool,
 }
 
 #[derive(Serialize)]
@@ -177,6 +206,12 @@ struct Browser {
     password_file: PathBuf,
     password_bar: bool,
     notice: String,
+    store: Store,
+    /// Held by the first window only: that one restores and saves the open tabs.
+    session_lock: Option<File>,
+    saved_session: Vec<(String, bool)>,
+    /// Lines shown under the address bar.
+    rows: usize,
 }
 
 impl Browser {
@@ -190,6 +225,10 @@ impl Browser {
 
         let data = data_dir()?;
         let password_file = data.join("passwords.bin");
+        std::fs::create_dir_all(&data)?;
+        let store = open_store(&data.join("pages.db"))?;
+        let session_lock =
+            File::create(data.join("session.lock")).ok().filter(|file| file.try_lock().is_ok());
         let blocker = Rc::new(Blocker::new(data.join("allowed-sites.txt")));
         let filters = proxy.clone();
         block::keep_updated(data.join("filters"), move |engine| post(&filters, UserEvent::Filters(engine)));
@@ -228,11 +267,48 @@ impl Browser {
             password_file,
             password_bar: false,
             notice: String::new(),
+            store,
+            session_lock,
+            saved_session: Vec::new(),
+            rows: 0,
         })
+    }
+
+    /// Brings back the tabs of the last run. They load when first shown.
+    fn restore_tabs(&mut self) -> Result<()> {
+        if self.session_lock.is_none() {
+            return Ok(());
+        }
+        let mut active = None;
+        for saved in self.store.session()? {
+            let id = self.tabs.open();
+            if let Some(tab) = self.tabs.get_mut(id) {
+                (tab.url, tab.title, tab.rest) = (saved.url, saved.title, Rest::Released);
+            }
+            active = if saved.active { Some(id) } else { active };
+        }
+        if let Some(id) = active {
+            self.tabs.activate(id);
+        }
+        Ok(())
+    }
+
+    fn save_session(&mut self) -> Result<()> {
+        let active = self.tabs.active().map(|tab| tab.id);
+        let open = self.tabs.iter().filter(|tab| tab.url != BLANK);
+        let session: Vec<_> = open.map(|tab| (tab.url.clone(), Some(tab.id) == active)).collect();
+        if self.session_lock.is_some() && session != self.saved_session {
+            self.store.save_session(&session)?;
+            self.saved_session = session;
+        }
+        Ok(())
     }
 
     fn open_tab(&mut self, url: &str) -> Result<()> {
         let id = self.tabs.open();
+        if let Some(tab) = self.tabs.get_mut(id) {
+            url.clone_into(&mut tab.url);
+        }
         let view = match self.build_view(id, url) {
             Ok(view) => view,
             Err(error) => {
@@ -288,6 +364,7 @@ impl Browser {
             UserEvent::OpenTab(url) => self.open_tab(&url)?,
             UserEvent::Title(id, title) => {
                 if let Some(tab) = self.tabs.get_mut(id) {
+                    log(self.store.set_title(&tab.url, &title));
                     tab.title = title;
                 }
             }
@@ -332,7 +409,36 @@ impl Browser {
                     view.reload()?;
                 }
             }
-            UserEvent::SourceChanged | UserEvent::Ui(UiCommand::Ready) => {}
+            UserEvent::Ui(UiCommand::Ready) => {}
+            UserEvent::SourceChanged(id) => {
+                if let (Some(view), Some(tab)) = (self.views.get(&id), self.tabs.get_mut(id)) {
+                    tab.url = view.url()?;
+                    log(self.store.visit(&tab.url));
+                }
+            }
+            UserEvent::Ui(UiCommand::ToggleBookmark) | UserEvent::Shortcut(Shortcut::Bookmark) => {
+                if let Some(tab) = self.tabs.active()
+                    && tab.url != BLANK
+                {
+                    self.store.toggle_bookmark(&tab.url, &tab.title)?;
+                }
+            }
+            UserEvent::Ui(UiCommand::Suggest { text }) => self.suggest(&text)?,
+            UserEvent::Ui(UiCommand::CloseSuggestions) => {
+                self.rows = 0;
+                self.layout()?;
+            }
+            UserEvent::Ui(UiCommand::Forget { url, text }) => {
+                self.store.forget(&url)?;
+                self.suggest(&text)?;
+            }
+            UserEvent::Ui(UiCommand::ClearHistory) => {
+                let question =
+                    "Törlöd az összes előzményt?\n\nA könyvjelzők és a bejelentkezéseid megmaradnak.";
+                if self.confirm(question) {
+                    self.store.clear_history()?;
+                }
+            }
             UserEvent::Ui(UiCommand::NewTab) | UserEvent::Shortcut(Shortcut::NewTab) => {
                 self.open_tab(BLANK)?;
             }
@@ -367,6 +473,13 @@ impl Browser {
         }
         self.sync()?;
         Ok(self.tabs.active().is_some())
+    }
+
+    fn suggest(&mut self, text: &str) -> Result<()> {
+        let pages = self.store.find(text)?;
+        self.rows = if pages.is_empty() { 0 } else { (pages.len() + 1).min(MAX_ROWS) };
+        self.ui.evaluate_script(&format!("window.suggest?.({})", serde_json::to_string(&pages)?))?;
+        self.layout()
     }
 
     fn close_tab(&mut self, id: TabId) -> Result<()> {
@@ -513,7 +626,6 @@ impl Browser {
             // SAFETY: the out-pointer is a valid local and `view` is alive.
             unsafe { view.webview().cast::<ICoreWebView2_3>()?.IsSuspended(&mut suspended)? };
             if suspended.as_bool() {
-                tab.url = view.url()?;
                 tab.rest = Rest::Released;
                 self.views.remove(&id);
             } else {
@@ -584,6 +696,7 @@ impl Browser {
             }
             self.shown = active;
         }
+        log(self.save_session());
         self.render()
     }
 
@@ -600,6 +713,7 @@ impl Browser {
         let state = UiState {
             passwords,
             blocking: self.blocker.is_on(&url),
+            bookmarked: self.store.is_bookmarked(&url)?,
             tabs: self
                 .tabs
                 .iter()
@@ -622,8 +736,21 @@ impl Browser {
         }
         self.ui.set_bounds(Rect {
             position: PhysicalPosition::new(0, 0).into(),
-            size: PhysicalSize::new(size.width, self.ui_height()).into(),
+            size: PhysicalSize::new(
+                size.width,
+                self.ui_height() + self.scaled(self.rows as f64 * ROW_HEIGHT),
+            )
+            .into(),
         })?;
+        if self.rows > 0 {
+            // The list covers the page instead of pushing it down.
+            let mut strip = HWND::default();
+            // SAFETY: the out-pointer is a valid local and the controller is alive.
+            unsafe {
+                self.ui.controller().ParentWindow(&mut strip)?;
+                SetWindowPos(strip, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)?;
+            }
+        }
         if let Some(view) = self.active_view() {
             view.set_bounds(self.page_bounds())?;
         }
@@ -640,7 +767,10 @@ impl Browser {
     }
 
     fn ui_height(&self) -> u32 {
-        let height = UI_HEIGHT + if self.password_bar { PASSWORD_BAR_HEIGHT } else { 0.0 };
+        self.scaled(UI_HEIGHT + if self.password_bar { PASSWORD_BAR_HEIGHT } else { 0.0 })
+    }
+
+    fn scaled(&self, height: f64) -> u32 {
         (height * self.window.scale_factor()).round() as u32
     }
 
@@ -672,6 +802,26 @@ fn login_script(site: &str, login: Option<&Login>) -> Result<String> {
     let fill = login.map(|login| (&login.username, &login.password));
     let (site, fill) = (serde_json::to_string(site)?, serde_json::to_string(&fill)?);
     Ok(format!("({})({site}, {fill})", include_str!("../ui/login.js")))
+}
+
+/// Trouble with the history must not get in the way of browsing.
+fn log<E: std::fmt::Display>(result: std::result::Result<(), E>) {
+    if let Err(error) = result {
+        eprintln!("history: {error}");
+    }
+}
+
+/// A damaged file is left alone, and this run remembers nothing.
+fn open_store(path: &Path) -> Result<Store> {
+    Store::open(path).or_else(|error| {
+        let text = HSTRING::from(format!(
+            "Az előzmények és könyvjelzők most nem elérhetők, a böngésző nélkülük indul.\n\n{}\n{error}",
+            path.display()
+        ));
+        // SAFETY: both strings are null-terminated for the call.
+        unsafe { MessageBoxW(None, &text, w!("Hellbender"), MB_ICONWARNING) };
+        Ok(Store::in_memory()?)
+    })
 }
 
 fn post(proxy: &EventLoopProxy<UserEvent>, event: UserEvent) {
@@ -715,6 +865,7 @@ fn shortcut(key: u32) -> Option<Shortcut> {
     match u8::try_from(key).ok()? {
         b'T' if !shift => Some(Shortcut::NewTab),
         b'W' if !shift => Some(Shortcut::CloseTab),
+        b'D' if !shift => Some(Shortcut::Bookmark),
         b'L' if !shift => Some(Shortcut::FocusAddress),
         key if u16::from(key) == VK_TAB.0 => Some(Shortcut::Cycle { forward: !shift }),
         _ => None,
@@ -726,7 +877,7 @@ fn attach_page_events(view: &WebView, id: TabId, proxy: &EventLoopProxy<UserEven
     let source = proxy.clone();
     // Also fires when a page changes its address without loading, as YouTube does.
     let source_changed = SourceChangedEventHandler::create(Box::new(move |_, _| {
-        post(&source, UserEvent::SourceChanged);
+        post(&source, UserEvent::SourceChanged(id));
         Ok(())
     }));
     let screen = proxy.clone();
@@ -850,7 +1001,15 @@ fn run() -> Result<()> {
     let mut browser = Browser::new(&event_loop)?;
     browser.layout()?;
     let start = std::env::args().nth(1).and_then(|arg| address::resolve(&arg));
-    browser.open_tab(start.as_deref().unwrap_or(BLANK))?;
+    log(browser.restore_tabs());
+    match start {
+        Some(url) => browser.open_tab(&url)?,
+        None if browser.tabs.active().is_some() => {
+            browser.sync()?;
+            browser.focus_page()?;
+        }
+        None => browser.open_tab(BLANK)?,
+    }
 
     let check_every = (browser.limits.sleep / 4).clamp(Duration::from_millis(500), Duration::from_secs(60));
     let mut next_check = Instant::now() + check_every;

@@ -1,0 +1,210 @@
+//! History, bookmarks and the open tabs, in one SQLite file.
+
+use std::path::Path;
+
+use rusqlite::{Connection, OptionalExtension, Result, params, params_from_iter};
+use serde::Serialize;
+
+/// `text` is the lower-case title and address, because SQLite only folds ASCII.
+const SCHEMA: &str = "
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
+    PRAGMA secure_delete = ON;
+    CREATE TABLE IF NOT EXISTS page (
+        url TEXT PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT '',
+        text TEXT NOT NULL,
+        visits INTEGER NOT NULL DEFAULT 0,
+        last REAL NOT NULL DEFAULT 0,
+        bookmark INTEGER NOT NULL DEFAULT 0
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS session (
+        position INTEGER PRIMARY KEY,
+        url TEXT NOT NULL,
+        active INTEGER NOT NULL
+    );
+    DELETE FROM page WHERE NOT bookmark AND last < julianday('now') - 90;";
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Page {
+    pub url: String,
+    pub title: String,
+    pub bookmark: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct SavedTab {
+    pub url: String,
+    pub title: String,
+    pub active: bool,
+}
+
+pub struct Store(Connection);
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        Self::prepare(Connection::open(path)?)
+    }
+
+    /// Forgets everything on exit.
+    pub fn in_memory() -> Result<Self> {
+        Self::prepare(Connection::open_in_memory()?)
+    }
+
+    fn prepare(db: Connection) -> Result<Self> {
+        db.execute_batch(SCHEMA)?;
+        Ok(Self(db))
+    }
+
+    /// The title usually arrives later, through [`Store::set_title`].
+    pub fn visit(&self, url: &str) -> Result<()> {
+        if !url.starts_with("http://") && !url.starts_with("https://") {
+            return Ok(());
+        }
+        self.0.execute(
+            "INSERT INTO page (url, text, visits, last) VALUES (?1, ?2, 1, julianday('now'))
+             ON CONFLICT (url) DO UPDATE SET visits = visits + 1, last = excluded.last",
+            [url, &searchable("", url)],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_title(&self, url: &str, title: &str) -> Result<()> {
+        let text = searchable(title, url);
+        self.0.execute("UPDATE page SET title = ?2, text = ?3 WHERE url = ?1", [url, title, &text])?;
+        Ok(())
+    }
+
+    pub fn toggle_bookmark(&self, url: &str, title: &str) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO page (url, title, text, bookmark) VALUES (?1, ?2, ?3, 1)
+             ON CONFLICT (url) DO UPDATE SET bookmark = NOT bookmark",
+            [url, title, &searchable(title, url)],
+        )?;
+        Ok(())
+    }
+
+    pub fn is_bookmarked(&self, url: &str) -> Result<bool> {
+        let found = self.0.query_row("SELECT bookmark FROM page WHERE url = ?1", [url], |row| row.get(0));
+        Ok(found.optional()?.unwrap_or(false))
+    }
+
+    /// Pages that contain every word of `query`: bookmarks first, then the most
+    /// visited ones, or the latest ones when there is no query.
+    pub fn find(&self, query: &str) -> Result<Vec<Page>> {
+        let query = query.to_lowercase();
+        let words: Vec<&str> = query.split_whitespace().collect();
+        let visits = if words.is_empty() { "" } else { "visits DESC," };
+        let sql = format!(
+            "SELECT url, title, bookmark FROM page WHERE (bookmark OR visits > 0) {}
+             ORDER BY bookmark DESC, {visits} last DESC LIMIT 50",
+            "AND instr(text, ?) ".repeat(words.len()),
+        );
+        let mut statement = self.0.prepare(&sql)?;
+        let pages = statement.query_map(params_from_iter(words), |row| {
+            Ok(Page { url: row.get(0)?, title: row.get(1)?, bookmark: row.get(2)? })
+        })?;
+        pages.collect()
+    }
+
+    /// Removes a page from both history and bookmarks.
+    pub fn forget(&self, url: &str) -> Result<()> {
+        self.0.execute("DELETE FROM page WHERE url = ?1", [url])?;
+        Ok(())
+    }
+
+    /// Bookmarks stay.
+    pub fn clear_history(&self) -> Result<()> {
+        self.0.execute_batch("DELETE FROM page WHERE NOT bookmark; UPDATE page SET visits = 0, last = 0;")
+    }
+
+    pub fn session(&self) -> Result<Vec<SavedTab>> {
+        let mut statement = self.0.prepare(
+            "SELECT url, coalesce(title, ''), active FROM session LEFT JOIN page USING (url) ORDER BY position",
+        )?;
+        let tabs = statement.query_map([], |row| {
+            Ok(SavedTab { url: row.get(0)?, title: row.get(1)?, active: row.get(2)? })
+        })?;
+        tabs.collect()
+    }
+
+    /// Replaces the saved tabs; each is an address and whether it is the active one.
+    pub fn save_session(&mut self, tabs: &[(String, bool)]) -> Result<()> {
+        let change = self.0.transaction()?;
+        change.execute("DELETE FROM session", [])?;
+        for (url, active) in tabs {
+            change.execute("INSERT INTO session (url, active) VALUES (?1, ?2)", params![url, active])?;
+        }
+        change.commit()
+    }
+}
+
+fn searchable(title: &str, url: &str) -> String {
+    format!("{title} {url}").to_lowercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn urls(store: &Store, query: &str) -> Vec<String> {
+        store.find(query).unwrap().into_iter().map(|page| page.url).collect()
+    }
+
+    #[test]
+    fn finds_every_word_in_any_order_and_case() {
+        let store = Store::in_memory().unwrap();
+        store.visit("https://a.hu/x").unwrap();
+        store.set_title("https://a.hu/x", "ÁRVÍZTŰRŐ Tükörfúró 100%").unwrap();
+        store.visit("https://b.hu/").unwrap();
+        store.visit("about:blank").unwrap();
+
+        assert_eq!(urls(&store, "tükör árvíz"), ["https://a.hu/x"]);
+        assert_eq!(urls(&store, "A.HU 100%"), ["https://a.hu/x"]);
+        assert_eq!(urls(&store, "%"), ["https://a.hu/x"], "no wildcards");
+        assert_eq!(urls(&store, "árvíz b.hu"), [""; 0]);
+        assert_eq!(urls(&store, " ").len(), 2, "about:blank is not history");
+    }
+
+    #[test]
+    fn bookmarks_lead_and_survive_clearing_the_history() {
+        let store = Store::in_memory().unwrap();
+        for url in ["https://rare.hu/", "https://often.hu/", "https://often.hu/", "https://saved.hu/"] {
+            store.visit(url).unwrap();
+        }
+        store.toggle_bookmark("https://saved.hu/", "Saved").unwrap();
+        assert_eq!(urls(&store, "hu"), ["https://saved.hu/", "https://often.hu/", "https://rare.hu/"]);
+
+        store.clear_history().unwrap();
+        assert_eq!(urls(&store, ""), ["https://saved.hu/"]);
+        assert!(store.is_bookmarked("https://saved.hu/").unwrap());
+
+        store.toggle_bookmark("https://saved.hu/", "Saved").unwrap();
+        assert_eq!(urls(&store, ""), [""; 0]);
+    }
+
+    #[test]
+    fn session_keeps_order_titles_and_the_active_tab() {
+        let mut store = Store::in_memory().unwrap();
+        store.visit("https://a.hu/").unwrap();
+        store.set_title("https://a.hu/", "A").unwrap();
+        let tab = |url: &str, title: &str, active| SavedTab { url: url.into(), title: title.into(), active };
+
+        store.save_session(&[("https://z.hu/".into(), false)]).unwrap();
+        store
+            .save_session(&[
+                ("https://b.hu/".into(), false),
+                ("https://a.hu/".into(), true),
+                ("https://b.hu/".into(), false),
+            ])
+            .unwrap();
+        assert_eq!(
+            store.session().unwrap(),
+            [
+                tab("https://b.hu/", "", false),
+                tab("https://a.hu/", "A", true),
+                tab("https://b.hu/", "", false)
+            ]
+        );
+    }
+}

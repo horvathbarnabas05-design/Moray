@@ -68,7 +68,7 @@ Szabályok:
 3. **Alvó fülek** (kész) és a RAM-mérő szkript.
 4. **Reklámblokkoló** (kész). EasyList, EasyPrivacy és hufilter helyi gyorsítótárral; oldalanként kikapcsolható.
 2b. **Jelszavak** (kész). DPAPI-val titkosított fájl, kitöltés kattintásra, CSV export és import.
-5. **Könyvjelző, előzmény, munkamenet-visszaállítás.** Keresés a címsorból.
+5. **Könyvjelző, előzmény, munkamenet-visszaállítás** (kész). Keresés a címsorból.
 6. **Kiadás.** Méretre optimalizált build, `rust-review` átnézés, ikon.
 
 Minden lépés végén futó program és egy commit. A kódolás előtt minden lépéshez részletes feladatlista készül a `superpowers:writing-plans` skillel.

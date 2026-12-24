@@ -51,12 +51,11 @@ export async function connect(target) {
   return { call, run, close: () => socket.close() }
 }
 
-export async function launch(url, { port, exe = process.argv[2] ?? 'target/debug/hellbender.exe', filters = '', env = {} }) {
-  const profile = mkdtempSync(join(tmpdir(), 'hellbender-test-'))
-  if (filters !== null) mkdirSync(join(profile, 'filters')) // null: download the real lists
+export async function launch(url, { port, exe = process.argv[2] ?? 'target/debug/hellbender.exe', filters = '', env = {}, profile = mkdtempSync(join(tmpdir(), 'hellbender-test-')) }) {
+  if (filters !== null) mkdirSync(join(profile, 'filters'), { recursive: true }) // null: download the real lists
   for (const name of filters === null ? [] : ['easylist', 'easyprivacy', 'hufilter']) // fresh files, so nothing is downloaded
     writeFileSync(join(profile, 'filters', name + '.txt'), '[Adblock Plus 2.0]\n' + filters)
-  const browser = spawn(exe, [url], {
+  const browser = spawn(exe, url ? [url] : [], {
     stdio: 'inherit',
     env: {
       ...process.env,
@@ -68,15 +67,16 @@ export async function launch(url, { port, exe = process.argv[2] ?? 'target/debug
   const exited = new Promise(done => browser.once('exit', done))
   const targets = async () =>
     (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).filter(t => t.type === 'page')
-  const stop = async () => {
+  const stop = async (keepProfile = false) => {
     browser.kill()
     await sleep(1000) // WebView2 lets go of the profile a moment after exit
+    if (keepProfile) return
     try { rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }) } catch {}
   }
   try {
     const strip = await until('tab strip', async () =>
       (await targets()).find(t => t.title === 'Hellbender UI'))
-    return { ui: await connect(strip), targets, connect, exited, stop, pid: browser.pid }
+    return { ui: await connect(strip), targets, connect, exited, stop, profile, pid: browser.pid }
   } catch (error) {
     await stop()
     throw error
