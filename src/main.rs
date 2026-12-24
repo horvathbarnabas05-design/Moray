@@ -218,6 +218,16 @@ enum UiCommand {
     },
     CloseSuggestions,
     ToggleOverview,
+    /// Move `id` to a group and show it, or open an empty tab there.
+    NewGroup {
+        name: String,
+        id: Option<TabId>,
+    },
+    /// An empty `to` breaks the group up; its tabs go to the usual one.
+    RenameGroup {
+        from: String,
+        to: String,
+    },
     /// Put a tab on the reading list and close it.
     SaveLater {
         id: TabId,
@@ -308,6 +318,7 @@ enum Shortcut {
 struct UiState<'a> {
     tabs: Vec<UiTab<'a>>,
     active: Option<TabId>,
+    group: &'a str,
     url: String,
     can_back: bool,
     can_forward: bool,
@@ -374,6 +385,7 @@ struct UiTab<'a> {
     loading: bool,
     rest: Rest,
     pinned: bool,
+    group: &'a str,
     playing: bool,
     muted: bool,
 }
@@ -547,12 +559,12 @@ impl Browser {
             let id = self.tabs.open();
             if let Some(tab) = self.tabs.get_mut(id) {
                 (tab.url, tab.title, tab.rest) = (saved.url, saved.title, Rest::Released);
-                (tab.pinned, tab.icon) = (saved.pinned, saved.icon);
+                (tab.pinned, tab.group, tab.icon) = (saved.pinned, saved.group, saved.icon);
             }
             active = if saved.active { Some(id) } else { active };
         }
-        if let Some(id) = active {
-            self.tabs.activate(id);
+        if let Some(id) = active.or(self.tabs.active().map(|tab| tab.id)) {
+            self.tabs.activate(id); // also shows its group
         }
         Ok(())
     }
@@ -566,6 +578,7 @@ impl Browser {
                 title: String::new(),
                 active: Some(tab.id) == active,
                 pinned: tab.pinned,
+                group: tab.group.clone(),
                 icon: tab.icon.clone(),
             })
             .collect();
@@ -844,6 +857,23 @@ impl Browser {
                 self.set_overview(!self.overview)?;
                 if self.overview { self.ui.focus()? } else { self.focus_page()? }
             }
+            UserEvent::Ui(UiCommand::NewGroup { name, id }) => {
+                let name = group_name(&name);
+                if name.is_empty() {
+                    return Ok(true);
+                }
+                if let Some(id) = id {
+                    self.tabs.set_group(id, &name);
+                    self.tabs.activate(id);
+                    self.show_active()?;
+                } else {
+                    self.tabs.enter_group(&name);
+                    self.open_tab(BLANK)?;
+                }
+            }
+            UserEvent::Ui(UiCommand::RenameGroup { from, to }) => {
+                self.tabs.rename_group(&from, &group_name(&to));
+            }
             UserEvent::Shot(id, shot) => {
                 if self.shown != Some(id)
                     && let Some(view) = self.views.get(&id)
@@ -990,7 +1020,7 @@ impl Browser {
         let enabled = |ids: &[TabId]| if ids.is_empty() { MF_GRAYED } else { MF_STRING };
         let Some(tab) = self.tabs.get(id) else { return Ok(()) };
         let url = tab.url.clone();
-        let rows = [
+        let mut rows = vec![
             (if tab.pinned { w!("&Rögzítés feloldása") } else { w!("&Rögzítés") }, MF_STRING),
             (if tab.muted { w!("&Hang bekapcsolása") } else { w!("&Némítás") }, MF_STRING),
             (w!("Lap &megkettőzése"), MF_STRING),
@@ -1000,6 +1030,19 @@ impl Browser {
             (w!("&Többi lap bezárása"), enabled(&others)),
             (w!("&Jobbra lévő lapok bezárása"), enabled(&right)),
         ];
+        let first_group = rows.len() + 2;
+        let mut groups: Vec<String> = Vec::new();
+        if !tab.pinned {
+            groups
+                .extend(self.tabs.groups().into_iter().filter(|name| *name != tab.group).map(str::to_owned));
+            rows.extend([(PCWSTR::null(), MF_STRING), (w!("Áthelyezés &új csoportba…"), MF_STRING)]);
+        }
+        let texts: Vec<HSTRING> = groups
+            .iter()
+            .map(|name| if name.is_empty() { "Lapok".into() } else { name.replace('&', "&&") })
+            .map(|name| HSTRING::from(format!("Áthelyezés ide: {name}")))
+            .collect();
+        rows.extend(texts.iter().map(|text| (PCWSTR(text.as_ptr()), MF_STRING)));
         let mut at = POINT::default();
         // SAFETY: the out-pointer is a valid local.
         unsafe { GetCursorPos(&mut at)? };
@@ -1014,7 +1057,18 @@ impl Browser {
             5 => self.close_tabs(&[id])?,
             6 => self.close_tabs(&others)?,
             7 => self.close_tabs(&right)?,
-            _ => {}
+            chosen if chosen == first_group - 1 => {
+                self.set_overview(true)?;
+                self.ui.focus()?;
+                self.sync()?;
+                let script = format!("window.nameGroup?.({})", serde_json::to_string(&id)?);
+                self.ui.evaluate_script(&script)?;
+            }
+            chosen => {
+                if let Some(name) = chosen.checked_sub(first_group).and_then(|index| groups.get(index)) {
+                    self.tabs.set_group(id, name);
+                }
+            }
         }
         Ok(())
     }
@@ -1586,11 +1640,13 @@ impl Browser {
                     loading: tab.loading,
                     rest: tab.rest,
                     pinned: tab.pinned,
+                    group: &tab.group,
                     playing: tab.playing,
                     muted: tab.muted,
                 })
                 .collect(),
             active: self.tabs.active().map(|tab| tab.id),
+            group: self.tabs.group(),
             url: if url == BLANK { String::new() } else { url },
             can_back: view.map(WebView::can_go_back).transpose()?.unwrap_or(false),
             can_forward: view.map(WebView::can_go_forward).transpose()?.unwrap_or(false),
@@ -1680,6 +1736,12 @@ impl Browser {
         }
         Ok(())
     }
+}
+
+/// Names travel to the menu too, so they stay on one line and short.
+fn group_name(typed: &str) -> String {
+    let name: String = typed.split_whitespace().collect::<Vec<_>>().join(" ");
+    name.chars().take(30).collect()
 }
 
 /// Puts a view above the others in the window.

@@ -42,6 +42,6 @@ Safari-szerű kinézet és működés (a motor marad WebView2):
 26. ~~Erősebb adatvédelem: más webhelyek sütijei, követőkódok a linkekben~~ ✔ (a sütitiltás nem dokumentált beállítás, a `tests/privacy.mjs` figyeli)
 27. ~~Olvasólista: „Mentés későbbre”~~ ✔ (csak a címet menti, az oldalt nem)
 28. ~~Lapáttekintés (Ctrl+Shift+A), keresővel~~ ✔ (a kép a lap elhagyásakor készül, csak a memóriában; a váltást mérhetően nem lassítja)
-29. Lapcsoportok
+29. ~~Lapcsoportok: a fülsáv egyszerre egy csoportot mutat~~ ✔ (egy csoport addig létezik, amíg van benne lap)
 
 Nyitott: nincs digitális aláírás. Egy megnyitott helyi HTML-fájl képei és keretei hálózati megosztásra mutathatnak, ezt nem vizsgáltuk.

@@ -50,8 +50,10 @@ pub struct Tab {
     pub url: String,
     /// The site's icon as a `data:` address.
     pub icon: Option<Rc<str>>,
-    /// Kept small at the start of the strip.
+    /// Kept small at the start of the strip, whichever group is shown.
     pub pinned: bool,
+    /// The name of its group, empty for the usual one. A group exists while it has a tab.
+    pub group: String,
     pub playing: bool,
     pub muted: bool,
     /// When its current page began.
@@ -71,11 +73,14 @@ impl Tab {
     }
 }
 
-/// Invariants: `active` names a tab in `list`, or `list` is empty; pinned tabs come first.
+/// Invariants: `active` names a tab in `list`, or `list` is empty; pinned tabs come first;
+/// the active tab is pinned or in the shown group.
 #[derive(Debug, Default)]
 pub struct Tabs {
     list: Vec<Tab>,
     active: Option<TabId>,
+    /// The strip shows only this one and the pinned tabs.
+    group: String,
     next_id: u32,
 }
 
@@ -98,6 +103,7 @@ impl Tabs {
                 url: String::new(),
                 icon: None,
                 pinned: false,
+                group: self.group.clone(),
                 playing: false,
                 muted: false,
                 arrived: None,
@@ -107,50 +113,124 @@ impl Tabs {
         id
     }
 
-    /// Closing the active tab selects its right neighbour, else the left one.
+    /// Closing the active tab selects its right neighbour, else the left one, else one of another group.
     pub fn close(&mut self, id: TabId) {
         let Some(index) = self.index(id) else { return };
-        self.list.remove(index);
         if self.active == Some(id) {
-            self.active = self.list.get(index).or(self.list.last()).map(|tab| tab.id);
+            let mut shown = self.shown();
+            let place = shown.iter().position(|tab| *tab == id).unwrap_or_default();
+            shown.remove(place);
+            let other = self.list.iter().rfind(|tab| tab.id != id).map(|tab| tab.id);
+            self.active = shown.get(place).or(shown.last()).copied().or(other);
         }
+        self.list.remove(index);
+        self.settle();
     }
 
+    /// Also shows the group of that tab.
     pub fn activate(&mut self, id: TabId) {
         if self.index(id).is_some() {
             self.active = Some(id);
+            self.settle();
         }
+    }
+
+    pub fn group(&self) -> &str {
+        &self.group
+    }
+
+    /// The next tab opens in this group.
+    pub fn enter_group(&mut self, name: &str) {
+        name.clone_into(&mut self.group);
+    }
+
+    /// The names in use, the usual group's empty one first.
+    pub fn groups(&self) -> Vec<&str> {
+        let mut names = vec![""];
+        for tab in self.list.iter().filter(|tab| !tab.pinned) {
+            if !names.contains(&tab.group.as_str()) {
+                names.push(&tab.group);
+            }
+        }
+        names
+    }
+
+    pub fn set_group(&mut self, id: TabId, name: &str) {
+        if let Some(tab) = self.get_mut(id) {
+            name.clone_into(&mut tab.group);
+            self.settle();
+        }
+    }
+
+    /// Joins the two if `to` is in use; an empty `to` breaks the group up.
+    pub fn rename_group(&mut self, from: &str, to: &str) {
+        for name in self.list.iter_mut().map(|tab| &mut tab.group).chain([&mut self.group]) {
+            if name == from {
+                to.clone_into(name);
+            }
+        }
+    }
+
+    /// Shows the group of the active tab, or for a pinned one a group that has tabs.
+    fn settle(&mut self) {
+        let mut loose = self.list.iter().filter(|tab| !tab.pinned);
+        let group = match self.active() {
+            Some(tab) if !tab.pinned => Some(tab),
+            _ if loose.clone().any(|tab| tab.group == self.group) => return,
+            _ => loose.next(),
+        };
+        self.group = group.map(|tab| tab.group.clone()).unwrap_or_default();
+    }
+
+    /// What the strip shows, in its order.
+    fn shown(&self) -> Vec<TabId> {
+        self.list.iter().filter(|tab| tab.pinned || tab.group == self.group).map(|tab| tab.id).collect()
     }
 
     /// Selects a tab by its place, counted from 1; 9 is always the last one.
     pub fn activate_nth(&mut self, place: usize) {
-        let tab = if place == 9 { self.list.last() } else { self.list.get(place.saturating_sub(1)) };
-        if let Some(tab) = tab {
-            self.active = Some(tab.id);
+        let shown = self.shown();
+        if let Some(id) = if place == 9 { shown.last() } else { shown.get(place.saturating_sub(1)) } {
+            self.activate(*id);
         }
     }
 
-    /// The tabs besides `id` that may go together; pinned ones stay.
+    /// The shown tabs besides `id` that may go together; pinned ones stay.
     pub fn others(&self, id: TabId, only_right: bool) -> Vec<TabId> {
         let from = if only_right { self.index(id).map_or(self.list.len(), |index| index + 1) } else { 0 };
-        self.list[from..].iter().filter(|tab| tab.id != id && !tab.pinned).map(|tab| tab.id).collect()
+        let others = self.list[from..].iter();
+        others
+            .filter(|tab| tab.id != id && !tab.pinned && tab.group == self.group)
+            .map(|tab| tab.id)
+            .collect()
     }
 
-    /// Moves a tab to `index`, or as near as the pinned tabs allow.
+    /// Moves a tab to `index` in the strip, or as near as the pinned tabs allow.
     pub fn move_to(&mut self, id: TabId, index: usize) {
         let Some(from) = self.index(id) else { return };
         let tab = self.list.remove(from);
         let pinned = self.pinned();
-        let index = if tab.pinned { index.min(pinned) } else { index.clamp(pinned, self.list.len()) };
-        self.list.insert(index, tab);
+        let shown = self.shown();
+        let index = if tab.pinned { index.min(pinned) } else { index.clamp(pinned, shown.len()) };
+        // Before the tab now at that place, else right after the last one shown.
+        let after_last = || shown.last().and_then(|id| self.index(*id)).map_or(0, |last| last + 1);
+        let at = if index == pinned {
+            pinned
+        } else {
+            shown.get(index).and_then(|id| self.index(*id)).unwrap_or_else(after_last)
+        };
+        self.list.insert(at, tab);
     }
 
     pub fn toggle_pin(&mut self, id: TabId) {
+        let group = self.group.clone();
         let Some(tab) = self.get_mut(id) else { return };
         tab.pinned = !tab.pinned;
+        tab.group = group;
         // Next to the border between the two kinds.
         let index = if tab.pinned { usize::MAX } else { 0 };
         self.move_to(id, index);
+        self.settle();
     }
 
     fn pinned(&self) -> usize {
@@ -158,10 +238,10 @@ impl Tabs {
     }
 
     pub fn cycle(&mut self, forward: bool) {
-        let Some(index) = self.active_index() else { return };
-        let count = self.list.len();
-        let step = if forward { 1 } else { count - 1 };
-        self.active = Some(self.list[(index + step) % count].id);
+        let shown = self.shown();
+        let Some(index) = shown.iter().position(|id| Some(*id) == self.active) else { return };
+        let step = if forward { 1 } else { shown.len() - 1 };
+        self.active = Some(shown[(index + step) % shown.len()]);
     }
 
     pub fn active(&self) -> Option<&Tab> {
@@ -258,6 +338,55 @@ mod tests {
         assert_eq!(order(&tabs), [a, b, new, c]);
         tabs.toggle_pin(a);
         assert_eq!(order(&tabs), [b, a, new, c]);
+    }
+
+    #[test]
+    fn only_the_shown_group_takes_part() {
+        let (mut tabs, [a, b, c]) = three();
+        let order = |tabs: &Tabs| tabs.iter().map(|tab| tab.id).collect::<Vec<_>>();
+        tabs.set_group(b, "work");
+        assert_eq!((tabs.group(), tabs.shown()), ("", vec![a, c]), "a background tab leaves");
+        tabs.cycle(true);
+        assert_eq!(active(&tabs), Some(a));
+        assert_eq!(tabs.others(a, false), [c]);
+        tabs.activate_nth(2);
+        assert_eq!(active(&tabs), Some(c));
+        tabs.move_to(c, 0);
+        assert_eq!(order(&tabs), [c, a, b]);
+        tabs.move_to(c, 1);
+        assert_eq!(tabs.shown(), [a, c]);
+
+        tabs.activate(b);
+        assert_eq!((tabs.group(), tabs.shown()), ("work", vec![b]));
+        let d = tabs.open();
+        assert_eq!(tabs.shown(), [b, d], "a new tab joins the shown group");
+        tabs.toggle_pin(b);
+        tabs.activate(a);
+        assert_eq!(tabs.shown(), [b, a, c], "a pinned tab is in every group");
+        assert_eq!(tabs.groups(), ["", "work"]);
+
+        tabs.rename_group("work", "play");
+        tabs.activate(d);
+        assert_eq!(tabs.group(), "play");
+        tabs.close(d);
+        assert_eq!((active(&tabs), tabs.group()), (Some(b), ""), "the group went with its last tab");
+        tabs.toggle_pin(b);
+        assert_eq!(tabs.shown(), [b, a, c]);
+    }
+
+    #[test]
+    fn no_tab_is_lost_when_a_group_ends() {
+        let (mut tabs, [a, b, c]) = three();
+        tabs.set_group(c, "work");
+        assert_eq!(tabs.shown(), [c], "the active tab takes the strip along");
+        tabs.close(c);
+        assert_eq!((active(&tabs), tabs.shown()), (Some(b), vec![a, b]));
+        tabs.set_group(a, "work");
+        tabs.rename_group("work", "");
+        assert_eq!((tabs.groups(), tabs.shown()), (vec![""], vec![a, b]));
+        tabs.enter_group("new");
+        let d = tabs.open();
+        assert_eq!((tabs.group(), tabs.shown()), ("new", vec![d]));
     }
 
     #[test]

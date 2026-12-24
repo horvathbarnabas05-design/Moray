@@ -38,6 +38,7 @@ pub struct SavedTab {
     pub title: String,
     pub active: bool,
     pub pinned: bool,
+    pub group: String,
     pub icon: Option<Rc<str>>,
 }
 
@@ -60,6 +61,7 @@ impl Store {
         let columns = [
             ("session", "pinned INTEGER NOT NULL DEFAULT 0"),
             ("session", "icon TEXT"),
+            ("session", "tab_group TEXT NOT NULL DEFAULT ''"),
             ("page", "later REAL"),
         ];
         for (table, column) in columns {
@@ -181,7 +183,7 @@ impl Store {
 
     pub fn session(&self) -> Result<Vec<SavedTab>> {
         let mut statement = self.0.prepare(
-            "SELECT url, coalesce(title, ''), active, pinned, icon FROM session LEFT JOIN page USING (url) ORDER BY position",
+            "SELECT url, coalesce(title, ''), active, pinned, icon, tab_group FROM session LEFT JOIN page USING (url) ORDER BY position",
         )?;
         let tabs = statement.query_map([], |row| {
             Ok(SavedTab {
@@ -190,6 +192,7 @@ impl Store {
                 active: row.get(2)?,
                 pinned: row.get(3)?,
                 icon: row.get(4)?,
+                group: row.get(5)?,
             })
         })?;
         tabs.collect()
@@ -201,8 +204,8 @@ impl Store {
         change.execute("DELETE FROM session", [])?;
         for tab in tabs {
             change.execute(
-                "INSERT INTO session (url, active, pinned, icon) VALUES (?1, ?2, ?3, ?4)",
-                params![tab.url, tab.active, tab.pinned, tab.icon],
+                "INSERT INTO session (url, active, pinned, icon, tab_group) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![tab.url, tab.active, tab.pinned, tab.icon, tab.group],
             )?;
         }
         change.commit()
@@ -317,6 +320,7 @@ mod tests {
             title: title.into(),
             active,
             pinned: active,
+            group: if active { "Suli".into() } else { String::new() },
             icon: active.then(|| "data:,x".into()),
         };
 
