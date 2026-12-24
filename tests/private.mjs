@@ -71,7 +71,9 @@ try {
   step('cookies are gone after closing it, while the normal window stays open')
   assert.equal(await normal.run('document.cookie'), 'who=normal')
 
-  execFileSync('taskkill', ['/T', '/F', '/PID', pid], { stdio: 'ignore' }) // ours, with the private window
+  // Ours, with the private window. It reports an error if a part has just exited by itself.
+  try { execFileSync('taskkill', ['/T', '/F', '/PID', pid], { stdio: 'ignore' }) } catch {}
+  await until('everything closed', () => targets().then(() => false, () => true))
   await stop(true)
   const filesWith = word => readdirSync(profile, { recursive: true, withFileTypes: true })
     .filter(entry => entry.isFile())

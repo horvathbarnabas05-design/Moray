@@ -3,49 +3,74 @@
 <meta charset="utf-8">
 <title>Hellbender UI</title>
 <style>
+  /* The hellbender lies still under stones in cold streams. So the strip is water, the open
+     tab a stone in it, and tabs that sleep sink below the surface. */
   :root {
     color-scheme: light dark;
-    --bar: light-dark(#d9d4cb, #1d1b19);
-    --face: light-dark(#f7f5f1, #2c2926);
-    --field: light-dark(#fff, #1d1b19);
-    --text: light-dark(#26221d, #ece6dd);
-    --dim: light-dark(#6b635a, #a69c90);
-    --accent: light-dark(#a8461c, #e07a45);
+    --river: #0f3d44; /* also in main.rs, for the title bar */
+    --on-river: #c3d9d7;
+    --deep: #8db1ae;
+    --face: light-dark(#e6edeb, #1c2b2e);
+    --field: light-dark(#fff, #101b1d);
+    --text: light-dark(#12282b, #e3ecea);
+    --dim: light-dark(#4f6668, #93a9a8);
+    --accent: light-dark(#8a5700, #f2b33d);
+    --mark: #f2b33d;
   }
-  .private { color-scheme: dark; --bar: #1f1530; --face: #35264f; --field: #1f1530; --accent: #c4a1ff }
-  #private { margin: auto 6px auto auto; padding: 3px 10px; border-radius: 10px; background: var(--accent); color: var(--bar) }
+  .private { color-scheme: dark; --river: #35204a; --on-river: #dccdeb; --deep: #a98fc4; --face: #2a1b38;
+    --field: #1a1024; --text: #efe6f7; --dim: #b19fc2; --accent: #cba6ff; --mark: #cba6ff }
   * { box-sizing: border-box }
-  body { margin: 0; height: 100vh; overflow: hidden; user-select: none; background: var(--bar);
-    color: var(--text); font: 13px "Segoe UI Variable Text", "Segoe UI", sans-serif }
-  button { border: 0; background: none; color: inherit; font: inherit; border-radius: 6px }
-  button:hover:enabled { background: color-mix(in srgb, var(--text) 12%, transparent) }
+  body { margin: 0; height: 100vh; overflow: hidden; user-select: none; background: var(--river); color: var(--text);
+    display: flex; flex-direction: column; font: 13px "Segoe UI Variable Text", "Segoe UI", sans-serif }
+  [hidden] { display: none !important }
+  button { border: 0; background: none; color: inherit; font: inherit; border-radius: 7px }
+  button:hover:enabled { background: color-mix(in srgb, currentColor 14%, transparent) }
   button:disabled { opacity: .35 }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
-  #strip { display: flex; height: 40px; padding: 6px 8px 0; gap: 2px }
+  svg { display: block; width: 18px; height: 18px; margin: auto; fill: none; stroke: currentColor; stroke-width: 1.7;
+    stroke-linecap: round; stroke-linejoin: round; pointer-events: none }
+
+  #strip { flex: none; display: flex; height: 40px; padding: 5px 8px 0; gap: 2px; color: var(--on-river); overflow: hidden }
+  #strip :focus-visible { outline-color: var(--mark) }
   #tabs { display: flex; min-width: 0; gap: 2px }
-  .tab { display: flex; align-items: center; flex: 0 1 220px; min-width: 36px; width: 220px;
-    border-radius: 8px 8px 0 0; color: var(--dim) }
+  .tab { display: flex; align-items: center; flex: 0 1 220px; min-width: 36px; width: 220px; border-radius: 11px 11px 0 0 }
+  .tab:hover { background: color-mix(in srgb, var(--on-river) 12%, transparent) }
   .tab.active { background: var(--face); color: var(--text); min-width: 90px }
-  .name { flex: 1; min-width: 0; height: 100%; padding: 0 4px 0 12px; text-align: left;
+  .name { flex: 1; min-width: 0; height: 100%; padding: 0 4px 0 13px; text-align: left;
     overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
   .name:hover:enabled { background: none }
-  .resting .name { opacity: .55; font-style: italic }
-  .loading .name { color: var(--accent) }
-  .close { width: 24px; height: 24px; margin-right: 5px; flex: none }
-  .tab:not(.active):not(:hover) .close { opacity: .55 }
-  #new { width: 32px; height: 30px; font-size: 18px; flex: none }
-  #bar { display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 8px; background: var(--face) }
-  #bar button { width: 34px; height: 32px; font-size: 16px }
-  .extra { display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 10px; overflow-x: auto;
-    white-space: nowrap; background: var(--face); border-top: 1px solid var(--bar) }
-  .extra[hidden] { display: none }
-  .extra button, .extra select { height: 28px; padding: 0 10px; background: var(--bar) }
-  .extra select { margin-right: 14px; border: 0; border-radius: 6px; color: inherit; font: inherit }
-  #notice { flex: 1; color: var(--dim) }
+  .active .name { font-weight: 600 }
+  .asleep, .released { color: var(--deep); background: color-mix(in srgb, #000 14%, transparent) }
+  .asleep { margin-top: 5px }
+  .released { margin-top: 10px }
+  .loading .name { color: var(--mark) }
+  .active.loading .name { color: var(--accent) }
+  .close { width: 24px; height: 22px; margin-right: 6px; flex: none; padding: 0 }
+  .close svg { width: 12px; height: 12px; stroke-width: 2.2 }
+  .tab:not(.active):not(:hover) .close { opacity: .5 }
+  #new { width: 32px; height: 30px; flex: none; padding: 0 }
+  #private { margin: auto 4px auto auto; padding: 3px 11px; border-radius: 10px; background: var(--mark); color: var(--river); font-weight: 600 }
+
+  #bar { flex: none; display: flex; align-items: center; gap: 3px; height: 44px; padding: 0 8px; background: var(--face) }
+  #bar button { width: 34px; height: 32px; padding: 0 }
+  #bar button[aria-expanded=true] { background: color-mix(in srgb, currentColor 14%, transparent) }
+  #address { flex: 1; min-width: 0; height: 32px; margin: 0 6px; padding: 0 14px; border: 0; border-radius: 9px;
+    background: var(--field); color: inherit; font: inherit; font-size: 14px }
+  #address::placeholder { color: var(--dim) }
   #star[aria-pressed=true] { color: var(--accent) }
-  #found { height: calc(100vh - 84px); overflow-y: auto; background: var(--field); box-shadow: inset 0 1px var(--bar) }
-  .extra:not([hidden]) ~ #found { height: calc(100vh - 128px) }
-  #found[hidden] { display: none }
+  #star[aria-pressed=true] svg { fill: currentColor }
+  #shield[aria-pressed=true]:enabled { color: var(--accent) }
+  #shield[aria-pressed=true] .off, #shield[aria-pressed=false] .on { display: none }
+
+  .extra { flex: none; display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 12px; overflow-x: auto;
+    white-space: nowrap; background: var(--face); border-top: 1px solid color-mix(in srgb, var(--text) 12%, transparent) }
+  .extra button, .extra select { height: 28px; padding: 0 10px; background: var(--field) }
+  .extra select { margin-right: 14px; border: 0; border-radius: 7px; color: inherit; font: inherit }
+  #notice { flex: 1; color: var(--dim) }
+
+  main { flex: 1; min-height: 0; position: relative }
+  #found { position: absolute; inset: 0 0 auto; z-index: 1; max-height: 306px; overflow-y: auto; background: var(--field);
+    box-shadow: inset 0 1px color-mix(in srgb, var(--text) 12%, transparent) }
   #found > * { display: flex; align-items: center; height: 34px; padding: 0 8px 0 14px; gap: 8px }
   #found > :hover, #found > [aria-selected=true] { background: var(--face) }
   #found span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
@@ -53,25 +78,52 @@
   .title { flex: 0 1 auto }
   .where { flex: 1 1 0; min-width: 80px; color: var(--dim) }
   #found button { flex: none; height: 26px; min-width: 26px; color: var(--dim) }
-  #shield[aria-pressed=false] { opacity: .35; text-decoration: line-through }
-  #address { flex: 1; min-width: 0; height: 32px; padding: 0 14px; border: 0; border-radius: 8px;
-    background: var(--field); color: inherit; font: inherit; font-size: 14px }
+
+  /* The start page: what you keep lies on the bank, the animal below the waterline. */
+  #start { height: 100%; display: flex; flex-direction: column; background: var(--face) }
+  #lists { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 0 48px; align-content: start; width: 100%; max-width: 1040px; margin: 0 auto; padding: clamp(20px, 7vh, 64px) 32px 20px }
+  h2 { margin: 0 0 10px 12px; font: 600 21px Bahnschrift, "Segoe UI Variable Display", sans-serif }
+  #lists p { margin: 0 12px; max-width: 60ch; color: var(--dim); font-size: 14px; line-height: 1.55 }
+  .page { display: block; width: 100%; padding: 7px 12px; text-align: left }
+  .page span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+  .page span:first-child { font-size: 14px }
+  .page span + span { color: var(--dim) }
+  #water { flex: none; position: relative; height: clamp(96px, 27vh, 230px); overflow: hidden; background: var(--river); color: var(--on-river) }
+  #water > svg { position: absolute; right: max(32px, calc(50vw - 488px)); bottom: 0; width: auto; height: calc(100% - 24px); margin: 0; aspect-ratio: 212 / 216; fill: var(--mark); stroke: none }
+  #commands { position: absolute; left: max(32px, calc(50vw - 488px)); top: 22px; display: flex; flex-direction: column; align-items: flex-start }
+  #commands button { padding: 6px 12px }
+  #water :focus-visible { outline-color: var(--mark) }
+  @media (max-width: 640px) { #water > svg { right: 16px; opacity: .3 } }
 </style>
+<svg hidden>
+  <symbol id="i-back" viewBox="0 0 20 20"><path d="M16 10H4.5M9.5 4.5 4 10l5.5 5.5"/></symbol>
+  <symbol id="i-forward" viewBox="0 0 20 20"><path d="M4 10h11.500M10.500 4.500 16 10l-5.500 5.500"/></symbol>
+  <symbol id="i-reload" viewBox="0 0 20 20"><path d="M16 10a6 6 0 1 1-1.800-4.300M16 3v3.700h-3.700"/></symbol>
+  <symbol id="i-star" viewBox="0 0 20 20"><path d="m10 2.800 2.200 4.600 5 .7-3.600 3.500.9 5L10 14.200l-4.500 2.400.9-5L2.800 8.100l5-.7z"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 20 20"><path d="M10 2.500 16 4.700v4.500c0 3.900-2.500 6.800-6 8.300-3.500-1.500-6-4.400-6-8.300V4.700z"/></symbol>
+  <symbol id="i-key" viewBox="0 0 20 20"><circle cx="6.500" cy="13.500" r="3.500"/><path d="m9 11 7.500-7.500M13 7l2.500 2.500"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 20 20"><path d="M3 6h6M13 6h4M3 14h3M10 14h7"/><circle cx="11" cy="6" r="2"/><circle cx="8" cy="14" r="2"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 20 20"><path d="M10 4v12M4 10h12"/></symbol>
+  <symbol id="i-close" viewBox="0 0 12 12"><path d="m2 2 8 8M10 2l-8 8"/></symbol>
+  <symbol id="i-off" viewBox="0 0 20 20"><path d="M10 2.500 16 4.700v4.500c0 3.900-2.500 6.800-6 8.300-3.500-1.500-6-4.400-6-8.300V4.700zM3 17 17 3"/></symbol>
+  <symbol id="i-mark" viewBox="28 18 212 216"><path fill-rule="evenodd" d="M28 40L82 18V92C93 83 107 79 122 79C164 79 194 107 194 148L230 170C238 175 241 184 238 193L230 216C226 228 217 234 204 234H132C119 234 110 228 106 216L98 193C95 184 98 175 106 170L140 149C140 137 132 130 119 130C98 130 82 143 82 164V234H28Z M118 184L148 197C146 206 138 210 130 207C122 204 117 195 118 184ZM218 184L188 197C190 206 198 210 206 207C214 204 219 195 218 184Z"/></symbol>
+</svg>
 <div id="strip">
   <div id="tabs"></div>
-  <button id="new" title="Új lap (Ctrl+T)&#10;Jobb gomb: bezárt lap visszahozása (Ctrl+Shift+T)" aria-label="Új lap">+</button>
+  <button id="new" title="Új lap (Ctrl+T)&#10;Jobb gomb: bezárt lap visszahozása (Ctrl+Shift+T)" aria-label="Új lap"><svg><use href="#i-plus"/></svg></button>
   <span id="private" title="Az előzmények, a sütik és a belépések a privát ablakok bezárásakor elvesznek" hidden>Privát</span>
 </div>
 <form id="bar">
-  <button type="button" id="back" title="Vissza (Alt+←)" aria-label="Vissza">←</button>
-  <button type="button" id="forward" title="Előre (Alt+→)" aria-label="Előre">→</button>
-  <button type="button" id="reload" title="Újratöltés (F5)" aria-label="Újratöltés">↻</button>
+  <button type="button" id="back" title="Vissza (Alt+←)" aria-label="Vissza"><svg><use href="#i-back"/></svg></button>
+  <button type="button" id="forward" title="Előre (Alt+→)" aria-label="Előre"><svg><use href="#i-forward"/></svg></button>
+  <button type="button" id="reload" title="Újratöltés (F5)" aria-label="Újratöltés"><svg><use href="#i-reload"/></svg></button>
   <input id="address" spellcheck="false" autocomplete="off" placeholder="Keresés vagy webcím"
     aria-label="Keresés vagy webcím" role="combobox" aria-controls="found" aria-expanded="false" aria-autocomplete="list">
-  <button type="button" id="star">☆</button>
-  <button type="button" id="shield">🛡</button>
-  <button type="button" id="key" title="Jelszavak" aria-label="Jelszavak" aria-expanded="false">🔑</button>
-  <button type="button" id="gear" title="Beállítások" aria-label="Beállítások" aria-expanded="false">⚙</button>
+  <button type="button" id="star"><svg><use href="#i-star"/></svg></button>
+  <button type="button" id="shield"><svg class="on"><use href="#i-shield"/></svg><svg class="off"><use href="#i-off"/></svg></button>
+  <button type="button" id="key" title="Jelszavak" aria-label="Jelszavak" aria-expanded="false"><svg><use href="#i-key"/></svg></button>
+  <button type="button" id="gear" title="Beállítások" aria-label="Beállítások" aria-expanded="false"><svg><use href="#i-settings"/></svg></button>
 </form>
 <div id="passwords" class="extra" hidden>
   <span id="logins"></span>
@@ -103,12 +155,26 @@
     <option value="0">soha</option>
   </select>
 </div>
-<div id="found" role="listbox" aria-label="Könyvjelzők és előzmények" hidden></div>
+<main>
+  <div id="found" role="listbox" aria-label="Könyvjelzők és előzmények" hidden></div>
+  <div id="start" hidden>
+    <div id="lists"></div>
+    <div id="water"><svg><use href="#i-mark"/></svg><div id="commands"></div></div>
+  </div>
+</main>
 <script>
   const $ = id => document.getElementById(id)
   const send = (cmd, rest) => window.ipc.postMessage(JSON.stringify({ cmd, ...rest }))
   const address = $('address')
-  let editing = false, active = null, url = '', drawn = ''
+  let editing = false, active = null, url = '', drawn = '', listed = ''
+  const part = (tag, className, text) => Object.assign(document.createElement(tag), { className, textContent: text })
+  const COMMANDS = {
+    private_window: 'Privát ablak (Ctrl+N)',
+    import_bookmarks: 'Könyvjelzők átvétele a Chrome-ból…',
+    default_browser: 'Alapértelmezett böngésző…',
+    clear_history: 'Összes előzmény törlése…',
+  }
+  const commands = () => Object.entries(COMMANDS).map(([name, text]) => part('button', name, text))
 
   window.render = state => {
     document.documentElement.classList.toggle('private', state.private)
@@ -121,7 +187,7 @@
         box.className = 'tab'
         box.classList.toggle('active', tab.id === state.active)
         box.classList.toggle('loading', tab.loading)
-        box.classList.toggle('resting', tab.rest !== 'awake')
+        if (tab.id !== state.active) box.classList.add(tab.rest)
         box.dataset.id = tab.id
         const name = document.createElement('button')
         name.className = 'name'
@@ -130,7 +196,7 @@
         if (tab.id === state.active) name.setAttribute('aria-current', 'page')
         const close = document.createElement('button')
         close.className = 'close'
-        close.textContent = '×'
+        close.innerHTML = '<svg><use href="#i-close"/></svg>'
         close.title = 'Lap bezárása (Ctrl+W)'
         close.setAttribute('aria-label', 'Lap bezárása: ' + name.textContent)
         box.append(name, close)
@@ -151,11 +217,17 @@
     shield.disabled = !state.url
 
     const star = $('star')
-    star.textContent = state.bookmarked ? '★' : '☆'
     star.setAttribute('aria-pressed', state.bookmarked)
     star.title = (state.bookmarked ? 'Könyvjelző törlése' : 'Könyvjelző hozzáadása') + ' (Ctrl+D)'
     star.setAttribute('aria-label', star.title)
     star.disabled = !state.url
+
+    $('start').hidden = !state.start
+    if (state.start) {
+      const next = JSON.stringify([state.start, state.private])
+      if (next !== listed) showStart(state)
+      listed = next
+    }
 
     $('settings').hidden = !state.settings
     $('gear').setAttribute('aria-expanded', Boolean(state.settings))
@@ -180,7 +252,31 @@
       return [fill, ' ', remove, ' ']
     }))
   }
-  window.focusAddress = () => { address.focus(); address.select(); find('') }
+  // The start page already shows what the list would, so there it opens only for typed text.
+  const offer = () => { if ($('start').hidden) find('') }
+  window.focusAddress = () => { address.focus(); address.select(); offer() }
+
+  const showStart = state => {
+    const list = (name, pages) => {
+      const box = document.createElement('section')
+      box.append(part('h2', '', name), ...pages.map(page => {
+        const row = part('button', 'page', '')
+        row.append(part('span', '', page.title || page.url), part('span', '', page.url.replace(/^https?:\/\/(www\.)?|\/$/g, '')))
+        row.title = page.url
+        row.onclick = () => go(page.url)
+        return row
+      }))
+      return box
+    }
+    const text = (name, words) => { const box = list(name, []); box.append(part('p', '', words)); return box }
+    const { bookmarks, recent } = state.start
+    $('lists').replaceChildren(...state.private
+      ? [text('Privát ablak', 'Amit itt megnyitsz, nem kerül az előzmények közé. A sütik és a belépések az utolsó privát ablak bezárásakor törlődnek. A letöltött fájlok, a könyvjelzők és az elmentett jelszavak megmaradnak.')]
+      : [bookmarks.length ? list('Könyvjelzők', bookmarks) : text('Könyvjelzők', 'Amit a címsor melletti csillaggal megjelölsz, itt találod meg.'),
+        recent.length ? list('Legutóbbi oldalak', recent) : text('Legutóbbi oldalak', 'Kezdj el gépelni a címsorba: keres, vagy megnyitja a webcímet.')])
+  }
+  $('commands').append(...commands())
+  $('commands').onclick = event => { if (event.target.className in COMMANDS) send(event.target.className) }
 
   // The list under the address bar. Rust sizes this view to fit it.
   const found = $('found')
@@ -210,7 +306,6 @@
     address.removeAttribute('aria-activedescendant')
     address.setAttribute('aria-expanded', open)
     found.hidden = !open
-    const part = (tag, className, text) => Object.assign(document.createElement(tag), { className, textContent: text })
     const rows = pages.map((page, index) => {
       const row = document.createElement('div')
       row.id = 'row' + index
@@ -227,10 +322,7 @@
     })
     if (open) {
       const last = document.createElement('div')
-      last.append(part('button', 'private_window', 'Privát ablak (Ctrl+N)'),
-        part('button', 'import_bookmarks', 'Könyvjelzők átvétele a Chrome-ból…'),
-        part('button', 'default_browser', 'Alapértelmezett böngésző…'),
-        part('button', 'clear_history', 'Összes előzmény törlése…'))
+      last.append(...commands())
       for (const button of last.children) button.tabIndex = -1
       rows.push(last)
     }
@@ -240,7 +332,7 @@
   found.onmousedown = event => event.preventDefault() // keep the focus in the address bar
   found.onclick = event => {
     const command = event.target.className
-    if (['private_window', 'import_bookmarks', 'default_browser', 'clear_history'].includes(command)) { closeList(); return send(command) }
+    if (command in COMMANDS) { closeList(); return send(command) }
     const url = event.target.closest('[role=option]')?.dataset.url
     if (!url) return
     if (event.target.className === 'remove') return send('forget', { url, text: query })
@@ -274,7 +366,7 @@
   for (const id of ['back', 'forward', 'reload']) $(id).onclick = () => send(id)
 
   address.oninput = () => { editing = true; find(address.value) }
-  address.onfocus = () => { find(''); setTimeout(() => address.select()) }
+  address.onfocus = () => { offer(); setTimeout(() => address.select()) }
   address.onblur = () => { closeList(); if (!editing) address.value = url }
   address.onkeydown = event => {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {

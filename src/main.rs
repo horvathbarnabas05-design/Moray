@@ -34,7 +34,7 @@ use passwords::Login;
 
 use serde::{Deserialize, Serialize};
 use settings::{Settings, Theme};
-use store::Store;
+use store::{Page, Store};
 use tabs::{Rest, Step, TabId, Tabs};
 use tao::{
     dpi::LogicalSize,
@@ -64,6 +64,7 @@ use webview2_com::{
 };
 use windows::{
     Win32::Foundation::HWND,
+    Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DwmSetWindowAttribute},
     Win32::UI::{
         Controls::Dialogs::{
             GetOpenFileNameW, GetSaveFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT,
@@ -91,6 +92,11 @@ const EXTRA_BAR_HEIGHT: f64 = 44.0;
 /// One line of the list under the address bar; its last line holds commands.
 const ROW_HEIGHT: f64 = 34.0;
 const MAX_ROWS: usize = 9;
+/// Bookmarks, and as many recent pages, on the start page.
+const START_ROWS: usize = 8;
+/// The colour of the tab strip, `--river` in `ui/index.html`, and the text on it, as 0xBBGGRR.
+const TITLE_BAR: (u32, u32) = (0x44_3d_0f, 0xd7_d9_c3);
+const PRIVATE_TITLE_BAR: (u32, u32) = (0x4a_20_35, 0xeb_cd_dc);
 /// Command line switch of a private window.
 const PRIVATE: &str = "--private";
 /// Command line switches that add Hellbender to Windows' list of browsers and remove it.
@@ -206,9 +212,17 @@ struct UiState<'a> {
     can_forward: bool,
     passwords: Option<PasswordBar<'a>>,
     settings: Option<Settings>,
+    start: Option<StartPage>,
     blocking: bool,
     bookmarked: bool,
     private: bool,
+}
+
+/// What an empty tab shows.
+#[derive(Serialize)]
+struct StartPage {
+    bookmarks: Vec<Page>,
+    recent: Vec<Page>,
 }
 
 #[derive(Serialize)]
@@ -255,6 +269,8 @@ struct Browser {
     closed: Vec<String>,
     /// Lines shown under the address bar.
     rows: usize,
+    /// The active tab is empty, so our own view covers it with the start page.
+    start: bool,
 }
 
 impl Browser {
@@ -326,6 +342,7 @@ impl Browser {
             saved_session: Vec::new(),
             closed: Vec::new(),
             rows: 0,
+            start: false,
         };
         browser.apply_theme()?;
         Ok(browser)
@@ -339,6 +356,12 @@ impl Browser {
             Theme::Dark => (Some(tao::window::Theme::Dark), wry::Theme::Dark),
         };
         self.window.set_theme(window);
+        let (bar, text) = if self.private { PRIVATE_TITLE_BAR } else { TITLE_BAR };
+        for (attribute, colour) in [(DWMWA_CAPTION_COLOR, bar), (DWMWA_TEXT_COLOR, text)] {
+            // Windows 10 cannot do this and keeps its own colours.
+            // SAFETY: the pointer and the size describe a live `u32`, and the window is alive.
+            let _ = unsafe { DwmSetWindowAttribute(self.hwnd(), attribute, (&raw const colour).cast(), 4) };
+        }
         Ok(self.ui.set_theme(pages)?)
     }
 
@@ -871,6 +894,11 @@ impl Browser {
             }
             self.shown = active;
         }
+        let start = self.tabs.active().is_some_and(|tab| tab.url == BLANK);
+        if start != self.start {
+            self.start = start;
+            self.layout()?;
+        }
         log(self.save_session());
         self.render()
     }
@@ -886,6 +914,7 @@ impl Browser {
             PasswordBar { usernames: here.map(|login| login.username).collect(), notice: &self.notice }
         });
         let state = UiState {
+            start: if self.start { Some(self.start_page()?) } else { None },
             passwords,
             settings: (self.extra_bar == Some(ExtraBar::Settings)).then_some(self.settings),
             blocking: self.blocker.is_on(&url),
@@ -906,6 +935,14 @@ impl Browser {
         Ok(self.ui.evaluate_script(&script)?)
     }
 
+    fn start_page(&self) -> Result<StartPage> {
+        let (mut bookmarks, mut recent): (Vec<_>, Vec<_>) =
+            self.store.find("")?.into_iter().partition(|page| page.bookmark);
+        bookmarks.truncate(START_ROWS);
+        recent.truncate(START_ROWS);
+        Ok(StartPage { bookmarks, recent })
+    }
+
     fn layout(&self) -> Result<()> {
         let size = self.window.inner_size();
         if size.width == 0 || size.height == 0 {
@@ -915,12 +952,16 @@ impl Browser {
             position: PhysicalPosition::new(0, 0).into(),
             size: PhysicalSize::new(
                 size.width,
-                self.ui_height() + self.scaled(self.rows as f64 * ROW_HEIGHT),
+                if self.start {
+                    size.height
+                } else {
+                    self.ui_height() + self.scaled(self.rows as f64 * ROW_HEIGHT)
+                },
             )
             .into(),
         })?;
-        if self.rows > 0 {
-            // The list covers the page instead of pushing it down.
+        if self.rows > 0 || self.start {
+            // The list and the start page cover the page instead of pushing it down.
             let mut strip = HWND::default();
             // SAFETY: the out-pointer is a valid local and the controller is alive.
             unsafe {

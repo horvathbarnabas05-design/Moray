@@ -9,13 +9,14 @@ Könnyű böngésző Windowsra. A keret Rustban készült, az oldalakat a Window
 ## Mit tud
 
 - **Alvó fülek:** a háttérben lévő fül 5 perc után elalszik (állítható), 30 perc után elengedi a memóriát, és kattintásra újratölt. Nem alszik el, amiben hang szól vagy letöltés fut, és megmarad, amibe szöveget írtál.
-- **Reklámszűrés:** a Brave szűrőmotorja az EasyList, az EasyPrivacy és a hufilter listával. A YouTube videóreklámjait is kiveszi, és a görgetés közben betöltődő reklámhelyeket is elrejti. A 🛡 gomb oldalanként kikapcsolja.
+- **Reklámszűrés:** a Brave szűrőmotorja az EasyList, az EasyPrivacy és a hufilter listával. A YouTube videóreklámjait is kiveszi, és a görgetés közben betöltődő reklámhelyeket is elrejti. A pajzs gomb oldalanként kikapcsolja.
 - **Könyvjelzők és előzmények:** keresés a címsorból. A Chrome könyvjelzői egy gombbal átvehetők. Az előzmény 90 napig marad meg.
 - **Privát ablak:** nem ment előzményt, a sütiket és a belépéseket bezáráskor elfelejti. A reklámszűrés ott is működik.
 - **Lapok visszaállítása** újraindítás vagy összeomlás után.
 - **Jelszavak:** mentés és kitöltés kattintásra, import és export a Chrome, az Edge és a Firefox CSV-formátumában.
 - **Alapértelmezett böngésző** lehet: a címsor listájának alján vehető fel a Windows böngészőlistájára. Visszavonás: `hellbender.exe --unregister`.
-- **Beállítások:** a ⚙ gombbal kereső (Google, DuckDuckGo, Bing, Brave), világos vagy sötét téma és altatási idő választható.
+- **Kezdőlap:** az új lapon a könyvjelzők és a legutóbbi oldalak várnak.
+- **Beállítások:** a címsor jobb szélén lévő csúszkás gombbal kereső (Google, DuckDuckGo, Bing, Brave), világos vagy sötét téma és altatási idő választható.
 - **Felugró ablakok tiltása:** új ablak csak kattintásra nyílik.
 
 | Billentyű | |
