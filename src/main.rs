@@ -13,6 +13,7 @@ mod default_browser;
 mod install;
 mod instance;
 mod passwords;
+mod settings;
 mod store;
 mod tabs;
 
@@ -32,8 +33,9 @@ use block::Blocker;
 use passwords::Login;
 
 use serde::{Deserialize, Serialize};
+use settings::{Settings, Theme};
 use store::Store;
-use tabs::{Limits, Rest, Step, TabId, Tabs};
+use tabs::{Rest, Step, TabId, Tabs};
 use tao::{
     dpi::LogicalSize,
     event::{Event, StartCause, WindowEvent},
@@ -84,7 +86,8 @@ use wry::{
 
 /// Height of the tab strip plus address bar; `ui/index.html` fills it.
 const UI_HEIGHT: f64 = 84.0;
-const PASSWORD_BAR_HEIGHT: f64 = 44.0;
+/// Height of the password or settings bar.
+const EXTRA_BAR_HEIGHT: f64 = 44.0;
 /// One line of the list under the address bar; its last line holds commands.
 const ROW_HEIGHT: f64 = 34.0;
 const MAX_ROWS: usize = 9;
@@ -96,8 +99,6 @@ const UNREGISTER: &str = "--unregister";
 /// Command line switch that Windows' Settings use to remove the program.
 const UNINSTALL: &str = "--uninstall";
 const BLANK: &str = "about:blank";
-/// Background tabs sleep after 5 minutes and are released after 30.
-const REST: Limits = Limits { sleep: Duration::from_secs(5 * 60), release: Duration::from_secs(30 * 60) };
 
 type Downloads = Rc<RefCell<Vec<(TabId, ICoreWebView2DownloadOperation)>>>;
 
@@ -162,6 +163,15 @@ enum UiCommand {
     ClearHistory,
     ImportBookmarks,
     DefaultBrowser,
+    ToggleSettings,
+    Settings(Settings),
+}
+
+/// The line that can open under the address bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExtraBar {
+    Passwords,
+    Settings,
 }
 
 #[derive(Debug, Deserialize)]
@@ -195,6 +205,7 @@ struct UiState<'a> {
     can_back: bool,
     can_forward: bool,
     passwords: Option<PasswordBar<'a>>,
+    settings: Option<Settings>,
     blocking: bool,
     bookmarked: bool,
     private: bool,
@@ -227,11 +238,12 @@ struct Browser {
     /// Leaves no trace: the engine keeps nothing on disk, and we store nothing
     /// unless the user asks for it, such as a bookmark or a password.
     private: bool,
-    limits: Limits,
+    settings: Settings,
+    settings_file: PathBuf,
     downloads: Downloads,
     blocker: Rc<Blocker>,
     password_file: PathBuf,
-    password_bar: bool,
+    extra_bar: Option<ExtraBar>,
     notice: String,
     store: Store,
     /// Held by the first window only: that one restores and saves the open tabs.
@@ -263,6 +275,8 @@ impl Browser {
         let blocker = Rc::new(Blocker::new(data.join("allowed-sites.txt"), !private));
         let filters = proxy.clone();
         block::keep_updated(data.join("filters"), move |engine| post(&filters, UserEvent::Filters(engine)));
+        let settings_file = data.join("settings.json");
+        let settings = Settings::load(&settings_file);
         let mut context = WebContext::new(Some(data));
         let ipc = proxy.clone();
         let loaded = Cell::new(false);
@@ -287,7 +301,7 @@ impl Browser {
             .build_as_child(&window)?;
         attach_shortcuts(&ui, &proxy)?;
 
-        Ok(Self {
+        let browser = Self {
             views: HashMap::new(),
             environment: ui.environment(),
             ui,
@@ -297,18 +311,37 @@ impl Browser {
             shown: None,
             fullscreen: false,
             private,
-            limits: limits(),
+            settings,
+            settings_file,
             downloads: Downloads::default(),
             blocker,
             password_file,
-            password_bar: false,
+            extra_bar: None,
             notice: String::new(),
             store,
             session_lock,
             saved_session: Vec::new(),
             closed: Vec::new(),
             rows: 0,
-        })
+        };
+        browser.apply_theme()?;
+        Ok(browser)
+    }
+
+    /// Colours the title bar, the tab strip and, through the shared profile, every page.
+    fn apply_theme(&self) -> Result<()> {
+        let (window, pages) = match self.settings.theme {
+            Theme::Auto => (None, wry::Theme::Auto),
+            Theme::Light => (Some(tao::window::Theme::Light), wry::Theme::Light),
+            Theme::Dark => (Some(tao::window::Theme::Dark), wry::Theme::Dark),
+        };
+        self.window.set_theme(window);
+        Ok(self.ui.set_theme(pages)?)
+    }
+
+    fn toggle_bar(&mut self, bar: ExtraBar) -> Result<()> {
+        self.extra_bar = if self.extra_bar == Some(bar) { None } else { Some(bar) };
+        self.layout()
     }
 
     /// Brings back the tabs of the last run. They load when first shown.
@@ -395,7 +428,7 @@ impl Browser {
             UserEvent::OpenLink(link) => {
                 self.window.set_minimized(false);
                 self.window.set_focus();
-                if let Some(url) = address::resolve(&link) {
+                if let Some(url) = address::resolve(&link, self.settings.search) {
                     self.open_tab(&url)?;
                 }
             }
@@ -488,6 +521,17 @@ impl Browser {
                     std::process::Command::new("explorer").arg(default_browser::SETTINGS).spawn()?;
                 }
             }
+            UserEvent::Ui(UiCommand::ToggleSettings) => self.toggle_bar(ExtraBar::Settings)?,
+            // Other open windows take the change over when they next start.
+            UserEvent::Ui(UiCommand::Settings(settings)) => {
+                self.settings = settings;
+                self.apply_theme()?;
+                if let Err(error) = settings.save(&self.settings_file) {
+                    self.inform(&format!(
+                        "A beállításokat nem tudtam elmenteni, csak kilépésig érvényesek.\n\n{error}"
+                    ));
+                }
+            }
             UserEvent::Ui(UiCommand::ClearHistory) => {
                 let question =
                     "Törlöd az összes előzményt?\n\nA könyvjelzők és a bejelentkezéseid megmaradnak.";
@@ -525,7 +569,9 @@ impl Browser {
             }
             UserEvent::Shortcut(Shortcut::FocusAddress) => self.focus_address()?,
             UserEvent::Ui(UiCommand::Go { text }) => {
-                if let (Some(url), Some(view)) = (address::resolve(&text), self.active_view()) {
+                if let (Some(url), Some(view)) =
+                    (address::resolve(&text, self.settings.search), self.active_view())
+                {
                     view.load_url(&url)?;
                     view.focus()?;
                 }
@@ -619,8 +665,7 @@ impl Browser {
         let site = passwords::site(&page);
         Ok(match command {
             PasswordCommand::Toggle => {
-                self.password_bar = !self.password_bar;
-                self.layout()?;
+                self.toggle_bar(ExtraBar::Passwords)?;
                 String::new()
             }
             PasswordCommand::Save => {
@@ -715,7 +760,8 @@ impl Browser {
     /// Runs now and then: puts background tabs to sleep, later releases them.
     fn rest_tabs(&mut self) -> Result<()> {
         let now = Instant::now();
-        let steps: Vec<_> = self.tabs.iter().map(|tab| (tab.id, tab.next_step(now, self.limits))).collect();
+        let limits = self.settings.limits();
+        let steps: Vec<_> = self.tabs.iter().map(|tab| (tab.id, tab.next_step(now, limits))).collect();
         for (id, step) in steps {
             if step == Step::Wait || self.is_busy(id)? {
                 continue;
@@ -810,7 +856,7 @@ impl Browser {
     fn render(&self) -> Result<()> {
         let view = self.active_view();
         let url = view.map(WebView::url).transpose()?.unwrap_or_default();
-        let passwords = self.password_bar.then(|| {
+        let passwords = (self.extra_bar == Some(ExtraBar::Passwords)).then(|| {
             let site = passwords::site(&url);
             // A damaged file already reports its error on every action.
             let logins = passwords::load(&self.password_file).unwrap_or_default();
@@ -819,6 +865,7 @@ impl Browser {
         });
         let state = UiState {
             passwords,
+            settings: (self.extra_bar == Some(ExtraBar::Settings)).then_some(self.settings),
             blocking: self.blocker.is_on(&url),
             private: self.private,
             bookmarked: self.store.is_bookmarked(&url)?,
@@ -875,7 +922,7 @@ impl Browser {
     }
 
     fn ui_height(&self) -> u32 {
-        self.scaled(UI_HEIGHT + if self.password_bar { PASSWORD_BAR_HEIGHT } else { 0.0 })
+        self.scaled(UI_HEIGHT + if self.extra_bar.is_some() { EXTRA_BAR_HEIGHT } else { 0.0 })
     }
 
     fn scaled(&self, height: f64) -> u32 {
@@ -1122,16 +1169,6 @@ fn attach_downloads(view: &WebView, id: TabId, downloads: Downloads) -> Result<(
     Ok(())
 }
 
-/// `HELLBENDER_REST=2,6` sets both limits in seconds, for tests and measurements.
-fn limits() -> Limits {
-    let custom = std::env::var("HELLBENDER_REST").ok().and_then(|text| {
-        let (sleep, release) = text.split_once(',')?;
-        let seconds = |text: &str| text.trim().parse().ok().map(Duration::from_secs);
-        Some(Limits { sleep: seconds(sleep)?, release: seconds(release)? })
-    });
-    custom.unwrap_or(REST)
-}
-
 fn data_dir() -> Result<PathBuf> {
     if let Some(dir) = std::env::var_os("HELLBENDER_DATA") {
         return Ok(dir.into());
@@ -1195,7 +1232,7 @@ fn run() -> Result<()> {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let mut browser = Browser::new(&event_loop, has(PRIVATE))?;
     browser.layout()?;
-    let start = urls.first().and_then(|arg| address::resolve(arg));
+    let start = urls.first().and_then(|arg| address::resolve(arg, browser.settings.search));
     log(browser.restore_tabs());
     if browser.session_lock.is_some() {
         let proxy = browser.proxy.clone();
@@ -1210,14 +1247,17 @@ fn run() -> Result<()> {
         None => browser.open_tab(BLANK)?,
     }
 
-    let check_every = (browser.limits.sleep / 4).clamp(Duration::from_millis(500), Duration::from_secs(60));
-    let mut next_check = Instant::now() + check_every;
+    let check_after = |browser: &Browser| {
+        let sleep = browser.settings.limits().sleep;
+        Instant::now() + (sleep / 4).clamp(Duration::from_millis(500), Duration::from_secs(60))
+    };
+    let mut next_check = check_after(&browser);
     let mut browser = Some(browser);
     event_loop.run(move |event, _, flow| {
         let Some(live) = &mut browser else { return };
         let result = match event {
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
-                next_check = Instant::now() + check_every;
+                next_check = check_after(live);
                 live.rest_tabs().map(|()| true)
             }
             Event::UserEvent(event) => live.handle(event),

@@ -36,14 +36,15 @@
   #new { width: 32px; height: 30px; font-size: 18px; flex: none }
   #bar { display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 8px; background: var(--face) }
   #bar button { width: 34px; height: 32px; font-size: 16px }
-  #passwords { display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 10px; overflow-x: auto;
+  .extra { display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 10px; overflow-x: auto;
     white-space: nowrap; background: var(--face); border-top: 1px solid var(--bar) }
-  #passwords[hidden] { display: none }
-  #passwords button { height: 28px; padding: 0 10px; background: var(--bar) }
+  .extra[hidden] { display: none }
+  .extra button, .extra select { height: 28px; padding: 0 10px; background: var(--bar) }
+  .extra select { margin-right: 14px; border: 0; border-radius: 6px; color: inherit; font: inherit }
   #notice { flex: 1; color: var(--dim) }
   #star[aria-pressed=true] { color: var(--accent) }
   #found { height: calc(100vh - 84px); overflow-y: auto; background: var(--field); box-shadow: inset 0 1px var(--bar) }
-  #passwords:not([hidden]) + #found { height: calc(100vh - 128px) }
+  .extra:not([hidden]) ~ #found { height: calc(100vh - 128px) }
   #found[hidden] { display: none }
   #found > * { display: flex; align-items: center; height: 34px; padding: 0 8px 0 14px; gap: 8px }
   #found > :hover, #found > [aria-selected=true] { background: var(--face) }
@@ -70,13 +71,37 @@
   <button type="button" id="star">☆</button>
   <button type="button" id="shield">🛡</button>
   <button type="button" id="key" title="Jelszavak" aria-label="Jelszavak" aria-expanded="false">🔑</button>
+  <button type="button" id="gear" title="Beállítások" aria-label="Beállítások" aria-expanded="false">⚙</button>
 </form>
-<div id="passwords" hidden>
+<div id="passwords" class="extra" hidden>
   <span id="logins"></span>
   <button id="save">Mentés erről az oldalról</button>
   <span id="notice" role="status"></span>
   <button id="import">Import</button>
   <button id="export">Export</button>
+</div>
+<div id="settings" class="extra" hidden>
+  <label for="search">Kereső</label>
+  <select id="search">
+    <option value="google">Google</option>
+    <option value="duckduckgo">DuckDuckGo</option>
+    <option value="bing">Bing</option>
+    <option value="brave">Brave Search</option>
+  </select>
+  <label for="theme">Téma</label>
+  <select id="theme">
+    <option value="auto">Mint a Windowsban</option>
+    <option value="light">Világos</option>
+    <option value="dark">Sötét</option>
+  </select>
+  <label for="sleep">Háttérlapok altatása</label>
+  <select id="sleep" title="Az alvó lap hatszor ennyi idő után a memóriát is elengedi">
+    <option value="2">2 perc után</option>
+    <option value="5">5 perc után</option>
+    <option value="15">15 perc után</option>
+    <option value="60">1 óra után</option>
+    <option value="0">soha</option>
+  </select>
 </div>
 <div id="found" role="listbox" aria-label="Könyvjelzők és előzmények" hidden></div>
 <script>
@@ -131,6 +156,10 @@
     star.title = (state.bookmarked ? 'Könyvjelző törlése' : 'Könyvjelző hozzáadása') + ' (Ctrl+D)'
     star.setAttribute('aria-label', star.title)
     star.disabled = !state.url
+
+    $('settings').hidden = !state.settings
+    $('gear').setAttribute('aria-expanded', Boolean(state.settings))
+    for (const [id, value] of Object.entries(state.settings ?? {})) $(id).value = value
 
     const bar = state.passwords
     $('passwords').hidden = !bar
@@ -233,6 +262,10 @@
   const passwords = (action, rest) => send('passwords', { action, ...rest })
   $('key').onclick = () => passwords('toggle')
   for (const id of ['save', 'import', 'export']) $(id).onclick = () => passwords(id)
+
+  $('gear').onclick = () => send('toggle_settings')
+  $('settings').onchange = () =>
+    send('settings', { search: $('search').value, theme: $('theme').value, sleep: Number($('sleep').value) })
 
   $('star').onclick = () => send('toggle_bookmark')
   $('shield').onclick = () => send('toggle_blocking')

@@ -1,0 +1,110 @@
+//! What the user can choose, kept in a small JSON file.
+
+use std::{fs, io, path::Path, time::Duration};
+
+use serde::{Deserialize, Serialize};
+
+use crate::tabs::Limits;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Search {
+    #[default]
+    Google,
+    DuckDuckGo,
+    Bing,
+    Brave,
+}
+
+impl Search {
+    /// The results page; it takes the query as `q`.
+    pub fn page(self) -> &'static str {
+        match self {
+            Self::Google => "https://www.google.com/search",
+            Self::DuckDuckGo => "https://duckduckgo.com/",
+            Self::Bing => "https://www.bing.com/search",
+            Self::Brave => "https://search.brave.com/search",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    /// Follows Windows.
+    #[default]
+    Auto,
+    Light,
+    Dark,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Settings {
+    pub search: Search,
+    pub theme: Theme,
+    /// Minutes until a background tab sleeps; 0 means never.
+    pub sleep: u32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { search: Search::default(), theme: Theme::default(), sleep: 5 }
+    }
+}
+
+impl Settings {
+    /// A missing or damaged file means the defaults: settings must not stop the browser.
+    pub fn load(path: &Path) -> Self {
+        fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+    }
+
+    pub fn save(self, path: &Path) -> io::Result<()> {
+        let temporary = path.with_extension("tmp");
+        fs::write(&temporary, serde_json::to_vec_pretty(&self)?)?;
+        fs::rename(temporary, path)
+    }
+
+    /// A sleeping tab is released after six times as long: 5 minutes, then 30.
+    /// `HELLBENDER_REST=2,6` sets both in seconds instead, for tests and measurements.
+    pub fn limits(self) -> Limits {
+        let custom = std::env::var("HELLBENDER_REST").ok().and_then(|text| {
+            let (sleep, release) = text.split_once(',')?;
+            let seconds = |text: &str| text.trim().parse().ok().map(Duration::from_secs);
+            Some(Limits { sleep: seconds(sleep)?, release: seconds(release)? })
+        });
+        custom.unwrap_or_else(|| {
+            let sleep = match self.sleep {
+                0 => Duration::MAX,
+                minutes => Duration::from_secs(u64::from(minutes) * 60),
+            };
+            Limits { sleep, release: sleep.saturating_mul(6) }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn choices_survive_a_restart_and_damage_means_the_defaults() {
+        let file = std::env::temp_dir().join(format!("hellbender-settings-{}.json", std::process::id()));
+        assert_eq!(Settings::load(&file), Settings::default());
+        let chosen = Settings { search: Search::DuckDuckGo, theme: Theme::Dark, sleep: 0 };
+        chosen.save(&file).unwrap();
+        assert_eq!(Settings::load(&file), chosen);
+        fs::write(&file, r#"{"theme":"light"}"#).unwrap();
+        assert_eq!(Settings::load(&file), Settings { theme: Theme::Light, ..Settings::default() });
+        fs::write(&file, "damaged").unwrap();
+        assert_eq!(Settings::load(&file), Settings::default());
+        fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn zero_minutes_means_never() {
+        let limits = |sleep| Settings { sleep, ..Settings::default() }.limits();
+        assert_eq!(limits(5).release, Duration::from_secs(30 * 60));
+        assert_eq!((limits(0).sleep, limits(0).release), (Duration::MAX, Duration::MAX));
+    }
+}

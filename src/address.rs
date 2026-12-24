@@ -4,9 +4,11 @@ use std::{net::Ipv4Addr, path::Path};
 
 use url::{Host, Url};
 
+use crate::settings::Search;
+
 /// Returns the URL to load, or `None` for blank input. Anything that does not
 /// look like an address, including `javascript:`, becomes a web search.
-pub fn resolve(input: &str) -> Option<String> {
+pub fn resolve(input: &str, engine: Search) -> Option<String> {
     let input = input.trim();
     if input.is_empty() {
         return None;
@@ -18,7 +20,7 @@ pub fn resolve(input: &str) -> Option<String> {
     {
         return Some(url.into());
     }
-    Some(as_address(input).unwrap_or_else(|| search(input)))
+    Some(as_address(input).unwrap_or_else(|| search(input, engine)))
 }
 
 fn as_address(input: &str) -> Option<String> {
@@ -52,8 +54,8 @@ fn as_address(input: &str) -> Option<String> {
     Some(url.into())
 }
 
-fn search(query: &str) -> String {
-    let mut url = Url::parse("https://www.google.com/search").expect("constant URL is valid");
+fn search(query: &str, engine: Search) -> String {
+    let mut url = Url::parse(engine.page()).expect("constant URL is valid");
     url.query_pairs_mut().append_pair("q", query);
     url.into()
 }
@@ -64,7 +66,7 @@ mod tests {
 
     #[track_caller]
     fn check(input: &str, expected: &str) {
-        assert_eq!(resolve(input).as_deref(), Some(expected), "input: {input}");
+        assert_eq!(resolve(input, Search::Google).as_deref(), Some(expected), "input: {input}");
     }
 
     #[test]
@@ -86,7 +88,7 @@ mod tests {
     fn local_files_open_but_network_paths_do_not() {
         check(r"C:\My pages\á.html", "file:///C:/My%20pages/%C3%A1.html");
         for path in [r"\\server\share\a.html", "//server/share", r"\\?\UNC\server\a", "file.html/../.."] {
-            assert!(!resolve(path).unwrap().starts_with("file:"), "{path}");
+            assert!(!resolve(path, Search::Google).unwrap().starts_with("file:"), "{path}");
         }
     }
 
@@ -101,7 +103,18 @@ mod tests {
     }
 
     #[test]
+    fn every_engine_gets_the_query() {
+        for (engine, start) in [
+            (Search::DuckDuckGo, "https://duckduckgo.com/?q="),
+            (Search::Bing, "https://www.bing.com/search?q="),
+            (Search::Brave, "https://search.brave.com/search?q="),
+        ] {
+            assert_eq!(resolve("a b", engine), Some(format!("{start}a+b")));
+        }
+    }
+
+    #[test]
     fn blank_input_does_nothing() {
-        assert_eq!(resolve("  "), None);
+        assert_eq!(resolve("  ", Search::Google), None);
     }
 }

@@ -8,13 +8,14 @@ Könnyű böngésző Windowsra. A keret Rustban készült, az oldalakat a Window
 
 ## Mit tud
 
-- **Alvó fülek:** a háttérben lévő fül 5 perc után elalszik, 30 perc után elengedi a memóriát, és kattintásra újratölt. Nem alszik el, amiben hang szól vagy letöltés fut, és megmarad, amibe szöveget írtál.
+- **Alvó fülek:** a háttérben lévő fül 5 perc után elalszik (állítható), 30 perc után elengedi a memóriát, és kattintásra újratölt. Nem alszik el, amiben hang szól vagy letöltés fut, és megmarad, amibe szöveget írtál.
 - **Reklámszűrés:** a Brave szűrőmotorja az EasyList, az EasyPrivacy és a hufilter listával. A 🛡 gomb oldalanként kikapcsolja.
 - **Könyvjelzők és előzmények:** keresés a címsorból. A Chrome könyvjelzői egy gombbal átvehetők. Az előzmény 90 napig marad meg.
 - **Privát ablak:** nem ment előzményt, a sütiket és a belépéseket bezáráskor elfelejti. A reklámszűrés ott is működik.
 - **Lapok visszaállítása** újraindítás vagy összeomlás után.
 - **Jelszavak:** mentés és kitöltés kattintásra, import és export a Chrome, az Edge és a Firefox CSV-formátumában.
 - **Alapértelmezett böngésző** lehet: a címsor listájának alján vehető fel a Windows böngészőlistájára. Visszavonás: `hellbender.exe --unregister`.
+- **Beállítások:** a ⚙ gombbal kereső (Google, DuckDuckGo, Bing, Brave), világos vagy sötét téma és altatási idő választható.
 - **Felugró ablakok tiltása:** új ablak csak kattintásra nyílik.
 
 | Billentyű | |
@@ -68,7 +69,7 @@ cargo build
 node tests/smoke.mjs
 ```
 
-A `tests` mappa többi próbája (`sleep`, `history`, `hostile`, `import`, `private`, `links`, `install`) ugyanígy indítható. A valódi böngészőt vezérlik, átmeneti profillal, és Node.js 22 vagy újabb kell hozzájuk.
+A `tests` mappa többi próbája (`sleep`, `history`, `hostile`, `import`, `private`, `links`, `install`, `settings`) ugyanígy indítható. A valódi böngészőt vezérlik, átmeneti profillal, és Node.js 22 vagy újabb kell hozzájuk.
 
 ## Hol vannak az adataid
 
