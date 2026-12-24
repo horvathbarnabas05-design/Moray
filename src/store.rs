@@ -58,7 +58,7 @@ impl Store {
 
     /// The title usually arrives later, through [`Store::set_title`].
     pub fn visit(&self, url: &str) -> Result<()> {
-        if !url.starts_with("http://") && !url.starts_with("https://") {
+        if !is_web(url) {
             return Ok(());
         }
         self.0.execute(
@@ -84,20 +84,37 @@ impl Store {
         Ok(())
     }
 
+    /// Adds (address, title) pairs and returns how many were not bookmarks before.
+    pub fn add_bookmarks(&mut self, pages: &[(String, String)]) -> Result<usize> {
+        let change = self.0.transaction()?;
+        let mut added = 0;
+        for (url, title) in pages {
+            added += change.execute(
+                "INSERT INTO page (url, title, text, bookmark) VALUES (?1, ?2, ?3, 1)
+                 ON CONFLICT (url) DO UPDATE SET bookmark = 1 WHERE NOT bookmark",
+                [url, title, &searchable(title, url)],
+            )?;
+        }
+        change.commit()?;
+        Ok(added)
+    }
+
     pub fn is_bookmarked(&self, url: &str) -> Result<bool> {
         let found = self.0.query_row("SELECT bookmark FROM page WHERE url = ?1", [url], |row| row.get(0));
         Ok(found.optional()?.unwrap_or(false))
     }
 
     /// Pages that contain every word of `query`: bookmarks first, then the most
-    /// visited ones, or the latest ones when there is no query.
+    /// visited ones. Without a query: bookmarks in use, the latest pages, and last
+    /// the bookmarks never opened here, so that an import does not bury the rest.
     pub fn find(&self, query: &str) -> Result<Vec<Page>> {
         let query = query.to_lowercase();
         let words: Vec<&str> = query.split_whitespace().collect();
-        let visits = if words.is_empty() { "" } else { "visits DESC," };
+        let order =
+            if words.is_empty() { "(bookmark AND visits > 0) DESC" } else { "bookmark DESC, visits DESC" };
         let sql = format!(
             "SELECT url, title, bookmark FROM page WHERE (bookmark OR visits > 0) {}
-             ORDER BY bookmark DESC, {visits} last DESC LIMIT 50",
+             ORDER BY {order}, last DESC, title LIMIT 200",
             "AND instr(text, ?) ".repeat(words.len()),
         );
         let mut statement = self.0.prepare(&sql)?;
@@ -137,6 +154,10 @@ impl Store {
         }
         change.commit()
     }
+}
+
+pub fn is_web(url: &str) -> bool {
+    url.starts_with("http://") || url.starts_with("https://")
 }
 
 fn searchable(title: &str, url: &str) -> String {
@@ -181,6 +202,19 @@ mod tests {
 
         store.toggle_bookmark("https://saved.hu/", "Saved").unwrap();
         assert_eq!(urls(&store, ""), [""; 0]);
+    }
+
+    #[test]
+    fn imported_bookmarks_are_added_once_and_do_not_bury_the_history() {
+        let mut store = Store::in_memory().unwrap();
+        store.visit("https://seen.hu/").unwrap();
+        store.visit("https://both.hu/").unwrap();
+        let pages =
+            ["https://new.hu/", "https://both.hu/", "https://new.hu/"].map(|url| (url.into(), "T".into()));
+        assert_eq!(store.add_bookmarks(&pages).unwrap(), 2);
+        assert_eq!(store.add_bookmarks(&pages).unwrap(), 0);
+        assert_eq!(urls(&store, ""), ["https://both.hu/", "https://seen.hu/", "https://new.hu/"]);
+        assert_eq!(urls(&store, "t new"), ["https://new.hu/"]);
     }
 
     #[test]

@@ -171,10 +171,11 @@
   }
   window.suggest = pages => {
     if (query === null) pages = [] // closed before the answer came
+    const open = pages.length > 0 || query === ''
     chosen = -1
     address.removeAttribute('aria-activedescendant')
-    address.setAttribute('aria-expanded', pages.length > 0)
-    found.hidden = !pages.length
+    address.setAttribute('aria-expanded', open)
+    found.hidden = !open
     const part = (tag, className, text) => Object.assign(document.createElement(tag), { className, textContent: text })
     const rows = pages.map((page, index) => {
       const row = document.createElement('div')
@@ -190,11 +191,11 @@
         part('span', 'where', page.title ? page.url : ''), remove)
       return row
     })
-    if (rows.length) {
+    if (open) {
       const last = document.createElement('div')
-      const clear = part('button', 'clear', 'Összes előzmény törlése…')
-      clear.tabIndex = -1
-      last.append(clear)
+      last.append(part('button', 'import_bookmarks', 'Könyvjelzők átvétele a Chrome-ból…'),
+        part('button', 'clear_history', 'Összes előzmény törlése…'))
+      for (const button of last.children) button.tabIndex = -1
       rows.push(last)
     }
     found.replaceChildren(...rows)
@@ -202,7 +203,8 @@
   }
   found.onmousedown = event => event.preventDefault() // keep the focus in the address bar
   found.onclick = event => {
-    if (event.target.className === 'clear') { closeList(); return send('clear_history') }
+    const command = event.target.className
+    if (command === 'import_bookmarks' || command === 'clear_history') { closeList(); return send(command) }
     const url = event.target.closest('[role=option]')?.dataset.url
     if (!url) return
     if (event.target.className === 'remove') return send('forget', { url, text: query })

@@ -8,6 +8,7 @@
 
 mod address;
 mod block;
+mod chrome;
 mod passwords;
 mod store;
 mod tabs;
@@ -65,8 +66,8 @@ use windows::{
         },
         Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT, VK_TAB},
         WindowsAndMessaging::{
-            HWND_TOP, IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONWARNING, MB_YESNO, MessageBoxW,
-            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
+            HWND_TOP, IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONWARNING, MB_YESNO,
+            MessageBoxW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
         },
     },
     core::{BOOL, HSTRING, Interface, PWSTR, w},
@@ -80,7 +81,7 @@ use wry::{
 /// Height of the tab strip plus address bar; `ui/index.html` fills it.
 const UI_HEIGHT: f64 = 84.0;
 const PASSWORD_BAR_HEIGHT: f64 = 44.0;
-/// One line of the list under the address bar; its last line clears the history.
+/// One line of the list under the address bar; its last line holds commands.
 const ROW_HEIGHT: f64 = 34.0;
 const MAX_ROWS: usize = 9;
 const BLANK: &str = "about:blank";
@@ -145,6 +146,7 @@ enum UiCommand {
         text: String,
     },
     ClearHistory,
+    ImportBookmarks,
 }
 
 #[derive(Debug, Deserialize)]
@@ -437,6 +439,12 @@ impl Browser {
                 self.store.forget(&url)?;
                 self.suggest(&text)?;
             }
+            UserEvent::Ui(UiCommand::ImportBookmarks) => {
+                let failed = |error| Some(format!("Nem tudtam átvenni a Chrome könyvjelzőit.\n\n{error}"));
+                if let Some(text) = self.import_bookmarks().unwrap_or_else(failed) {
+                    self.inform(&text);
+                }
+            }
             UserEvent::Ui(UiCommand::ClearHistory) => {
                 let question =
                     "Törlöd az összes előzményt?\n\nA könyvjelzők és a bejelentkezéseid megmaradnak.";
@@ -502,9 +510,30 @@ impl Browser {
 
     fn suggest(&mut self, text: &str) -> Result<()> {
         let pages = self.store.find(text)?;
-        self.rows = if pages.is_empty() { 0 } else { (pages.len() + 1).min(MAX_ROWS) };
+        // `ui/index.html` shows its last line, the commands, by the same rule.
+        let any = !pages.is_empty() || text.is_empty();
+        self.rows = if any { (pages.len() + 1).min(MAX_ROWS) } else { 0 };
         self.ui.evaluate_script(&format!("window.suggest?.({})", serde_json::to_string(&pages)?))?;
         self.layout()
+    }
+
+    /// Returns what to tell the user, or `None` if they changed their mind.
+    fn import_bookmarks(&mut self) -> Result<Option<String>> {
+        let base = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?;
+        let pages = chrome::bookmarks(&PathBuf::from(base).join("Google/Chrome/User Data"))?;
+        if pages.is_empty() {
+            return Ok(Some("Nem találtam könyvjelzőt a Chrome-ban.".into()));
+        }
+        let question = format!(
+            "{} könyvjelzőt találtam a Chrome-ban. Átveszed őket?\n\n\
+             A mappák nem jönnek át. A Chrome-ban semmi nem változik.",
+            pages.len()
+        );
+        if !self.confirm(&question) {
+            return Ok(None);
+        }
+        let added = self.store.add_bookmarks(&pages)?;
+        Ok(Some(format!("{added} új könyvjelző. A címsorba gépelve keresheted őket.")))
     }
 
     fn close_tab(&mut self, id: TabId) -> Result<()> {
@@ -609,6 +638,11 @@ impl Browser {
         let style = MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2;
         // SAFETY: both strings are null-terminated and the window is alive.
         unsafe { MessageBoxW(Some(self.hwnd()), &HSTRING::from(text), w!("Hellbender"), style) == IDYES }
+    }
+
+    fn inform(&self, text: &str) {
+        // SAFETY: both strings are null-terminated and the window is alive.
+        unsafe { MessageBoxW(Some(self.hwnd()), &HSTRING::from(text), w!("Hellbender"), MB_ICONINFORMATION) };
     }
 
     /// Windows' own file dialog; `None` when the user cancels.
