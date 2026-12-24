@@ -63,7 +63,7 @@ export const choose = (pid, nth) => new Promise((done, fail) => execFile('powers
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   }
 '@
-  for ($i = 0; $i -lt 100; $i++) {
+  for ($i = 0; $i -lt 40; $i++) {
     $h = [IntPtr]::Zero
     while (($h = [M]::FindWindowEx([IntPtr]::Zero, $h, '#32768', [NullString]::Value)) -ne [IntPtr]::Zero) {
       $owner = 0; [void][M]::GetWindowThreadProcessId($h, [ref]$owner)

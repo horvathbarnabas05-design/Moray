@@ -84,8 +84,8 @@ use windows::{
             ASFW_ANY, AllowSetForegroundWindow, AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos,
             HWND_TOP, IDRETRY, IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION,
             MB_ICONWARNING, MB_RETRYCANCEL, MB_YESNO, MESSAGEBOX_RESULT, MESSAGEBOX_STYLE, MF_SEPARATOR,
-            MF_STRING, MessageBoxW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, TPM_NONOTIFY,
-            TPM_RETURNCMD, TrackPopupMenu,
+            MF_STRING, MessageBoxW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow,
+            SetWindowPos, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu,
         },
     },
     core::{BOOL, HSTRING, Interface, PWSTR, w},
@@ -831,6 +831,8 @@ impl Browser {
             AppendMenuW(menu, MF_STRING, CLOSE, w!("Lap &bezárása"))?;
             let mut at = POINT::default();
             GetCursorPos(&mut at)?;
+            // Windows only keeps a menu open for the window in front.
+            let _ = SetForegroundWindow(self.hwnd());
             let chosen =
                 TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, at.x, at.y, None, self.hwnd(), None);
             DestroyMenu(menu)?;

@@ -48,9 +48,13 @@ try {
   await until('moved to the end', async () => (await titles()) === 'a,b,bare')
   step('dragging changes the order')
 
+  // Windows closes a menu when another window comes to the front, as other tests' windows do.
   const menu = async (name, nth) => {
-    await ui.run(`${box(name)}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); 1`)
-    await choose(browser.pid, nth)
+    for (let tries = 1; ; tries++) {
+      await ui.run(`${box(name)}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); 1`)
+      try { return await choose(browser.pid, nth) } catch (error) { if (tries === 3) throw error }
+      console.log('   the menu was closed, opening it again')
+    }
   }
   await menu('b', 1)
   await until('pinned', async () => (await titles()) === 'b,a,bare' && (await ui.run(`${box('b')}.classList.contains('pinned')`)))
