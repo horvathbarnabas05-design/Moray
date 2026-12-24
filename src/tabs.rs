@@ -57,6 +57,8 @@ pub struct Tab {
     pub playing: bool,
     pub muted: bool,
     /// When its current page began.
+    /// What the site calls its colour, or shows at its top; `None` if that is grey.
+    pub colour: Option<[u8; 3]>,
     pub arrived: Option<Instant>,
 }
 
@@ -106,6 +108,7 @@ impl Tabs {
                 group: self.group.clone(),
                 playing: false,
                 muted: false,
+                colour: None,
                 arrived: None,
             },
         );

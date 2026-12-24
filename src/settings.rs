@@ -47,11 +47,13 @@ pub struct Settings {
     pub sleep: u32,
     /// Other sites' cookies are kept away; see `cookies.rs`.
     pub block_cookies: bool,
+    /// The bar takes the colour of the site.
+    pub tint: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { search: Search::default(), theme: Theme::default(), sleep: 5, block_cookies: true }
+        Self { search: Search::default(), theme: Theme::default(), sleep: 5, block_cookies: true, tint: true }
     }
 }
 
@@ -93,8 +95,13 @@ mod tests {
     fn choices_survive_a_restart_and_damage_means_the_defaults() {
         let file = std::env::temp_dir().join(format!("hellbender-settings-{}.json", std::process::id()));
         assert_eq!(Settings::load(&file), Settings::default());
-        let chosen =
-            Settings { search: Search::DuckDuckGo, theme: Theme::Dark, sleep: 0, block_cookies: false };
+        let chosen = Settings {
+            search: Search::DuckDuckGo,
+            theme: Theme::Dark,
+            sleep: 0,
+            block_cookies: false,
+            tint: false,
+        };
         chosen.save(&file).unwrap();
         assert_eq!(Settings::load(&file), chosen);
         fs::write(&file, r#"{"theme":"light"}"#).unwrap();

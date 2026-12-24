@@ -329,6 +329,8 @@ struct UiState<'a> {
     active: Option<TabId>,
     group: &'a str,
     url: String,
+    /// Of the site, if the bar is to take it.
+    colour: Option<[u8; 3]>,
     can_back: bool,
     can_forward: bool,
     passwords: Option<PasswordBar<'a>>,
@@ -822,6 +824,13 @@ impl Browser {
                     self.apply_hidden(&page)?;
                 }
             }
+            UserEvent::PageNames(id, _, text) if !text.starts_with("[[") => {
+                if let (Some(tab), Ok(colour)) =
+                    (self.tabs.get_mut(id), serde_json::from_str::<Vec<u8>>(&text))
+                {
+                    tab.colour = colour.try_into().ok().filter(is_colourful);
+                }
+            }
             UserEvent::PageNames(id, _, names) => {
                 // A page can send anything here, but the answer is only ever CSS for that page.
                 if let (Some(view), Ok((classes, ids))) =
@@ -860,7 +869,11 @@ impl Browser {
             UserEvent::Ui(UiCommand::TabMenu { id }) => self.tab_menu(id)?,
             UserEvent::SourceChanged(id, new_page) => {
                 if let (Some(view), Some(tab)) = (self.views.get(&id), self.tabs.get_mut(id)) {
-                    tab.url = view.url()?;
+                    let url = view.url()?;
+                    if block::host(&url) != block::host(&tab.url) {
+                        tab.colour = None; // the next page of the same site most likely has the same
+                    }
+                    tab.url = url;
                     if new_page {
                         tab.arrived = Some(Instant::now());
                     }
@@ -1692,6 +1705,12 @@ impl Browser {
                 .collect(),
             active: self.tabs.active().map(|tab| tab.id),
             group: self.tabs.group(),
+            // A private window always looks like one.
+            colour: self
+                .tabs
+                .active()
+                .filter(|_| self.settings.tint && !self.private && !self.start && !self.overview)
+                .and_then(|tab| tab.colour),
             url: if url == BLANK { String::new() } else { url },
             can_back: view.map(WebView::can_go_back).transpose()?.unwrap_or(false),
             can_forward: view.map(WebView::can_go_forward).transpose()?.unwrap_or(false),
@@ -1781,6 +1800,12 @@ impl Browser {
         }
         Ok(())
     }
+}
+
+/// Next to grey pages our own colours look better.
+fn is_colourful(colour: &[u8; 3]) -> bool {
+    let [red, green, blue] = *colour;
+    red.max(green).max(blue) - red.min(green).min(blue) >= 24
 }
 
 /// The filter and the usual ending in a file dialog.

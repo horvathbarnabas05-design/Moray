@@ -102,7 +102,7 @@
   .short:not(:focus) + #site { display: block }
   #bar #reload { width: 30px; height: 28px; margin-right: 1px }
   #reload svg { width: 16px; height: 16px }
-  #insecure { flex: none; margin-left: 4px; padding: 0 8px; border-radius: 6px; background: #b3261e; color: #fff; font-size: 12px; line-height: 24px; white-space: nowrap }
+  #insecure { flex: none; margin-left: 4px; padding: 0 8px; border-radius: 6px; background: #b3261e; color: #fff; box-shadow: 0 0 0 1px #fff; font-size: 12px; line-height: 24px; white-space: nowrap }
   #insecure[hidden] { display: none }
   #address::placeholder { color: var(--dim) }
   #star[aria-pressed=true] { color: var(--accent) }
@@ -281,6 +281,11 @@
     <option value="auto">Mint a Windowsban</option>
     <option value="light">Világos</option>
     <option value="dark">Sötét</option>
+  </select>
+  <label for="tint">Sáv színe</label>
+  <select id="tint" title="Fehér, szürke és fekete oldalaknál mindig a saját színe marad">
+    <option value="true">a webhelyé</option>
+    <option value="false">mindig a sajátja</option>
   </select>
   <label for="sleep">Háttérlapok altatása</label>
   <select id="sleep" title="Az alvó lap hatszor ennyi idő után a memóriát is elengedi">
@@ -473,7 +478,28 @@
     address.title = site && url
   }
 
+  // The bar in the colour of the site. Whatever that is, the text on it stays readable.
+  const NAMES = ['--face', '--text', '--river', '--on-river', '--dim', '--deep', '--edge', '--field', '--accent', '--mark']
+  const paint = colour => {
+    const { style } = document.documentElement
+    for (const name of NAMES) style.removeProperty(name)
+    style.colorScheme = ''
+    if (!colour) return
+    const [red, green, blue] = colour.map(part => part / 255).map(part => part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4)
+    const light = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+    const face = `rgb(${colour})`, [text, other] = light > 0.179 ? ['#000', '#fff'] : ['#fff', '#000']
+    const mix = (one, share, two) => `color-mix(in srgb, ${one} ${share}%, ${two})`
+    // The strip differs from the open tab, away from its text unless that end is near.
+    const river = light > 0.4 || light < 0.03 ? mix(face, 84, text) : mix(face, 62, other)
+    style.colorScheme = text === '#000' ? 'light' : 'dark'
+    const values = [face, text, river, text, mix(text, 85, face), mix(text, 80, river), mix(text, 60, face), mix(face, 78, other), text, text]
+    NAMES.forEach((name, index) => style.setProperty(name, values[index]))
+  }
+  let painted = 'null'
+
   window.render = state => {
+    if (JSON.stringify(state.colour) !== painted) paint(state.colour)
+    painted = JSON.stringify(state.colour)
     document.documentElement.classList.toggle('private', state.private)
     $('private').hidden = !state.private
     document.documentElement.classList.toggle('maximised', state.maximised)
@@ -772,7 +798,7 @@
     send('menu', { right, bottom })
   }
   $('settings').onchange = () =>
-    send('settings', { search: $('search').value, theme: $('theme').value, sleep: Number($('sleep').value), block_cookies: $('block_cookies').value === 'true' })
+    send('settings', { search: $('search').value, theme: $('theme').value, sleep: Number($('sleep').value), block_cookies: $('block_cookies').value === 'true', tint: $('tint').value === 'true' })
 
   $('star').onclick = () => send('toggle_bookmark')
   $('shield').onclick = () => send('toggle_blocking')
