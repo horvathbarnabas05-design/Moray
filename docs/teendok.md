@@ -46,7 +46,7 @@ Safari-szerű kinézet és működés (a motor marad WebView2):
 30. ~~Kép a képben~~ ✔ (más webhelyről beágyazott videónál nem működik, ott a lejátszó saját gombja kell)
 31. ~~Képernyőkép az egész oldalról~~ ✔ (legfeljebb 16 384 képpont magas; az alját hosszabb oldalnál jelzi, hogy lemaradt)
 32. ~~Oldalhoz színeződő sáv~~ ✔ (szürke oldalnál és privát ablakban a saját színe marad)
-33. Adatvédelmi jelentés
+33. ~~Adatvédelmi jelentés a pajzsnál és a kezdőlapon~~ ✔ (csak azt jegyzi meg, kinek ment volna a kérés, azt nem, hogy melyik oldalról)
 34. Testreszabható kezdőlap
 35. Webhely alkalmazásként
 

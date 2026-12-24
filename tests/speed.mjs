@@ -123,7 +123,7 @@ const parts = {
         console.log(`  our own processor time: ${((after - before) / 15).toFixed(1)} ms per 300 requests`)
       }
       await measure('filtered')
-      await browser.ui.run(`$('shield').click()`)
+      await browser.ui.run(`send('toggle_blocking')`)
       await until('filter off', () => tab.run(`fetch('/speed-test-ad?').then(r => r.status === 200)`))
       await measure('shield off')
     } finally { await browser.stop(true) }

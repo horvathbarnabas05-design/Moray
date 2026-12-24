@@ -16,6 +16,7 @@ mod install;
 mod instance;
 mod memory;
 mod passwords;
+mod report;
 mod settings;
 mod sites;
 mod store;
@@ -38,6 +39,7 @@ use base64::{Engine as _, prelude::BASE64_STANDARD};
 use block::Blocker;
 use hide::Hidden;
 use passwords::Login;
+use report::{Report, Summary};
 
 use serde::{Deserialize, Serialize};
 use settings::{Settings, Theme};
@@ -112,8 +114,11 @@ const ROW_HEIGHT: f64 = 34.0;
 const MAX_ROWS: usize = 9;
 /// Tabs in the memory list before it scrolls; one more line shows the sum.
 const MEMORY_ROWS: usize = 8;
+/// Companies in the list of the shield before it scrolls.
+const SHIELD_ROWS: usize = 6;
 /// Bookmarks, and as many recent pages, on the start page.
 const START_ROWS: usize = 8;
+const START_REPORT_ROWS: usize = 5;
 /// Bytes of a site's icon, and of the picture of a page before the overview makes it small.
 const MAX_ICON: usize = 64 * 1024;
 const MAX_SHOT: usize = 16 * 1024 * 1024;
@@ -217,6 +222,10 @@ enum UiCommand {
         answer: OfferAnswer,
     },
     ToggleBlocking,
+    /// What was stopped on this page.
+    ToggleShield,
+    /// That list is open and wants fresh numbers.
+    RefreshShield,
     ToggleBookmark,
     Find,
     /// Show the pages that match what is in the address bar.
@@ -283,6 +292,7 @@ enum ExtraBar {
     Memory,
     Hiding,
     Offer,
+    Shield,
 }
 
 #[derive(Debug, Deserialize)]
@@ -337,6 +347,7 @@ struct UiState<'a> {
     offer: Option<UiOffer<'a>>,
     settings: Option<Settings>,
     memory: bool,
+    shield: Option<Summary>,
     hiding: Option<HidingBar>,
     update: Option<&'a str>,
     start: Option<StartPage>,
@@ -353,6 +364,7 @@ struct StartPage {
     bookmarks: Vec<Page>,
     later: Vec<Page>,
     recent: Vec<Page>,
+    report: Summary,
 }
 
 #[derive(Serialize)]
@@ -423,6 +435,7 @@ struct Browser {
     /// What to remove from each view when the user switches blocking on or off.
     youtube_scripts: Rc<RefCell<HashMap<TabId, String>>>,
     blocker: Rc<Blocker>,
+    report: Rc<RefCell<Report>>,
     hidden: Hidden,
     /// The tab where `picker.js` waits for a click.
     picking: Option<TabId>,
@@ -522,6 +535,7 @@ impl Browser {
             downloads: Downloads::default(),
             youtube_scripts: Rc::default(),
             blocker,
+            report: Rc::default(),
             hidden,
             picking: None,
             update: None,
@@ -660,7 +674,7 @@ impl Browser {
         }
         attach_new_windows(&view, &self.proxy)?;
         attach_downloads(&view, id, self.downloads.clone())?;
-        attach_blocker(&view, self.blocker.clone(), main_url)?;
+        attach_blocker(&view, id, self.blocker.clone(), self.report.clone(), main_url)?;
         self.youtube_scripts.borrow_mut().remove(&id); // of an earlier view of this tab
         self.set_youtube_script(id, &view)?;
         self.apply_zoom(&view, url)?;
@@ -848,6 +862,8 @@ impl Browser {
                     view.reload()?;
                 }
             }
+            UserEvent::Ui(UiCommand::ToggleShield) => self.toggle_bar(ExtraBar::Shield)?,
+            UserEvent::Ui(UiCommand::RefreshShield) => self.layout()?,
             UserEvent::Ui(UiCommand::Ready) => {
                 for tab in self.tabs.iter() {
                     self.send_icon(tab)?;
@@ -961,6 +977,7 @@ impl Browser {
             UserEvent::Ui(UiCommand::ClearHistory) => {
                 let question = "Törlöd az összes előzményt?\n\nA könyvjelzők, az olvasólista és a bejelentkezéseid megmaradnak.";
                 if self.confirm(question) {
+                    self.report.borrow_mut().take_unsaved();
                     self.store.clear_history()?;
                     self.closed.clear();
                 }
@@ -1298,6 +1315,7 @@ impl Browser {
             {
                 self.closed.push(tab.url.clone());
             }
+            self.report.borrow_mut().new_page(id);
             self.tabs.close(id);
         }
         self.sync()?; // show the neighbour before the old page disappears
@@ -1541,6 +1559,7 @@ impl Browser {
 
     /// Runs now and then: puts background tabs to sleep, later releases them.
     fn rest_tabs(&mut self) -> Result<()> {
+        self.save_report();
         let now = Instant::now();
         let limits = self.settings.limits();
         let steps: Vec<_> = self.tabs.iter().map(|tab| (tab.id, tab.next_step(now, limits))).collect();
@@ -1650,6 +1669,9 @@ impl Browser {
                 old.hidden_since = Some(Instant::now());
             }
             self.shown = active;
+            if self.extra_bar == Some(ExtraBar::Shield) {
+                self.layout()?; // this page has a list of its own
+            }
         }
         let start = self.tabs.active().is_some_and(|tab| tab.url == BLANK);
         if start != self.start {
@@ -1681,6 +1703,7 @@ impl Browser {
             }),
             settings: (self.extra_bar == Some(ExtraBar::Settings)).then_some(self.settings),
             memory: self.extra_bar == Some(ExtraBar::Memory),
+            shield: (self.extra_bar == Some(ExtraBar::Shield)).then(|| self.stopped_here()),
             hiding: (self.extra_bar == Some(ExtraBar::Hiding))
                 .then(|| HidingBar { count: self.hidden.count(&url), picking: self.picking.is_some() }),
             update: self.update.as_deref(),
@@ -1725,7 +1748,22 @@ impl Browser {
             self.store.find("")?.into_iter().partition(|page| page.bookmark);
         bookmarks.truncate(START_ROWS);
         recent.truncate(START_ROWS);
-        Ok(StartPage { bookmarks, later: self.store.later()?, recent })
+        self.save_report();
+        let mut report = report::summary(&self.store.blocked()?);
+        report.owners.truncate(START_REPORT_ROWS);
+        Ok(StartPage { bookmarks, later: self.store.later()?, recent, report })
+    }
+
+    fn stopped_here(&self) -> Summary {
+        self.tabs.active().map(|tab| self.report.borrow().page(tab.id)).unwrap_or_default()
+    }
+
+    /// A private window forgets its numbers.
+    fn save_report(&self) {
+        let counts = self.report.borrow_mut().take_unsaved();
+        if !self.private && !counts.is_empty() {
+            log(self.store.add_blocked(&counts));
+        }
     }
 
     fn layout(&self) -> Result<()> {
@@ -1770,6 +1808,9 @@ impl Browser {
         let extra = match self.extra_bar {
             None => 0.0,
             Some(ExtraBar::Memory) => (self.tabs.iter().count().min(MEMORY_ROWS) + 1) as f64 * ROW_HEIGHT,
+            Some(ExtraBar::Shield) => {
+                (self.stopped_here().owners.len().min(SHIELD_ROWS) + 1) as f64 * ROW_HEIGHT
+            }
             Some(_) => EXTRA_BAR_HEIGHT,
         };
         self.scaled(UI_HEIGHT + extra)
@@ -2174,7 +2215,13 @@ fn set_hidden(view: &WebView, css: &str) -> Result<()> {
 }
 
 /// Answers every request of the page; `main_url` is where the tab itself is going.
-fn attach_blocker(view: &WebView, blocker: Rc<Blocker>, main_url: Rc<RefCell<String>>) -> Result<()> {
+fn attach_blocker(
+    view: &WebView,
+    id: TabId,
+    blocker: Rc<Blocker>,
+    report: Rc<RefCell<Report>>,
+    main_url: Rc<RefCell<String>>,
+) -> Result<()> {
     let (webview, environment) = (view.webview(), view.environment());
     let handler = WebResourceRequestedEventHandler::create(Box::new(move |sender, args| {
         let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
@@ -2191,6 +2238,7 @@ fn attach_blocker(view: &WebView, blocker: Rc<Blocker>, main_url: Rc<RefCell<Str
             COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT => {
                 if main_url.borrow().split('#').next() == url.split('#').next() {
                     // The user is going there: never block it.
+                    report.borrow_mut().new_page(id);
                     if blocker.is_on(&url)
                         && let Some(clean) = address::without_tracking(&url)
                     {
@@ -2223,6 +2271,7 @@ fn attach_blocker(view: &WebView, blocker: Rc<Blocker>, main_url: Rc<RefCell<Str
             _ => "other",
         };
         if blocker.blocks(&url, &page, kind) {
+            report.borrow_mut().add(id, &url);
             // SAFETY: the environment is alive and the strings are static.
             unsafe {
                 let response = environment.CreateWebResourceResponse(None, 403, w!("Blocked"), w!(""))?;
@@ -2362,6 +2411,7 @@ fn run() -> Result<()> {
         match result {
             Ok(true) => {}
             Ok(false) => {
+                live.save_report();
                 browser = None; // the process exits without dropping, so close pages here
                 *flow = ControlFlow::Exit;
             }

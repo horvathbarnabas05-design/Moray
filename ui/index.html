@@ -116,21 +116,28 @@
   .extra button:hover:enabled { background: color-mix(in srgb, currentColor 14%, var(--field)) }
   .extra select { margin-right: 12px; color: inherit; font: inherit }
   #notice { flex: 1; color: var(--dim) }
-  .extra .shut, #memory .shut { flex: none; width: 32px; margin-left: auto; padding: 0; border: 0; background: none }
+  .extra .shut, #memory .shut, #stopped .shut { flex: none; width: 32px; margin-left: auto; padding: 0; border: 0; background: none }
   .shut svg { width: 12px; height: 12px }
 
   #hint { flex: 1; color: var(--dim) }
   #question { flex: 1; min-width: 160px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
-  #memory { flex: none; max-height: 306px; overflow-y: auto; background: var(--face); border-top: 1px solid color-mix(in srgb, var(--text) 12%, transparent); box-sizing: border-box }
-  #memory > div { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px }
+  #memory, #stopped { flex: none; max-height: 306px; overflow-y: auto; background: var(--face); border-top: 1px solid color-mix(in srgb, var(--text) 12%, transparent); box-sizing: border-box }
+  #memory > div, #stopped > div { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px }
   #memory .favicon { margin: 0 }
   #memory .title { flex: 0 1 420px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
-  #memory .bytes { flex: none; width: 76px; text-align: right; font-variant-numeric: tabular-nums }
+  #memory .bytes, #stopped .bytes { flex: none; width: 76px; text-align: right; font-variant-numeric: tabular-nums }
+  #memory > :first-child, #stopped > :first-child { height: 33px } /* with the line above it: one row */
+  #stopped .bytes { width: 48px }
+  #stopped > :first-child { position: sticky; top: 0; background: var(--face); font-weight: 600 }
+  #stopped .rest { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+  .report p + div { margin-top: 10px }
+  .report div { display: flex; justify-content: space-between; gap: 16px; padding: 4px 12px; font-size: 14px }
+  .report b { font-weight: 600; font-variant-numeric: tabular-nums }
   #memory .note { color: var(--dim) }
   #memory > :first-child { position: sticky; top: 0; z-index: 1; background: var(--face); font-weight: 600 }
   #memory > :first-child .note { font-weight: 400 }
-  #memory button { height: 26px; padding: 0 10px; background: var(--field); border: 1px solid var(--edge) }
-  #memory button:hover { background: color-mix(in srgb, currentColor 14%, var(--field)) }
+  #memory button, #stopped button { height: 26px; padding: 0 10px; background: var(--field); border: 1px solid var(--edge) }
+  #memory button:hover, #stopped button:hover { background: color-mix(in srgb, currentColor 14%, var(--field)) }
 
   main { flex: 1; min-height: 0; position: relative }
   #found { position: absolute; inset: 0 0 auto; z-index: 1; max-height: 306px; overflow-y: auto; background: var(--field);
@@ -261,6 +268,7 @@
   <button id="last">Utolsó visszahozása</button>
   <button id="all">Összes visszahozása</button>
 </div>
+<div id="stopped" role="region" aria-label="Védelem" hidden></div>
 <div id="memory" role="region" aria-label="Memóriahasználat" hidden></div>
 <div id="offer" class="extra" role="status" hidden>
   <span id="question"></span>
@@ -557,7 +565,8 @@
 
     const shield = $('shield')
     shield.setAttribute('aria-pressed', state.blocking)
-    shield.title = state.blocking ? 'Védelem bekapcsolva ezen az oldalon: reklámok, követők, más webhelyek sütijei' : 'Védelem kikapcsolva ezen az oldalon. Más webhelyek sütijeit a következő indítás után kapja meg.'
+    shield.title = state.blocking ? 'Védelem bekapcsolva: mit állított meg ezen az oldalon?' : 'Védelem kikapcsolva ezen az oldalon'
+    shield.setAttribute('aria-expanded', Boolean(state.shield))
     shield.setAttribute('aria-label', shield.title)
     shield.disabled = !state.url
 
@@ -602,6 +611,12 @@
       $('pick').disabled = picking || !state.url
       $('last').disabled = $('all').disabled = !count
     }
+    if ($('stopped').hidden === Boolean(state.shield)) {
+      $('stopped').hidden = !state.shield
+      clearInterval(counting)
+      if (state.shield) counting = setInterval(() => send('refresh_shield'), 2000)
+    }
+    if (state.shield) showStopped(state)
     if ($('memory').hidden === state.memory) {
       $('memory').hidden = !state.memory
       $('memory').replaceChildren()
@@ -635,7 +650,29 @@
       return [fill, ' ', remove, ' ']
     }))
   }
-  let measuring
+  let measuring, counting, counted = ''
+  const number = count => count.toLocaleString('hu')
+  const showStopped = ({ shield, blocking, url }) => {
+    const box = $('stopped'), next = JSON.stringify([shield, blocking, url])
+    if (next === counted || box.matches(':active')) return // redrawing mid-click would swallow the click
+    counted = next
+    const focused = box.contains(document.activeElement) && document.activeElement.id
+    const head = part('div', '', ''), protect = part('button', '', blocking ? 'Kikapcsolás ezen az oldalon' : 'Bekapcsolás ezen az oldalon')
+    protect.id = 'protect'
+    protect.title = blocking ? 'Ha emiatt nem működik jól az oldal. A reklámok, a követők és – a következő indítástól – más webhelyek sütijei is visszajönnek.' : 'Reklámok, követők és – a következő indítástól – más webhelyek sütijei ellen'
+    protect.disabled = !url
+    protect.onclick = () => send('toggle_blocking')
+    head.append(part('span', 'rest', !blocking ? 'A védelem ki van kapcsolva ezen az oldalon.'
+      : shield.total ? `${number(shield.total)} reklám- és követőkérés megállítva ezen az oldalon` : 'Ezen az oldalon eddig nem volt mit megállítani.'),
+      protect, shut('toggle_shield'))
+    box.replaceChildren(head, ...shield.owners.map(([name, count]) => {
+      const row = part('div', '', '')
+      row.append(part('span', 'bytes', number(count)), part('span', '', name))
+      return row
+    }))
+    if (focused) $(focused)?.focus()
+    if (box.getBoundingClientRect().bottom > innerHeight) send('refresh_shield') // asks for room
+  }
   const size = bytes => (bytes / 1048576).toLocaleString('hu', { maximumFractionDigits: 0 }) + ' MB'
   window.showMemory = (tabs, all) => {
     const box = $('memory')
@@ -681,7 +718,18 @@
       return box
     }
     const text = (name, words) => { const box = list(name, []); box.append(part('p', '', words)); return box }
-    const { bookmarks, later, recent } = state.start
+    const { bookmarks, later, recent, report } = state.start
+    const privacy = () => {
+      const box = text('Adatvédelem', report.total ? `A pajzs az elmúlt 30 napban ${number(report.total)} reklám- és követőkérést állított meg.${report.owners.length > 1 ? ' A legtöbbet tőlük:' : ''}`
+        : 'Itt látod majd, hány reklámot és követőt állított meg a pajzs.')
+      box.lastChild.after(...report.owners.map(([name, count]) => {
+        const row = part('div', '', '')
+        row.append(part('span', '', name), part('b', '', number(count)))
+        return row
+      }))
+      box.className = 'report'
+      return box
+    }
     const removable = (row, page) => {
       const box = part('div', 'later', ''), remove = icon('button', 'remove', 'close')
       remove.title = 'Törlés az olvasólistáról'
@@ -694,7 +742,8 @@
       ? [text('Privát ablak', 'Amit itt megnyitsz, nem kerül az előzmények közé. A sütik és a belépések az utolsó privát ablak bezárásakor törlődnek. A letöltött fájlok, a könyvjelzők és az elmentett jelszavak megmaradnak.')]
       : [bookmarks.length ? list('Könyvjelzők', bookmarks) : text('Könyvjelzők', 'Amit a címsor melletti csillaggal megjelölsz, itt találod meg.'),
         ...later.length ? [list('Olvasólista', later, removable)] : [],
-        recent.length ? list('Legutóbbi oldalak', recent) : text('Legutóbbi oldalak', 'Kezdj el gépelni a címsorba: keres, vagy megnyitja a webcímet.')])
+        recent.length ? list('Legutóbbi oldalak', recent) : text('Legutóbbi oldalak', 'Kezdj el gépelni a címsorba: keres, vagy megnyitja a webcímet.'),
+        privacy()])
   }
   $('commands').append(...commands())
   $('commands').onclick = event => { if (event.target.className in COMMANDS) send(event.target.className) }
@@ -801,7 +850,7 @@
     send('settings', { search: $('search').value, theme: $('theme').value, sleep: Number($('sleep').value), block_cookies: $('block_cookies').value === 'true', tint: $('tint').value === 'true' })
 
   $('star').onclick = () => send('toggle_bookmark')
-  $('shield').onclick = () => send('toggle_blocking')
+  $('shield').onclick = () => send('toggle_shield')
   $('minimise').onclick = () => send('minimise')
   $('maximise').onclick = () => send('toggle_maximised')
   $('close').onclick = () => send('close_window')

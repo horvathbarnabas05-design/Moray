@@ -42,9 +42,9 @@ try {
   step('YouTube gets its data without the ads')
 
   await until('address', () => ui.run(`address.value.includes('youtube') && !$('shield').disabled`))
-  await ui.run(`$('shield').click()`)
+  await ui.run(`send('toggle_blocking')`)
   await until('untouched video', async () => (await ads()) === 'true,true')
-  await ui.run(`$('shield').click()`)
+  await ui.run(`send('toggle_blocking')`)
   await until('clean again', async () => (await ads()) === 'false,false')
   step('the shield switches this off and on')
   socket.close()

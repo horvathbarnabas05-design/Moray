@@ -5,6 +5,8 @@ use std::{path::Path, rc::Rc};
 use rusqlite::{Connection, OptionalExtension, Result, Row, params, params_from_iter};
 use serde::Serialize;
 
+use crate::report::Counts;
+
 /// `text` is the lower-case title and address, because SQLite only folds ASCII.
 const SCHEMA: &str = "
     PRAGMA journal_mode = WAL;
@@ -22,7 +24,13 @@ const SCHEMA: &str = "
         position INTEGER PRIMARY KEY,
         url TEXT NOT NULL,
         active INTEGER NOT NULL
-    );";
+    );
+    CREATE TABLE IF NOT EXISTS blocked (
+        day INTEGER NOT NULL,
+        site TEXT NOT NULL,
+        count INTEGER NOT NULL,
+        PRIMARY KEY (day, site)
+    ) WITHOUT ROWID;";
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Page {
@@ -74,7 +82,8 @@ impl Store {
             }
         }
         db.execute_batch(
-            "DELETE FROM page WHERE NOT bookmark AND later IS NULL AND last < julianday('now') - 90",
+            "DELETE FROM page WHERE NOT bookmark AND later IS NULL AND last < julianday('now') - 90;
+             DELETE FROM blocked WHERE day <= julianday('now') - 30",
         )?;
         Ok(Self(db))
     }
@@ -174,10 +183,30 @@ impl Store {
         Ok(())
     }
 
+    /// Adds to what the shield stopped today.
+    pub fn add_blocked(&self, counts: &Counts) -> Result<()> {
+        let change = self.0.unchecked_transaction()?;
+        for (site, count) in counts {
+            change.execute(
+                "INSERT INTO blocked VALUES (cast(julianday('now') AS INTEGER), ?1, ?2)
+                 ON CONFLICT DO UPDATE SET count = count + excluded.count",
+                params![site, *count as i64],
+            )?;
+        }
+        change.commit()
+    }
+
+    /// What the shield stopped in the last 30 days.
+    pub fn blocked(&self) -> Result<Counts> {
+        let mut statement = self.0.prepare("SELECT site, sum(count) FROM blocked GROUP BY site")?;
+        statement.query_map([], |row| Ok((row.get(0)?, row.get::<_, i64>(1)? as u64)))?.collect()
+    }
+
     /// Bookmarks and the reading list stay.
     pub fn clear_history(&self) -> Result<()> {
         self.0.execute_batch(
-            "DELETE FROM page WHERE NOT bookmark AND later IS NULL; UPDATE page SET visits = 0, last = 0;",
+            "DELETE FROM page WHERE NOT bookmark AND later IS NULL; UPDATE page SET visits = 0, last = 0;
+             DELETE FROM blocked;",
         )
     }
 
@@ -283,6 +312,20 @@ mod tests {
         assert_eq!(list(&store), ["https://new.hu/"]);
         store.remove_later("https://new.hu/").unwrap();
         assert_eq!(list(&store), [""; 0]);
+    }
+
+    #[test]
+    fn what_the_shield_stopped_adds_up_for_30_days() {
+        let store = Store::in_memory().unwrap();
+        let counts =
+            |list: &[(&str, u64)]| -> Counts { list.iter().map(|(s, n)| ((*s).into(), *n)).collect() };
+        store.add_blocked(&counts(&[("a.hu", 2), ("b.hu", 1)])).unwrap();
+        store.add_blocked(&counts(&[("a.hu", 3)])).unwrap();
+        store.0.execute("INSERT INTO blocked SELECT day - 40, 'old.hu', 9 FROM blocked LIMIT 1", []).unwrap();
+        let store = Store::prepare(store.0).unwrap();
+        assert_eq!(store.blocked().unwrap(), counts(&[("a.hu", 5), ("b.hu", 1)]));
+        store.clear_history().unwrap();
+        assert!(store.blocked().unwrap().is_empty());
     }
 
     #[test]

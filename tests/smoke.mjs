@@ -104,9 +104,9 @@ try {
   assert.ok(hits.includes('/fine') && hits.includes('/fine.js'))
   step('ads are blocked and hidden, the rest loads')
   await shoot(ui, 'shield')
-  await ui.run(`$('shield').click()`)
+  await ui.run(`send('toggle_blocking')`)
   await until('ads allowed', async () => ads() === '/ad/frame,/ad/img,/ad/js' && (await shown()) === '111')
-  await ui.run(`$('shield').click()`)
+  await ui.run(`send('toggle_blocking')`)
   await until('ads hidden again', async () => (await shown()) === '100')
   step('blocking can be switched off for a site')
 

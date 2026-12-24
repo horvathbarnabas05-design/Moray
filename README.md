@@ -11,7 +11,7 @@ Könnyű böngésző Windowsra. A keret Rustban készült, az oldalakat a Window
 - **Letisztult felső sáv:** a címsorban csak a webhely valódi neve látszik, kattintásra a teljes cím. A ritkábban használt dolgok a „…” menüben vannak.
 - **Színeződő sáv:** a felső sáv átveszi a webhely színét, és a felirat minden színen olvasható marad. A beállításokban kikapcsolható.
 - **Alvó fülek:** a háttérben lévő fül 5 perc után elalszik (állítható), 30 perc után elengedi a memóriát, és kattintásra újratölt. Nem alszik el, amiben hang szól vagy letöltés fut, és megmarad, amibe szöveget írtál. Ha kis méretre teszed az ablakot, a látható lap is elalszik, és visszanyitáskor ott folytatja, ahol abbahagyta.
-- **Reklámszűrés:** a Brave szűrőmotorja az EasyList, az EasyPrivacy és a hufilter listával. A YouTube videóreklámjait is kiveszi, és a görgetés közben betöltődő reklámhelyeket is elrejti. A pajzs gomb oldalanként kikapcsolja.
+- **Reklámszűrés:** a Brave szűrőmotorja az EasyList, az EasyPrivacy és a hufilter listával. A YouTube videóreklámjait is kiveszi, és a görgetés közben betöltődő reklámhelyeket is elrejti. A pajzsnál oldalanként kikapcsolható.
 - **Memórialista:** a „…” menüből nyílik, megmutatja, melyik lap mennyi memóriát használ, és egy kattintással elaltatja, amelyik nem kell.
 - **Lapfülek:** oldalikonok, áthúzás egérrel, némítás a hangszóró ikonnal. Jobb gombbal a fülön: rögzítés, megkettőzés, a többi vagy a jobbra lévő lapok bezárása.
 - **Nagyítás:** minden oldal megjegyzi, mekkorára állítottad.
@@ -24,6 +24,7 @@ Könnyű böngésző Windowsra. A keret Rustban készült, az oldalakat a Window
 - **Adatvédelem:** a megnyitott oldalba ágyazott más webhelyek nem kapnak és nem hagynak sütit, a linkekről pedig lekerülnek a követőkódok (`utm_…`, `fbclid`, `gclid` és társaik). A pajzs mindkettőt kikapcsolja az adott oldalon, a sütiket a következő indítástól.
 - **Kép a képben:** a videó kis ablakban megy tovább, amíg mást csinálsz. A lapja közben nem alszik el.
 - **Képernyőkép az egész oldalról:** az oldal teljes hosszában, PNG-be mentve.
+- **Adatvédelmi jelentés:** a pajzsra kattintva látszik, hány reklám- és követőkérést állított meg az oldalon, és melyik cégtől. A kezdőlap az elmúlt 30 napot összesíti.
 - **Privát ablak:** nem ment előzményt, a sütiket és a belépéseket bezáráskor elfelejti. A reklámszűrés ott is működik.
 - **Lapok visszaállítása** újraindítás vagy összeomlás után.
 - **Jelszavak:** belépés után felajánlja a mentést, kitöltés kattintásra, import és export a Chrome, az Edge és a Firefox CSV-formátumában.

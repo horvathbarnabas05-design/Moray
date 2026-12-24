@@ -53,7 +53,7 @@ try {
   assert.equal(hits.filter(url => url === '/ad/img').length, before)
   step('ads are blocked there too')
 
-  await secret.run(`$('shield').click()`)
+  await secret.run(`send('toggle_blocking')`)
   await until('blocking off', () => secret.run(`$('shield').getAttribute('aria-pressed') === 'false'`))
   await until('ad loads without the shield', () => hits.filter(url => url === '/ad/img').length > before)
   await ui.run(`address.value = '${SECRET}'; address.dispatchEvent(new Event('input')); 1`)
