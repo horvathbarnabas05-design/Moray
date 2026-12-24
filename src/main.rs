@@ -9,6 +9,8 @@
 mod address;
 mod block;
 mod chrome;
+mod default_browser;
+mod instance;
 mod passwords;
 mod store;
 mod tabs;
@@ -66,8 +68,9 @@ use windows::{
         },
         Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT, VK_TAB},
         WindowsAndMessaging::{
-            HWND_TOP, IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONWARNING, MB_YESNO,
-            MessageBoxW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
+            ASFW_ANY, AllowSetForegroundWindow, HWND_TOP, IDYES, MB_DEFBUTTON2, MB_ICONERROR,
+            MB_ICONINFORMATION, MB_ICONWARNING, MB_YESNO, MessageBoxW, SWP_NOACTIVATE, SWP_NOMOVE,
+            SWP_NOSIZE, SetWindowPos,
         },
     },
     core::{BOOL, HSTRING, Interface, PWSTR, w},
@@ -86,6 +89,9 @@ const ROW_HEIGHT: f64 = 34.0;
 const MAX_ROWS: usize = 9;
 /// Command line switch of a private window.
 const PRIVATE: &str = "--private";
+/// Command line switches that add Hellbender to Windows' list of browsers and remove it.
+const REGISTER: &str = "--register";
+const UNREGISTER: &str = "--unregister";
 const BLANK: &str = "about:blank";
 /// Background tabs sleep after 5 minutes and are released after 30.
 const REST: Limits = Limits { sleep: Duration::from_secs(5 * 60), release: Duration::from_secs(30 * 60) };
@@ -99,6 +105,8 @@ enum UserEvent {
     Ui(UiCommand),
     Shortcut(Shortcut),
     OpenTab(String),
+    /// Another program opened a link while this window was running.
+    OpenLink(String),
     Title(TabId, String),
     Loading(TabId, bool),
     SourceChanged(TabId),
@@ -150,6 +158,7 @@ enum UiCommand {
     },
     ClearHistory,
     ImportBookmarks,
+    DefaultBrowser,
 }
 
 #[derive(Debug, Deserialize)]
@@ -380,6 +389,13 @@ impl Browser {
     fn handle(&mut self, event: UserEvent) -> Result<bool> {
         match event {
             UserEvent::OpenTab(url) => self.open_tab(&url)?,
+            UserEvent::OpenLink(link) => {
+                self.window.set_minimized(false);
+                self.window.set_focus();
+                if let Some(url) = address::resolve(&link) {
+                    self.open_tab(&url)?;
+                }
+            }
             UserEvent::Title(id, title) => {
                 if let Some(tab) = self.tabs.get_mut(id) {
                     if !self.private {
@@ -459,6 +475,14 @@ impl Browser {
                 let failed = |error| Some(format!("Nem tudtam átvenni a Chrome könyvjelzőit.\n\n{error}"));
                 if let Some(text) = self.import_bookmarks().unwrap_or_else(failed) {
                     self.inform(&text);
+                }
+            }
+            UserEvent::Ui(UiCommand::DefaultBrowser) => {
+                let question = "Felveszem a Hellbendert a Windows böngészőlistájára, és megnyitom a Windows beállításait. \
+                    Ott neked kell kiválasztanod alapértelmezettnek.\n\nFolytatod?";
+                if self.confirm(question) {
+                    default_browser::register(&std::env::current_exe()?)?;
+                    std::process::Command::new("explorer").arg(default_browser::SETTINGS).spawn()?;
                 }
             }
             UserEvent::Ui(UiCommand::ClearHistory) => {
@@ -1112,12 +1136,31 @@ fn data_dir() -> Result<PathBuf> {
 }
 
 fn run() -> Result<()> {
-    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let (switches, urls): (Vec<_>, Vec<_>) = std::env::args().skip(1).partition(|arg| arg.starts_with("--"));
-    let mut browser = Browser::new(&event_loop, switches.iter().any(|switch| switch == PRIVATE))?;
+    let has = |name| switches.iter().any(|switch| switch == name);
+    if has(REGISTER) {
+        return Ok(default_browser::register(&std::env::current_exe()?)?);
+    }
+    if has(UNREGISTER) {
+        return Ok(default_browser::unregister()?);
+    }
+    if let (Some(link), false) = (urls.first(), has(PRIVATE)) {
+        // This process was just started by the user, so it may pass on the right to come forward.
+        // SAFETY: no preconditions. If it fails, the taskbar button flashes instead.
+        let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+        if instance::send(&data_dir()?, link) {
+            return Ok(());
+        }
+    }
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let mut browser = Browser::new(&event_loop, has(PRIVATE))?;
     browser.layout()?;
     let start = urls.first().and_then(|arg| address::resolve(arg));
     log(browser.restore_tabs());
+    if browser.session_lock.is_some() {
+        let proxy = browser.proxy.clone();
+        log(instance::receive(&data_dir()?, move |link| post(&proxy, UserEvent::OpenLink(link))));
+    }
     match start {
         Some(url) => browser.open_tab(&url)?,
         None if browser.tabs.active().is_some() => {

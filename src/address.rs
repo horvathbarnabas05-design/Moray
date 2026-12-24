@@ -1,6 +1,6 @@
 //! Turns what was typed into the address bar into a URL.
 
-use std::net::Ipv4Addr;
+use std::{net::Ipv4Addr, path::Path};
 
 use url::{Host, Url};
 
@@ -10,6 +10,13 @@ pub fn resolve(input: &str) -> Option<String> {
     let input = input.trim();
     if input.is_empty() {
         return None;
+    }
+    // Network paths are left out: opening one sends the user's Windows login to that server.
+    if Path::new(input).is_absolute()
+        && !input.starts_with(['\\', '/'])
+        && let Ok(url) = Url::from_file_path(input)
+    {
+        return Some(url.into());
     }
     Some(as_address(input).unwrap_or_else(|| search(input)))
 }
@@ -73,6 +80,14 @@ mod tests {
     fn local_addresses_use_plain_http() {
         check("localhost:3000", "http://localhost:3000/");
         check("192.168.1.1", "http://192.168.1.1/");
+    }
+
+    #[test]
+    fn local_files_open_but_network_paths_do_not() {
+        check(r"C:\My pages\á.html", "file:///C:/My%20pages/%C3%A1.html");
+        for path in [r"\\server\share\a.html", "//server/share", r"\\?\UNC\server\a", "file.html/../.."] {
+            assert!(!resolve(path).unwrap().starts_with("file:"), "{path}");
+        }
     }
 
     #[test]

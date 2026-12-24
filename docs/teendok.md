@@ -4,6 +4,6 @@
 2. Bezárt lap visszahozása (Ctrl+Shift+T) – kész
 3. Könyvjelzők átvétele a Chrome-ból – kész
 4. Privát ablak (Ctrl+N), reklámszűréssel – kész
-5. Alapértelmezett böngésző
+5. Alapértelmezett böngésző – kész (telepítés után érdemes beállítani)
 6. Telepítő, Start menü-ikon
 7. Beállítások: kereső, téma, altatási idő

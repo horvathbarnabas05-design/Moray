@@ -200,6 +200,7 @@
       const last = document.createElement('div')
       last.append(part('button', 'private_window', 'Privát ablak (Ctrl+N)'),
         part('button', 'import_bookmarks', 'Könyvjelzők átvétele a Chrome-ból…'),
+        part('button', 'default_browser', 'Alapértelmezett böngésző…'),
         part('button', 'clear_history', 'Összes előzmény törlése…'))
       for (const button of last.children) button.tabIndex = -1
       rows.push(last)
@@ -210,7 +211,7 @@
   found.onmousedown = event => event.preventDefault() // keep the focus in the address bar
   found.onclick = event => {
     const command = event.target.className
-    if (['private_window', 'import_bookmarks', 'clear_history'].includes(command)) { closeList(); return send(command) }
+    if (['private_window', 'import_bookmarks', 'default_browser', 'clear_history'].includes(command)) { closeList(); return send(command) }
     const url = event.target.closest('[role=option]')?.dataset.url
     if (!url) return
     if (event.target.className === 'remove') return send('forget', { url, text: query })

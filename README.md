@@ -14,6 +14,7 @@ Könnyű böngésző Windowsra. A keret Rustban készült, az oldalakat a Window
 - **Privát ablak:** nem ment előzményt, a sütiket és a belépéseket bezáráskor elfelejti. A reklámszűrés ott is működik.
 - **Lapok visszaállítása** újraindítás vagy összeomlás után.
 - **Jelszavak:** mentés és kitöltés kattintásra, import és export a Chrome, az Edge és a Firefox CSV-formátumában.
+- **Alapértelmezett böngésző** lehet: a címsor listájának alján vehető fel a Windows böngészőlistájára. Visszavonás: `hellbender.exe --unregister`.
 - **Felugró ablakok tiltása:** új ablak csak kattintásra nyílik.
 
 | Billentyű | |
@@ -57,7 +58,7 @@ cargo build
 node tests/smoke.mjs
 ```
 
-A `tests` mappa többi próbája (`sleep`, `history`, `hostile`, `import`, `private`) ugyanígy indítható. A valódi böngészőt vezérlik, átmeneti profillal, és Node.js 22 vagy újabb kell hozzájuk.
+A `tests` mappa többi próbája (`sleep`, `history`, `hostile`, `import`, `private`, `links`) ugyanígy indítható. A valódi böngészőt vezérlik, átmeneti profillal, és Node.js 22 vagy újabb kell hozzájuk.
 
 ## Hol vannak az adataid
 
