@@ -78,6 +78,7 @@ try {
   assert.equal(await tab.run('location.href'), `${first}/link?id=1#part`)
   await tab.run('history.back()')
   tab = await page('/other')
+  await until('form', () => tab.run(`document.forms.length > 0`))
   await tab.run(`document.forms[0].submit()`)
   await page('/form?utm_source=x')
   assert.deepEqual(embedded.forms, ['/form?utm_source=x a=1'])

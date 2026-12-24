@@ -39,6 +39,8 @@ try {
   await until('again', async () => (await list()) === wanted)
   await ui.run(`$('protect').click()`)
   await until('off', async () => /ki van kapcsolva/.test(await list()) && await ui.run(`$('shield').getAttribute('aria-pressed') === 'false'`))
+  await sleep(300) // the page without protection must be over, or its requests count too
+  await until('loaded', () => ui.run(`!$('field').classList.contains('busy')`))
   await ui.run(`$('protect').click()`)
   await until('on again', async () => (await list()) === wanted)
   step('protection is switched off and on from there')

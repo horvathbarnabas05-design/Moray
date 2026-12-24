@@ -31,16 +31,19 @@ try {
   const window = windowOf(browser.pid)
   const centre = selector => ui.run(`(r => [(r.left + r.width / 2) * devicePixelRatio, (r.top + r.height / 2) * devicePixelRatio].map(Math.round))(document.querySelector('${selector}').getBoundingClientRect())`)
 
-  const seen = look(window, await centre('#space'), await centre('#logo'), await centre('.name'), await centre('#close'))
+  // Beyond the right edge of something, or before its left one.
+  const beside = (selector, by) => ui.run(`(r => [(${by} > 0 ? r.right + ${by} : r.left + ${by}) * devicePixelRatio, (r.top + r.height / 2) * devicePixelRatio].map(Math.round))(document.querySelector('${selector}').getBoundingClientRect())`)
+
+  const seen = look(window, await beside('#forward', 12), await beside('#field', -6), await centre('.name'), await centre('#close'), await centre('#new'), await centre('#top-edge'))
   assert.ok(seen.above <= 3, `${seen.above} pixels above the strip`)
-  assert.deepEqual(seen.hits, [2, 2, 1, 1])
-  step('no title bar; the empty part of the strip moves the window, tabs and buttons do not')
+  assert.deepEqual(seen.hits, [2, 2, 1, 1, 1, 1])
+  step('no title bar; the empty part of the bar moves the window, tabs and buttons do not')
 
   await ui.run(`$('maximise').click()`)
   await until('maximised', () => ui.run(`document.documentElement.classList.contains('maximised')`))
   assert.ok(look(window).zoomed)
   assert.equal(await ui.run(`$('maximise').title`), 'Előző méret')
-  assert.equal(await ui.run(`document.querySelector('.tab').getBoundingClientRect().top`), 0)
+  assert.equal(await ui.run(`$('close').getBoundingClientRect().top`), 0)
   await ui.run(`$('maximise').click()`)
   await until('restored', () => ui.run(`!document.documentElement.classList.contains('maximised')`))
   assert.ok(!look(window).zoomed)
@@ -82,7 +85,7 @@ try {
   step('the menu opens the bars, and each has a button to close it')
 
   await ui.run(`for (let i = 0; i < 60; i++) $('tabs').append($('tabs').firstChild.cloneNode(true)); 1`)
-  assert.ok(await ui.run(`$('close').getBoundingClientRect().right <= innerWidth && $('space').offsetWidth >= 48`))
+  assert.ok(await ui.run(`$('close').getBoundingClientRect().right <= innerWidth && $('forward').getBoundingClientRect().right + 12 <= $('field').getBoundingClientRect().left`))
   step('many tabs leave the window buttons and a place to grab')
 
   await ui.run(`$('minimise').click()`)

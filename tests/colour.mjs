@@ -53,16 +53,16 @@ try {
     const worst = {}
     for (let r = 0; r <= 255; r += 51) for (let g = 0; g <= 255; g += 51) for (let b = 0; b <= 255; b += 51) {
       paint([r, g, b])
-      for (const pair of ['--text --face', '--on-river --river', '--text --field', '--dim --face', '--deep --river', '--river --face']) {
+      for (const pair of ['--text --face', '--on-river --river', '--text --field', '--dim --face', '--dim --field', '--text --raised', '--dim --raised', '--field --face']) {
         const [one, two] = pair.split(' ').map(light).sort((a, b) => b - a), ratio = (one + 0.05) / (two + 0.05)
         if (!(ratio >= worst[pair]?.[0])) worst[pair] = [Number(ratio.toFixed(2)), [r, g, b].join()]
       }
     }
     probe.remove(); paint(null)
     return worst })()`)
-  for (const pair of ['--text --face', '--on-river --river', '--text --field']) assert.ok(worst[pair][0] >= 4.5, pair)
-  for (const pair of ['--dim --face', '--deep --river']) assert.ok(worst[pair][0] >= 3, pair)
-  assert.ok(worst['--river --face'][0] >= 1.2, 'the open tab stands out: ' + worst['--river --face'])
+  for (const pair of ['--text --face', '--on-river --river', '--text --field', '--text --raised']) assert.ok(worst[pair][0] >= 4.5, pair)
+  for (const pair of ['--dim --face', '--dim --field', '--dim --raised']) assert.ok(worst[pair][0] >= 3, pair)
+  assert.ok(worst['--field --face'][0] >= 1.2, 'the open tab stands out: ' + worst['--field --face'])
   step('text is readable on every colour')
 
   await go('header')
