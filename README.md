@@ -25,6 +25,7 @@ Könnyű böngésző Windowsra. A keret Rustban készült, az oldalakat a Window
 - **Kép a képben:** a videó kis ablakban megy tovább, amíg mást csinálsz. A lapja közben nem alszik el.
 - **Képernyőkép az egész oldalról:** az oldal teljes hosszában, PNG-be mentve.
 - **Adatvédelmi jelentés:** a pajzsra kattintva látszik, hány reklám- és követőkérést állított meg az oldalon, és melyik cégtől. A kezdőlap az elmúlt 30 napot összesíti.
+- **Testreszabható kezdőlap:** könyvjelzők nagy ikonokkal, saját háttérkép, és te döntöd el, melyik rész látszik.
 - **Privát ablak:** nem ment előzményt, a sütiket és a belépéseket bezáráskor elfelejti. A reklámszűrés ott is működik.
 - **Lapok visszaállítása** újraindítás vagy összeomlás után.
 - **Jelszavak:** belépés után felajánlja a mentést, kitöltés kattintásra, import és export a Chrome, az Edge és a Firefox CSV-formátumában.

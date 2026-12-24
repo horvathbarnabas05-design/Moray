@@ -38,6 +38,22 @@ pub enum Theme {
     Dark,
 }
 
+/// Which parts of the start page show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct StartParts {
+    pub favourites: bool,
+    pub later: bool,
+    pub recent: bool,
+    pub report: bool,
+}
+
+impl Default for StartParts {
+    fn default() -> Self {
+        Self { favourites: true, later: true, recent: true, report: true }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Settings {
@@ -49,11 +65,19 @@ pub struct Settings {
     pub block_cookies: bool,
     /// The bar takes the colour of the site.
     pub tint: bool,
+    pub start: StartParts,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { search: Search::default(), theme: Theme::default(), sleep: 5, block_cookies: true, tint: true }
+        Self {
+            search: Search::default(),
+            theme: Theme::default(),
+            sleep: 5,
+            block_cookies: true,
+            tint: true,
+            start: StartParts::default(),
+        }
     }
 }
 
@@ -101,6 +125,7 @@ mod tests {
             sleep: 0,
             block_cookies: false,
             tint: false,
+            start: StartParts { recent: false, ..StartParts::default() },
         };
         chosen.save(&file).unwrap();
         assert_eq!(Settings::load(&file), chosen);

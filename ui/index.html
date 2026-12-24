@@ -187,6 +187,20 @@
   #lists { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
     gap: 0 48px; align-content: start; width: 100%; max-width: 1040px; margin: 0 auto; padding: clamp(20px, 7vh, 64px) 32px 20px }
   h2 { margin: 0 0 8px 12px; font: 600 21px Bahnschrift, "Segoe UI Variable Display", sans-serif }
+  #lists .wide { grid-column: 1 / -1; margin-bottom: 28px }
+  #favourites { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px }
+  .favourite { padding: 12px 6px 10px; border-radius: 12px; text-align: center }
+  .favourite .favicon { display: grid; place-items: center; width: 52px; height: 52px; margin: 0 auto 8px; border-radius: 14px; background: var(--field);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--edge) 45%, transparent); font: 600 21px Bahnschrift, "Segoe UI Variable Display", sans-serif; color: var(--accent) }
+  .favourite .favicon img { width: 28px; height: 28px; object-fit: contain; filter: drop-shadow(0 0 1px var(--text)) } /* white on white, black on black */
+  .favourite span:last-child { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+  #customise { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 20px; padding: 10px 32px; background: var(--field) }
+  #customise label { display: flex; align-items: center; gap: 6px }
+  #customise button { height: 32px; padding: 0 12px; border: 1px solid var(--edge) }
+  /* On a picture every part gets a ground of its own, or nobody could read it. */
+  #start.pictured { background-position: center; background-size: cover }
+  .pictured section { padding: 16px 8px; margin-bottom: 20px; border-radius: 16px; background: color-mix(in srgb, var(--face) 90%, transparent) }
+  .pictured #lists { gap: 0 20px }
   #lists p { margin: 0 12px; max-width: 60ch; color: var(--dim); font-size: 14px; line-height: 1.55 }
   .page { display: block; width: 100%; padding: 8px 12px; text-align: left }
   .later { display: flex; align-items: center }
@@ -320,6 +334,15 @@
   </div>
   <div id="start" hidden>
     <div id="lists"></div>
+    <div id="customise" hidden>
+      <label><input type="checkbox" name="favourites"> Könyvjelzők</label>
+      <label><input type="checkbox" name="later"> Olvasólista</label>
+      <label><input type="checkbox" name="recent"> Legutóbbi oldalak</label>
+      <label><input type="checkbox" name="report"> Adatvédelem</label>
+      <input id="picture" type="file" accept="image/*" hidden>
+      <button id="choose-picture">Háttérkép választása…</button>
+      <button id="no-picture">Háttérkép törlése</button>
+    </div>
     <div id="water"><svg aria-hidden="true"><use href="#i-mark"/></svg><div id="commands"></div></div>
   </div>
 </main>
@@ -718,7 +741,26 @@
       return box
     }
     const text = (name, words) => { const box = list(name, []); box.append(part('p', '', words)); return box }
-    const { bookmarks, later, recent, report } = state.start
+    const { parts, favourites, later, recent, report } = state.start
+    for (const box of $('customise').querySelectorAll('[type=checkbox]')) box.checked = parts[box.name]
+    $('to-customise').hidden = state.private
+    if (state.private) $('customise').hidden = true
+    const tiles = () => {
+      const box = list('Könyvjelzők', []), grid = part('div', '', '')
+      grid.id = 'favourites'
+      grid.append(...favourites.map(({ url, title, icon }) => {
+        const tile = part('button', 'favourite', ''), name = title || new URL(url).host
+        const picture = part('span', 'favicon', icon ? '' : name[0].toUpperCase())
+        if (icon) picture.append(Object.assign(new Image, { src: icon, alt: '' }))
+        tile.append(picture, part('span', '', name))
+        tile.title = name + '\n' + url
+        tile.onclick = () => go(url)
+        return tile
+      }))
+      box.append(grid)
+      box.className = 'wide'
+      return box
+    }
     const privacy = () => {
       const box = text('Adatvédelem', report.total ? `A pajzs az elmúlt 30 napban ${number(report.total)} reklám- és követőkérést állított meg.${report.owners.length > 1 ? ' A legtöbbet tőlük:' : ''}`
         : 'Itt látod majd, hány reklámot és követőt állított meg a pajzs.')
@@ -740,12 +782,38 @@
     }
     $('lists').replaceChildren(...state.private
       ? [text('Privát ablak', 'Amit itt megnyitsz, nem kerül az előzmények közé. A sütik és a belépések az utolsó privát ablak bezárásakor törlődnek. A letöltött fájlok, a könyvjelzők és az elmentett jelszavak megmaradnak.')]
-      : [bookmarks.length ? list('Könyvjelzők', bookmarks) : text('Könyvjelzők', 'Amit a címsor melletti csillaggal megjelölsz, itt találod meg.'),
-        ...later.length ? [list('Olvasólista', later, removable)] : [],
-        recent.length ? list('Legutóbbi oldalak', recent) : text('Legutóbbi oldalak', 'Kezdj el gépelni a címsorba: keres, vagy megnyitja a webcímet.'),
-        privacy()])
+      : [parts.favourites && (favourites.length ? tiles() : text('Könyvjelzők', 'Amit a címsor melletti csillaggal megjelölsz, itt találod meg.')),
+        parts.later && later.length && list('Olvasólista', later, removable),
+        parts.recent && (recent.length ? list('Legutóbbi oldalak', recent) : text('Legutóbbi oldalak', 'Kezdj el gépelni a címsorba: keres, vagy megnyitja a webcímet.')),
+        parts.report && privacy()].filter(Boolean))
   }
-  $('commands').append(...commands())
+  $('commands').append(...commands(), Object.assign(part('button', '', 'Kezdőlap testreszabása'), { id: 'to-customise' }))
+  $('to-customise').onclick = () => $('customise').hidden = !$('customise').hidden
+  $('customise').onchange = event => {
+    if (event.target.type === 'checkbox')
+      send('start_parts', Object.fromEntries([...$('customise').querySelectorAll('[type=checkbox]')].map(box => [box.name, box.checked])))
+  }
+  $('choose-picture').onclick = () => $('picture').click()
+  $('no-picture').onclick = () => send('background', { picture: null })
+  // A photo of a camera would take ten times the memory, so only a small copy is kept.
+  $('picture').onchange = async () => {
+    const [file] = $('picture').files
+    $('picture').value = ''
+    if (!file) return
+    const picture = await createImageBitmap(file).catch(() => null)
+    if (!picture) return $('choose-picture').textContent = 'Ez nem kép. Másik választása…'
+    $('choose-picture').textContent = 'Háttérkép választása…'
+    const scale = Math.min(1, 1920 / picture.width, 1920 / picture.height)
+    const canvas = Object.assign(document.createElement('canvas'), { width: Math.round(picture.width * scale), height: Math.round(picture.height * scale) })
+    canvas.getContext('2d').drawImage(picture, 0, 0, canvas.width, canvas.height)
+    picture.close()
+    send('background', { picture: canvas.toDataURL('image/jpeg', 0.85).split(',')[1] })
+  }
+  window.setBackground = picture => {
+    $('start').classList.toggle('pictured', Boolean(picture))
+    $('start').style.backgroundImage = picture ? `url(data:image/jpeg;base64,${picture})` : ''
+    $('no-picture').hidden = !picture
+  }
   $('commands').onclick = event => { if (event.target.className in COMMANDS) send(event.target.className) }
 
   // The list under the address bar. Rust sizes this view to fit it.

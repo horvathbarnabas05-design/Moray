@@ -39,6 +39,14 @@ pub struct Page {
     pub bookmark: bool,
 }
 
+/// A bookmark on the start page.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Favourite {
+    pub url: String,
+    pub title: String,
+    pub icon: Option<String>,
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct SavedTab {
     pub url: String,
@@ -71,6 +79,7 @@ impl Store {
             ("session", "icon TEXT"),
             ("session", "tab_group TEXT NOT NULL DEFAULT ''"),
             ("page", "later REAL"),
+            ("page", "icon TEXT"),
         ];
         for (table, column) in columns {
             let name = column.split(' ').next();
@@ -114,6 +123,23 @@ impl Store {
             [url, title, &searchable(title, url)],
         )?;
         Ok(())
+    }
+
+    /// Only bookmarks have an icon.
+    pub fn set_icon(&self, url: &str, icon: &str) -> Result<()> {
+        self.0.execute("UPDATE page SET icon = ?2 WHERE url = ?1 AND bookmark", [url, icon])?;
+        Ok(())
+    }
+
+    /// The bookmarks used most.
+    pub fn favourites(&self, limit: usize) -> Result<Vec<Favourite>> {
+        let mut statement = self.0.prepare(
+            "SELECT url, title, icon FROM page WHERE bookmark ORDER BY visits DESC, title, url LIMIT ?1",
+        )?;
+        let pages = statement.query_map([limit as i64], |row| {
+            Ok(Favourite { url: row.get(0)?, title: row.get(1)?, icon: row.get(2)? })
+        })?;
+        pages.collect()
     }
 
     /// Adds (address, title) pairs and returns how many were not bookmarks before.
@@ -212,7 +238,7 @@ impl Store {
 
     pub fn session(&self) -> Result<Vec<SavedTab>> {
         let mut statement = self.0.prepare(
-            "SELECT url, coalesce(title, ''), active, pinned, icon, tab_group FROM session LEFT JOIN page USING (url) ORDER BY position",
+            "SELECT url, coalesce(title, ''), active, pinned, session.icon, tab_group FROM session LEFT JOIN page USING (url) ORDER BY position",
         )?;
         let tabs = statement.query_map([], |row| {
             Ok(SavedTab {
@@ -283,6 +309,16 @@ mod tests {
             store.visit(url).unwrap();
         }
         store.toggle_bookmark("https://saved.hu/", "Saved").unwrap();
+        store.set_title("https://saved.hu/", "Saved").unwrap();
+        for url in ["https://saved.hu/", "https://often.hu/"] {
+            store.set_icon(url, "data:,x").unwrap();
+        }
+        let saved = Favourite {
+            url: "https://saved.hu/".into(),
+            title: "Saved".into(),
+            icon: Some("data:,x".into()),
+        };
+        assert_eq!(store.favourites(9).unwrap(), [saved]);
         assert_eq!(urls(&store, "hu"), ["https://saved.hu/", "https://often.hu/", "https://rare.hu/"]);
 
         store.clear_history().unwrap();

@@ -42,9 +42,9 @@ use passwords::Login;
 use report::{Report, Summary};
 
 use serde::{Deserialize, Serialize};
-use settings::{Settings, Theme};
+use settings::{Settings, StartParts, Theme};
 use sites::{Sites, same_zoom};
-use store::{Page, SavedTab, Store};
+use store::{Favourite, Page, SavedTab, Store};
 use tabs::{Rest, Step, Tab, TabId, Tabs};
 use tao::{
     dpi::LogicalSize,
@@ -116,12 +116,14 @@ const MAX_ROWS: usize = 9;
 const MEMORY_ROWS: usize = 8;
 /// Companies in the list of the shield before it scrolls.
 const SHIELD_ROWS: usize = 6;
-/// Bookmarks, and as many recent pages, on the start page.
+/// Bookmarks and recent pages on the start page.
+const START_FAVOURITES: usize = 12;
 const START_ROWS: usize = 8;
 const START_REPORT_ROWS: usize = 5;
 /// Bytes of a site's icon, and of the picture of a page before the overview makes it small.
 const MAX_ICON: usize = 64 * 1024;
 const MAX_SHOT: usize = 16 * 1024 * 1024;
+const MAX_BACKGROUND: usize = 8 * 1024 * 1024;
 /// Replaces wry's defaults, which switch SmartScreen off and let pages start sound on their own.
 /// These two only keep Edge's own menus off web pages.
 const ENGINE_SWITCHES: &str = "--disable-features=msWebOOUI,msPdfOOUI";
@@ -277,6 +279,11 @@ enum UiCommand {
     SaveWholePage,
     ShowUpdate,
     Settings(Settings),
+    StartParts(StartParts),
+    /// A picture for the start page as base64 JPEG, made small by our own view; `None` takes it away.
+    Background {
+        picture: Option<String>,
+    },
     Minimise,
     ToggleMaximised,
     CloseWindow,
@@ -361,7 +368,8 @@ struct UiState<'a> {
 /// What an empty tab shows.
 #[derive(Serialize)]
 struct StartPage {
-    bookmarks: Vec<Page>,
+    parts: StartParts,
+    favourites: Vec<Favourite>,
     later: Vec<Page>,
     recent: Vec<Page>,
     report: Summary,
@@ -431,6 +439,7 @@ struct Browser {
     private: bool,
     settings: Settings,
     settings_file: PathBuf,
+    background_file: PathBuf,
     downloads: Downloads,
     /// What to remove from each view when the user switches blocking on or off.
     youtube_scripts: Rc<RefCell<HashMap<TabId, String>>>,
@@ -487,6 +496,7 @@ impl Browser {
         }
         let hidden = Hidden::load(&data.join("hidden.json"), !private);
         let sites = Sites::load(&data.join("sites.json"), !private);
+        let background_file = data.join("background.jpg");
         let settings_file = data.join("settings.json");
         let settings = Settings::load(&settings_file);
         // Browsing goes on without it; the tests notice if the engine changes its settings file.
@@ -532,6 +542,7 @@ impl Browser {
             private,
             settings,
             settings_file,
+            background_file,
             downloads: Downloads::default(),
             youtube_scripts: Rc::default(),
             blocker,
@@ -868,10 +879,14 @@ impl Browser {
                 for tab in self.tabs.iter() {
                     self.send_icon(tab)?;
                 }
+                self.send_background()?;
             }
             UserEvent::Icon(id, icon) => {
                 if let Some(tab) = self.tabs.get_mut(id) {
                     tab.icon = icon.map(Rc::from);
+                    if let (Some(icon), false) = (&tab.icon, self.private) {
+                        log(self.store.set_icon(&tab.url, icon));
+                    }
                     self.send_icon(self.tabs.get(id).expect("found above"))?;
                 }
             }
@@ -904,6 +919,9 @@ impl Browser {
                     && tab.url != BLANK
                 {
                     self.store.toggle_bookmark(&tab.url, &tab.title)?;
+                    if let Some(icon) = &tab.icon {
+                        self.store.set_icon(&tab.url, icon)?;
+                    }
                 }
             }
             UserEvent::Ui(UiCommand::Find) => self.find_in_page()?,
@@ -966,13 +984,16 @@ impl Browser {
             UserEvent::Ui(UiCommand::ToggleSettings) => self.toggle_bar(ExtraBar::Settings)?,
             // Other open windows take the change over when they next start.
             UserEvent::Ui(UiCommand::Settings(settings)) => {
-                self.settings = settings;
-                self.apply_theme()?;
-                if let Err(error) = settings.save(&self.settings_file) {
-                    self.inform(&format!(
-                        "A beállításokat nem tudtam elmenteni, csak kilépésig érvényesek.\n\n{error}"
-                    ));
+                self.change_settings(Settings { start: self.settings.start, ..settings })?;
+            }
+            UserEvent::Ui(UiCommand::StartParts(start)) => {
+                self.change_settings(Settings { start, ..self.settings })?;
+            }
+            UserEvent::Ui(UiCommand::Background { picture }) => {
+                if let Err(error) = self.set_background(picture) {
+                    self.inform(&format!("A háttérképet nem tudtam elmenteni.\n\n{error}"));
                 }
+                self.send_background()?;
             }
             UserEvent::Ui(UiCommand::ClearHistory) => {
                 let question = "Törlöd az összes előzményt?\n\nA könyvjelzők, az olvasólista és a bejelentkezéseid megmaradnak.";
@@ -1042,6 +1063,34 @@ impl Browser {
     fn send_icon(&self, tab: &Tab) -> Result<()> {
         let message = serde_json::to_string(&(tab.id, tab.icon.as_deref()))?;
         Ok(self.ui.evaluate_script(&format!("window.setIcon?.(...{message})"))?)
+    }
+
+    fn change_settings(&mut self, settings: Settings) -> Result<()> {
+        self.settings = settings;
+        self.apply_theme()?;
+        if let Err(error) = settings.save(&self.settings_file) {
+            self.inform(&format!(
+                "A beállításokat nem tudtam elmenteni, csak kilépésig érvényesek.\n\n{error}"
+            ));
+        }
+        Ok(())
+    }
+
+    fn set_background(&self, picture: Option<String>) -> Result<()> {
+        let Some(picture) = picture else { return Ok(std::fs::remove_file(&self.background_file)?) };
+        let bytes = BASE64_STANDARD.decode(picture)?;
+        if bytes.len() > MAX_BACKGROUND {
+            return Err("túl nagy".into());
+        }
+        Ok(std::fs::write(&self.background_file, bytes)?)
+    }
+
+    /// Travels once, not with every change of the state. A private window keeps its own look.
+    fn send_background(&self) -> Result<()> {
+        let picture = std::fs::read(&self.background_file).ok().filter(|_| !self.private);
+        let picture = picture.map(|bytes| BASE64_STANDARD.encode(bytes));
+        let script = format!("window.setBackground?.({})", serde_json::to_string(&picture)?);
+        Ok(self.ui.evaluate_script(&script)?)
     }
 
     fn toggle_mute(&mut self, id: TabId) -> Result<()> {
@@ -1744,14 +1793,14 @@ impl Browser {
     }
 
     fn start_page(&self) -> Result<StartPage> {
-        let (mut bookmarks, mut recent): (Vec<_>, Vec<_>) =
-            self.store.find("")?.into_iter().partition(|page| page.bookmark);
-        bookmarks.truncate(START_ROWS);
+        let mut recent = self.store.find("")?;
+        recent.retain(|page| !page.bookmark);
         recent.truncate(START_ROWS);
+        let favourites = self.store.favourites(START_FAVOURITES)?;
         self.save_report();
         let mut report = report::summary(&self.store.blocked()?);
         report.owners.truncate(START_REPORT_ROWS);
-        Ok(StartPage { bookmarks, later: self.store.later()?, recent, report })
+        Ok(StartPage { parts: self.settings.start, favourites, later: self.store.later()?, recent, report })
     }
 
     fn stopped_here(&self) -> Summary {
@@ -2132,13 +2181,25 @@ fn attach_icon_and_sound(view: &WebView, id: TabId, proxy: &EventLoopProxy<UserE
     let icons = proxy.clone();
     let icon_changed = FaviconChangedEventHandler::create(Box::new(move |sender, _| {
         let Some(sender) = sender else { return Ok(()) };
+        let sender = sender.cast::<ICoreWebView2_15>()?;
+        let mut address = PWSTR::null();
+        // SAFETY: the out-pointer is a valid local; `take_pwstr` frees the string once.
+        let address = unsafe {
+            sender.FaviconUri(&mut address)?;
+            take_pwstr(address)
+        };
+        if address.is_empty() {
+            // The engine's own globe: between two pages, and where a site has no icon.
+            post(&icons, UserEvent::Icon(id, None));
+            return Ok(());
+        }
         let icons = icons.clone();
         let read = GetFaviconCompletedHandler::create(Box::new(move |_, png| {
             post(&icons, UserEvent::Icon(id, png.and_then(|png| data_address(&png, "png", MAX_ICON))));
             Ok(())
         }));
         // SAFETY: `sender` lives for this call.
-        unsafe { sender.cast::<ICoreWebView2_15>()?.GetFavicon(COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, &read) }
+        unsafe { sender.GetFavicon(COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, &read) }
     }));
     let sound = proxy.clone();
     let sound_changed = IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |sender, _| {
