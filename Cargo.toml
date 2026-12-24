@@ -10,6 +10,7 @@ license = "MIT"
 [dependencies]
 # Without its default "single-thread" feature the engine can be built off the UI thread.
 adblock = { version = "0.14", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+base64 = "0.23"
 csv = "1"
 rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }

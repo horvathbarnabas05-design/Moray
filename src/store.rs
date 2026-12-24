@@ -1,6 +1,6 @@
 //! History, bookmarks and the open tabs, in one SQLite file.
 
-use std::path::Path;
+use std::{path::Path, rc::Rc};
 
 use rusqlite::{Connection, OptionalExtension, Result, params, params_from_iter};
 use serde::Serialize;
@@ -32,11 +32,14 @@ pub struct Page {
     pub bookmark: bool,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct SavedTab {
     pub url: String,
+    /// Comes from the history; not saved again.
     pub title: String,
     pub active: bool,
+    pub pinned: bool,
+    pub icon: Option<Rc<str>>,
 }
 
 pub struct Store(Connection);
@@ -53,6 +56,13 @@ impl Store {
 
     fn prepare(db: Connection) -> Result<Self> {
         db.execute_batch(SCHEMA)?;
+        // Added after the first version; older files get them here.
+        for column in ["pinned INTEGER NOT NULL DEFAULT 0", "icon TEXT"] {
+            let name = column.split(' ').next();
+            if !db.prepare("SELECT 1 FROM pragma_table_info('session') WHERE name = ?1")?.exists([name])? {
+                db.execute_batch(&format!("ALTER TABLE session ADD COLUMN {column}"))?;
+            }
+        }
         Ok(Self(db))
     }
 
@@ -137,20 +147,29 @@ impl Store {
 
     pub fn session(&self) -> Result<Vec<SavedTab>> {
         let mut statement = self.0.prepare(
-            "SELECT url, coalesce(title, ''), active FROM session LEFT JOIN page USING (url) ORDER BY position",
+            "SELECT url, coalesce(title, ''), active, pinned, icon FROM session LEFT JOIN page USING (url) ORDER BY position",
         )?;
         let tabs = statement.query_map([], |row| {
-            Ok(SavedTab { url: row.get(0)?, title: row.get(1)?, active: row.get(2)? })
+            Ok(SavedTab {
+                url: row.get(0)?,
+                title: row.get(1)?,
+                active: row.get(2)?,
+                pinned: row.get(3)?,
+                icon: row.get(4)?,
+            })
         })?;
         tabs.collect()
     }
 
-    /// Replaces the saved tabs; each is an address and whether it is the active one.
-    pub fn save_session(&mut self, tabs: &[(String, bool)]) -> Result<()> {
+    /// Replaces the saved tabs.
+    pub fn save_session(&mut self, tabs: &[SavedTab]) -> Result<()> {
         let change = self.0.transaction()?;
         change.execute("DELETE FROM session", [])?;
-        for (url, active) in tabs {
-            change.execute("INSERT INTO session (url, active) VALUES (?1, ?2)", params![url, active])?;
+        for tab in tabs {
+            change.execute(
+                "INSERT INTO session (url, active, pinned, icon) VALUES (?1, ?2, ?3, ?4)",
+                params![tab.url, tab.active, tab.pinned, tab.icon],
+            )?;
         }
         change.commit()
     }
@@ -218,18 +237,36 @@ mod tests {
     }
 
     #[test]
+    fn tabs_saved_by_the_first_version_are_kept() {
+        let old = Connection::open_in_memory().unwrap();
+        old.execute_batch(
+            "CREATE TABLE session (position INTEGER PRIMARY KEY, url TEXT NOT NULL, active INTEGER NOT NULL);
+             INSERT INTO session (url, active) VALUES ('https://a.hu/', 1);",
+        )
+        .unwrap();
+        let expected = SavedTab { url: "https://a.hu/".into(), active: true, ..SavedTab::default() };
+        assert_eq!(Store::prepare(old).unwrap().session().unwrap(), [expected]);
+    }
+
+    #[test]
     fn session_keeps_order_titles_and_the_active_tab() {
         let mut store = Store::in_memory().unwrap();
         store.visit("https://a.hu/").unwrap();
         store.set_title("https://a.hu/", "A").unwrap();
-        let tab = |url: &str, title: &str, active| SavedTab { url: url.into(), title: title.into(), active };
+        let tab = |url: &str, title: &str, active| SavedTab {
+            url: url.into(),
+            title: title.into(),
+            active,
+            pinned: active,
+            icon: active.then(|| "data:,x".into()),
+        };
 
-        store.save_session(&[("https://z.hu/".into(), false)]).unwrap();
+        store.save_session(&[tab("https://z.hu/", "", false)]).unwrap();
         store
             .save_session(&[
-                ("https://b.hu/".into(), false),
-                ("https://a.hu/".into(), true),
-                ("https://b.hu/".into(), false),
+                tab("https://b.hu/", "", false),
+                tab("https://a.hu/", "", true),
+                tab("https://b.hu/", "", false),
             ])
             .unwrap();
         assert_eq!(

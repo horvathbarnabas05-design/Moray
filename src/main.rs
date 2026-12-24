@@ -29,13 +29,14 @@ use std::{
 };
 
 use adblock::Engine;
+use base64::{Engine as _, prelude::BASE64_STANDARD};
 use block::Blocker;
 use passwords::Login;
 
 use serde::{Deserialize, Serialize};
 use settings::{Settings, Theme};
-use store::{Page, Store};
-use tabs::{Rest, Step, TabId, Tabs};
+use store::{Page, SavedTab, Store};
+use tabs::{Rest, Step, Tab, TabId, Tabs};
 use tao::{
     dpi::LogicalSize,
     event::{Event, StartCause, WindowEvent},
@@ -45,9 +46,11 @@ use tao::{
 };
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
-    ContainsFullScreenElementChangedEventHandler, DownloadStartingEventHandler, FindStartCompletedHandler,
+    ContainsFullScreenElementChangedEventHandler, DownloadStartingEventHandler, FaviconChangedEventHandler,
+    FindStartCompletedHandler, GetFaviconCompletedHandler, IsDocumentPlayingAudioChangedEventHandler,
     Microsoft::Web::WebView2::Win32::{
-        COREWEBVIEW2_DOWNLOAD_STATE, COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS, COREWEBVIEW2_KEY_EVENT_KIND,
+        COREWEBVIEW2_DOWNLOAD_STATE, COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS,
+        COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, COREWEBVIEW2_KEY_EVENT_KIND,
         COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT,
@@ -56,15 +59,17 @@ use webview2_com::{
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
         COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, ICoreWebView2_3, ICoreWebView2_4,
-        ICoreWebView2_8, ICoreWebView2_22, ICoreWebView2_28, ICoreWebView2DownloadOperation,
-        ICoreWebView2Environment, ICoreWebView2Environment15,
+        ICoreWebView2_8, ICoreWebView2_15, ICoreWebView2_22, ICoreWebView2_28,
+        ICoreWebView2DownloadOperation, ICoreWebView2Environment, ICoreWebView2Environment15,
     },
     NewWindowRequestedEventHandler, SourceChangedEventHandler, TrySuspendCompletedHandler,
     WebMessageReceivedEventHandler, WebResourceRequestedEventHandler, take_pwstr,
 };
 use windows::{
     Win32::Foundation::HWND,
+    Win32::Foundation::POINT,
     Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DwmSetWindowAttribute},
+    Win32::System::Com::IStream,
     Win32::UI::{
         Controls::Dialogs::{
             GetOpenFileNameW, GetSaveFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT,
@@ -72,9 +77,11 @@ use windows::{
         },
         Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT, VK_TAB},
         WindowsAndMessaging::{
-            ASFW_ANY, AllowSetForegroundWindow, HWND_TOP, IDRETRY, IDYES, MB_DEFBUTTON2, MB_ICONERROR,
-            MB_ICONINFORMATION, MB_ICONQUESTION, MB_ICONWARNING, MB_RETRYCANCEL, MB_YESNO, MESSAGEBOX_RESULT,
-            MESSAGEBOX_STYLE, MessageBoxW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
+            ASFW_ANY, AllowSetForegroundWindow, AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos,
+            HWND_TOP, IDRETRY, IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION,
+            MB_ICONWARNING, MB_RETRYCANCEL, MB_YESNO, MESSAGEBOX_RESULT, MESSAGEBOX_STYLE, MF_SEPARATOR,
+            MF_STRING, MessageBoxW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, TPM_NONOTIFY,
+            TPM_RETURNCMD, TrackPopupMenu,
         },
     },
     core::{BOOL, HSTRING, Interface, PWSTR, w},
@@ -128,6 +135,9 @@ enum UserEvent {
     /// Whether a page about to sleep holds typed text: "true" or "false".
     Typed(TabId, String),
     Asleep(TabId, bool),
+    /// The site's icon as a `data:` address.
+    Icon(TabId, Option<String>),
+    Playing(TabId, bool),
     /// Classes and ids on a loaded page, as JSON.
     PageNames(TabId, String),
 }
@@ -144,6 +154,18 @@ enum UiCommand {
         id: TabId,
     },
     Activate {
+        id: TabId,
+    },
+    /// The tab was dragged to this place.
+    MoveTab {
+        id: TabId,
+        index: usize,
+    },
+    ToggleMute {
+        id: TabId,
+    },
+    /// A right click on a tab.
+    TabMenu {
         id: TabId,
     },
     Go {
@@ -237,6 +259,9 @@ struct UiTab<'a> {
     title: &'a str,
     loading: bool,
     rest: Rest,
+    pinned: bool,
+    playing: bool,
+    muted: bool,
 }
 
 struct Browser {
@@ -264,7 +289,7 @@ struct Browser {
     store: Store,
     /// Held by the first window only: that one restores and saves the open tabs.
     session_lock: Option<File>,
-    saved_session: Vec<(String, bool)>,
+    saved_session: Vec<SavedTab>,
     /// Addresses of closed tabs, the latest last. Forgotten on exit.
     closed: Vec<String>,
     /// Lines shown under the address bar.
@@ -380,6 +405,7 @@ impl Browser {
             let id = self.tabs.open();
             if let Some(tab) = self.tabs.get_mut(id) {
                 (tab.url, tab.title, tab.rest) = (saved.url, saved.title, Rest::Released);
+                (tab.pinned, tab.icon) = (saved.pinned, saved.icon);
             }
             active = if saved.active { Some(id) } else { active };
         }
@@ -392,7 +418,15 @@ impl Browser {
     fn save_session(&mut self) -> Result<()> {
         let active = self.tabs.active().map(|tab| tab.id);
         let open = self.tabs.iter().filter(|tab| tab.url != BLANK);
-        let session: Vec<_> = open.map(|tab| (tab.url.clone(), Some(tab.id) == active)).collect();
+        let session: Vec<_> = open
+            .map(|tab| SavedTab {
+                url: tab.url.clone(),
+                title: String::new(),
+                active: Some(tab.id) == active,
+                pinned: tab.pinned,
+                icon: tab.icon.clone(),
+            })
+            .collect();
         if self.session_lock.is_some() && session != self.saved_session {
             self.store.save_session(&session)?;
             self.saved_session = session;
@@ -442,6 +476,10 @@ impl Browser {
         attach_shortcuts(&view, &self.proxy)?;
         attach_page_events(&view, id, &self.proxy)?;
         attach_page_names(&view, id, &self.proxy)?;
+        attach_icon_and_sound(&view, id, &self.proxy)?;
+        if self.tabs.get(id).is_some_and(|tab| tab.muted) {
+            set_muted(&view, true)?;
+        }
         attach_new_windows(&view, &self.proxy)?;
         attach_downloads(&view, id, self.downloads.clone())?;
         attach_blocker(&view, self.blocker.clone(), main_url)?;
@@ -516,7 +554,25 @@ impl Browser {
                     view.reload()?;
                 }
             }
-            UserEvent::Ui(UiCommand::Ready) => {}
+            UserEvent::Ui(UiCommand::Ready) => {
+                for tab in self.tabs.iter() {
+                    self.send_icon(tab)?;
+                }
+            }
+            UserEvent::Icon(id, icon) => {
+                if let Some(tab) = self.tabs.get_mut(id) {
+                    tab.icon = icon.map(Rc::from);
+                    self.send_icon(self.tabs.get(id).expect("found above"))?;
+                }
+            }
+            UserEvent::Playing(id, playing) => {
+                if let Some(tab) = self.tabs.get_mut(id) {
+                    tab.playing = playing;
+                }
+            }
+            UserEvent::Ui(UiCommand::MoveTab { id, index }) => self.tabs.move_to(id, index),
+            UserEvent::Ui(UiCommand::ToggleMute { id }) => self.toggle_mute(id)?,
+            UserEvent::Ui(UiCommand::TabMenu { id }) => self.tab_menu(id)?,
             UserEvent::SourceChanged(id) => {
                 if let (Some(view), Some(tab)) = (self.views.get(&id), self.tabs.get_mut(id)) {
                     tab.url = view.url()?;
@@ -619,6 +675,50 @@ impl Browser {
         }
         self.sync()?;
         Ok(self.tabs.active().is_some())
+    }
+
+    /// Icons are large next to the rest of the state, so they travel only when they change.
+    fn send_icon(&self, tab: &Tab) -> Result<()> {
+        let message = serde_json::to_string(&(tab.id, tab.icon.as_deref()))?;
+        Ok(self.ui.evaluate_script(&format!("window.setIcon?.(...{message})"))?)
+    }
+
+    fn toggle_mute(&mut self, id: TabId) -> Result<()> {
+        let Some(tab) = self.tabs.get_mut(id) else { return Ok(()) };
+        tab.muted = !tab.muted;
+        // A released tab has no view; its next one starts muted.
+        self.views.get(&id).map_or(Ok(()), |view| set_muted(view, tab.muted))
+    }
+
+    /// Windows' own menu, because our strip is too low to hold one.
+    fn tab_menu(&mut self, id: TabId) -> Result<()> {
+        const PIN: usize = 1;
+        const MUTE: usize = 2;
+        const CLOSE: usize = 3;
+        let Some(tab) = self.tabs.get(id) else { return Ok(()) };
+        let pin = if tab.pinned { w!("&Rögzítés feloldása") } else { w!("&Rögzítés") };
+        let mute = if tab.muted { w!("&Hang bekapcsolása") } else { w!("&Némítás") };
+        // SAFETY: the menu lives until `DestroyMenu`, the texts are static, the window is ours.
+        let chosen = unsafe {
+            let menu = CreatePopupMenu()?;
+            AppendMenuW(menu, MF_STRING, PIN, pin)?;
+            AppendMenuW(menu, MF_STRING, MUTE, mute)?;
+            AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
+            AppendMenuW(menu, MF_STRING, CLOSE, w!("Lap &bezárása"))?;
+            let mut at = POINT::default();
+            GetCursorPos(&mut at)?;
+            let chosen =
+                TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, at.x, at.y, None, self.hwnd(), None);
+            DestroyMenu(menu)?;
+            chosen.0 as usize
+        };
+        match chosen {
+            PIN => self.tabs.toggle_pin(id),
+            MUTE => self.toggle_mute(id)?,
+            CLOSE => self.close_tab(id)?,
+            _ => {}
+        }
+        Ok(())
     }
 
     /// Opens the engine's own find bar. A focused page does this by itself on Ctrl+F;
@@ -824,7 +924,7 @@ impl Browser {
             // SAFETY: the out-pointer is a valid local and `view` is alive.
             unsafe { view.webview().cast::<ICoreWebView2_3>()?.IsSuspended(&mut suspended)? };
             if suspended.as_bool() {
-                tab.rest = Rest::Released;
+                (tab.rest, tab.playing) = (Rest::Released, false);
                 self.views.remove(&id);
             } else {
                 tab.rest = Rest::Awake; // something woke it, so it has to sleep again first
@@ -923,7 +1023,15 @@ impl Browser {
             tabs: self
                 .tabs
                 .iter()
-                .map(|tab| UiTab { id: tab.id, title: &tab.title, loading: tab.loading, rest: tab.rest })
+                .map(|tab| UiTab {
+                    id: tab.id,
+                    title: &tab.title,
+                    loading: tab.loading,
+                    rest: tab.rest,
+                    pinned: tab.pinned,
+                    playing: tab.playing,
+                    muted: tab.muted,
+                })
                 .collect(),
             active: self.tabs.active().map(|tab| tab.id),
             url: if url == BLANK { String::new() } else { url },
@@ -1169,6 +1277,63 @@ fn attach_page_names(view: &WebView, id: TabId, proxy: &EventLoopProxy<UserEvent
     }));
     // SAFETY: the webview is live and we are on its thread.
     unsafe { view.webview().add_WebMessageReceived(&handler, &mut 0)? };
+    Ok(())
+}
+
+fn attach_icon_and_sound(view: &WebView, id: TabId, proxy: &EventLoopProxy<UserEvent>) -> Result<()> {
+    let icons = proxy.clone();
+    let icon_changed = FaviconChangedEventHandler::create(Box::new(move |sender, _| {
+        let Some(sender) = sender else { return Ok(()) };
+        let icons = icons.clone();
+        let read = GetFaviconCompletedHandler::create(Box::new(move |_, png| {
+            post(&icons, UserEvent::Icon(id, png.and_then(|png| data_address(&png))));
+            Ok(())
+        }));
+        // SAFETY: `sender` lives for this call.
+        unsafe { sender.cast::<ICoreWebView2_15>()?.GetFavicon(COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, &read) }
+    }));
+    let sound = proxy.clone();
+    let sound_changed = IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |sender, _| {
+        let Some(sender) = sender else { return Ok(()) };
+        let mut playing = BOOL::default();
+        // SAFETY: the out-pointer is a valid local; `sender` lives for this call.
+        unsafe { sender.cast::<ICoreWebView2_8>()?.IsDocumentPlayingAudio(&mut playing)? };
+        post(&sound, UserEvent::Playing(id, playing.as_bool()));
+        Ok(())
+    }));
+    // SAFETY: the webview is live and we are on its thread.
+    unsafe {
+        view.webview().cast::<ICoreWebView2_15>()?.add_FaviconChanged(&icon_changed, &mut 0)?;
+        view.webview()
+            .cast::<ICoreWebView2_8>()?
+            .add_IsDocumentPlayingAudioChanged(&sound_changed, &mut 0)?;
+    }
+    Ok(())
+}
+
+/// `None` for a page without an icon, or with an unreasonably large one.
+fn data_address(png: &IStream) -> Option<String> {
+    const LIMIT: usize = 64 * 1024;
+    let mut bytes = Vec::new();
+    let mut part = [0u8; 4096];
+    loop {
+        let mut read = 0;
+        // SAFETY: the pointer and the size describe `part`, and `read` is a valid local.
+        unsafe { png.Read(part.as_mut_ptr().cast(), part.len() as u32, Some(&mut read)) }.ok().ok()?;
+        if read == 0 {
+            break;
+        }
+        bytes.extend_from_slice(&part[..read as usize]);
+        if bytes.len() > LIMIT {
+            return None;
+        }
+    }
+    (!bytes.is_empty()).then(|| format!("data:image/png;base64,{}", BASE64_STANDARD.encode(bytes)))
+}
+
+fn set_muted(view: &WebView, muted: bool) -> Result<()> {
+    // SAFETY: the webview is live and we are on its thread.
+    unsafe { view.webview().cast::<ICoreWebView2_8>()?.SetIsMuted(muted)? };
     Ok(())
 }
 

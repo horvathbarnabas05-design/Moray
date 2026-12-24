@@ -52,6 +52,29 @@ export const answer = pid => new Promise((done, fail) => execFile('powershell', 
   }
   exit 1`], (error, out) => error ? fail(new Error('no dialog')) : done(out.trim())))
 
+// Chooses the nth item of the program's open menu with the arrow keys.
+export const choose = (pid, nth) => new Promise((done, fail) => execFile('powershell', ['-NoProfile', '-Command', `
+  Add-Type @'
+  using System; using System.Runtime.InteropServices;
+  public static class M {
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  }
+'@
+  for ($i = 0; $i -lt 100; $i++) {
+    $h = [IntPtr]::Zero
+    while (($h = [M]::FindWindowEx([IntPtr]::Zero, $h, '#32768', [NullString]::Value)) -ne [IntPtr]::Zero) {
+      $owner = 0; [void][M]::GetWindowThreadProcessId($h, [ref]$owner)
+      if ($owner -ne ${pid} -or -not [M]::IsWindowVisible($h)) { continue }
+      foreach ($key in @(0x28) * ${nth} + 0x0D) { [void][M]::PostMessage($h, 0x100, [IntPtr]$key, [IntPtr]::Zero) }
+      exit 0
+    }
+    Start-Sleep -Milliseconds 100
+  }
+  exit 1`], error => error ? fail(new Error('no menu')) : done()))
+
 export async function serve(answer) {
   const hits = []
   const site = createServer((request, response) => {

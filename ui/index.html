@@ -49,6 +49,21 @@
   .loading .name { color: var(--mark) }
   .active.loading .name { color: var(--accent) }
   .close { width: 24px; height: 24px; margin-right: 4px; flex: none; padding: 0 }
+  .favicon { flex: none; width: 16px; height: 16px; margin-left: 12px; pointer-events: none; text-align: center; line-height: 16px }
+  .favicon:empty { display: none }
+  .favicon:not(:empty) + .name { padding-left: 8px }
+  .favicon img { display: block; width: 16px; height: 16px }
+  .asleep .favicon, .released .favicon { opacity: .6 }
+  .pinned { flex: none; width: 40px; min-width: 40px; position: relative }
+  .tab.pinned.active { min-width: 40px }
+  .pinned .favicon { position: absolute }
+  .pinned .name { padding: 0; color: transparent }
+  .pinned .close { display: none }
+  .sound { width: 24px; height: 24px; flex: none; padding: 0 }
+  .sound svg { width: 15px; height: 15px }
+  .pinned .sound { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px }
+  .pinned .sound svg { width: 12px; height: 12px }
+  .dragged { z-index: 1; position: relative; opacity: .9 }
   .close svg { width: 12px; height: 12px; stroke-width: 2.2 }
   .tab:not(.active):not(:hover) .close { opacity: .75 }
   #new { width: 32px; height: 30px; flex: none; padding: 0 }
@@ -111,6 +126,8 @@
   <symbol id="i-key" viewBox="0 0 20 20"><circle cx="6.500" cy="13.500" r="3.500"/><path d="m9 11 7.500-7.500M13 7l2.500 2.500"/></symbol>
   <symbol id="i-settings" viewBox="0 0 20 20"><path d="M3 6h6M13 6h4M3 14h3M10 14h7"/><circle cx="11" cy="6" r="2"/><circle cx="8" cy="14" r="2"/></symbol>
   <symbol id="i-plus" viewBox="0 0 20 20"><path d="M10 4v12M4 10h12"/></symbol>
+  <symbol id="i-sound" viewBox="0 0 20 20"><path d="M3 8v4h3l4 3.500v-11L6 8zM13 7.500a3.500 3.500 0 0 1 0 5M15 5a7 7 0 0 1 0 10"/></symbol>
+  <symbol id="i-muted" viewBox="0 0 20 20"><path d="M3 8v4h3l4 3.500v-11L6 8zM13 8l4 4M17 8l-4 4"/></symbol>
   <symbol id="i-close" viewBox="0 0 12 12"><path d="m2 2 8 8M10 2l-8 8"/></symbol>
   <symbol id="i-off" viewBox="0 0 20 20"><path d="M10 2.500 16 4.700v4.500c0 3.900-2.500 6.800-6 8.300-3.500-1.500-6-4.400-6-8.300V4.700zM3 17 17 3"/></symbol>
   <symbol id="i-mark" viewBox="28 18 212 216"><path fill-rule="evenodd" d="M28 40L82 18V92C93 83 107 79 122 79C164 79 194 107 194 148L230 168.800C238 173.500 241 183 238 193L230 216C226 228 217 234 204 234H132C119 234 110 228 106 216L98 193C95 183 98 173.500 106 168.800L142 148C142 137 133 130 119 130C98 130 82 143 82 164V234H28Z M118 184L148 197C146 206 138 210 130 207C122 204 117 195 118 184Z M218 184L188 197C190 206 198 210 206 207C214 204 219 195 218 184Z"/></symbol>
@@ -184,11 +201,64 @@
   }
   const commands = () => Object.entries(COMMANDS).map(([name, text]) => part('button', name, text))
 
+  const icons = new Map
+  const showIcon = (box, id) => {
+    const address = icons.get(id)
+    box.replaceChildren(address ? Object.assign(new Image, { src: address, alt: '' }) : box.dataset.letter)
+  }
+  window.setIcon = (id, address) => {
+    icons.set(id, address)
+    const box = document.querySelector(`.tab[data-id="${id}"] .favicon`)
+    if (box) showIcon(box, id)
+  }
+
+  // Dragging a tab: the others make room, and Rust gets the new place at the end.
+  let drag = null
+  $('tabs').onpointerdown = event => {
+    const box = event.target.closest('.tab')
+    if (box && event.button === 0 && !event.target.closest('.close, .sound')) drag = { box, x: event.clientX }
+  }
+  $('tabs').onpointermove = event => {
+    if (!drag) return
+    const dx = event.clientX - drag.x
+    if (!drag.moved) {
+      if (Math.abs(dx) < 6) return
+      if (!drag.box.isConnected || !event.buttons) return drag = null
+      const boxes = [...$('tabs').children]
+      Object.assign(drag, { moved: true, boxes, from: boxes.indexOf(drag.box), places: boxes.map(box => box.getBoundingClientRect()) })
+      drag.box.classList.add('dragged')
+      $('tabs').setPointerCapture(event.pointerId)
+    }
+    const { box, boxes, from, places } = drag
+    const middle = index => places[index].left + places[index].width / 2
+    const same = index => boxes[index].classList.contains('pinned') === box.classList.contains('pinned')
+    drag.to = from
+    while (drag.to > 0 && same(drag.to - 1) && middle(from) + dx < middle(drag.to - 1)) drag.to--
+    while (drag.to < boxes.length - 1 && same(drag.to + 1) && middle(from) + dx > middle(drag.to + 1)) drag.to++
+    boxes.forEach((other, index) => {
+      const left = index > from && index <= drag.to, right = index < from && index >= drag.to
+      const shift = other === box ? dx : (right - left) * (places[from].width + 2)
+      other.style.transform = shift ? `translateX(${shift}px)` : ''
+    })
+  }
+  $('tabs').onpointerup = $('tabs').onpointercancel = () => {
+    if (drag?.moved) {
+      drawn = '' // the answer has to redraw the strip even if nothing changed
+      send('move_tab', { id: Number(drag.box.dataset.id), index: drag.to })
+    }
+    drag = null
+  }
+  $('tabs').oncontextmenu = event => {
+    event.preventDefault()
+    const box = event.target.closest('.tab')
+    if (box) send('tab_menu', { id: Number(box.dataset.id) })
+  }
+
   window.render = state => {
     document.documentElement.classList.toggle('private', state.private)
     $('private').hidden = !state.private
     const strip = JSON.stringify([state.tabs, state.active])
-    if (strip !== drawn) { // redrawing mid-click would swallow the click
+    if (strip !== drawn && !drag?.moved) { // redrawing mid-click would swallow the click
       drawn = strip
       $('tabs').replaceChildren(...state.tabs.map(tab => {
         const box = document.createElement('div')
@@ -196,7 +266,11 @@
         box.classList.toggle('active', tab.id === state.active)
         box.classList.toggle('loading', tab.loading)
         if (tab.id !== state.active) box.classList.add(tab.rest)
+        box.classList.toggle('pinned', tab.pinned)
         box.dataset.id = tab.id
+        const favicon = part('span', 'favicon', '')
+        favicon.dataset.letter = tab.pinned ? (tab.title || '•')[0].toUpperCase() : ''
+        showIcon(favicon, tab.id)
         const name = document.createElement('button')
         name.className = 'name'
         name.textContent = name.title = tab.title || 'Új lap'
@@ -207,9 +281,17 @@
         close.innerHTML = '<svg aria-hidden="true"><use href="#i-close"/></svg>'
         close.title = 'Lap bezárása (Ctrl+W)'
         close.setAttribute('aria-label', 'Lap bezárása: ' + name.textContent)
-        box.append(name, close)
+        box.append(favicon, name)
+        if (tab.playing || tab.muted) {
+          const sound = icon('button', 'sound', tab.muted ? 'muted' : 'sound')
+          sound.title = tab.muted ? 'Hang bekapcsolása' : 'Némítás'
+          sound.setAttribute('aria-label', sound.title + ': ' + name.textContent)
+          box.append(sound)
+        }
+        box.append(close)
         return box
       }))
+      for (const id of icons.keys()) if (!state.tabs.some(tab => tab.id === id)) icons.delete(id)
     }
     if (state.active !== active) editing = false
     active = state.active
@@ -358,7 +440,8 @@
     const box = event.target.closest('.tab')
     if (!box || event.button === 2) return
     const close = event.button === 1 || event.target.closest('.close')
-    send(close ? 'close' : 'activate', { id: Number(box.dataset.id) })
+    const sound = event.button === 0 && event.target.closest('.sound')
+    send(sound ? 'toggle_mute' : close ? 'close' : 'activate', { id: Number(box.dataset.id) })
   }
   const passwords = (action, rest) => send('passwords', { action, ...rest })
   $('key').onclick = () => passwords('toggle')

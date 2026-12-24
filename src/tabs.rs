@@ -1,6 +1,9 @@
 //! Tab order and selection. Knows nothing about windows or webviews.
 
-use std::time::{Duration, Instant};
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -45,6 +48,12 @@ pub struct Tab {
     pub typed: bool,
     /// Where to go when a released tab is shown again.
     pub url: String,
+    /// The site's icon as a `data:` address.
+    pub icon: Option<Rc<str>>,
+    /// Kept small at the start of the strip.
+    pub pinned: bool,
+    pub playing: bool,
+    pub muted: bool,
 }
 
 impl Tab {
@@ -60,7 +69,7 @@ impl Tab {
     }
 }
 
-/// Invariant: `active` names a tab in `list`, or `list` is empty.
+/// Invariants: `active` names a tab in `list`, or `list` is empty; pinned tabs come first.
 #[derive(Debug, Default)]
 pub struct Tabs {
     list: Vec<Tab>,
@@ -73,7 +82,7 @@ impl Tabs {
     pub fn open(&mut self) -> TabId {
         let id = TabId(self.next_id);
         self.next_id += 1;
-        let at = self.active_index().map_or(self.list.len(), |i| i + 1);
+        let at = self.active_index().map_or(self.list.len(), |i| i + 1).max(self.pinned());
         self.list.insert(
             at,
             Tab {
@@ -85,6 +94,10 @@ impl Tabs {
                 hidden_since: None,
                 typed: false,
                 url: String::new(),
+                icon: None,
+                pinned: false,
+                playing: false,
+                muted: false,
             },
         );
         self.active = Some(id);
@@ -106,6 +119,27 @@ impl Tabs {
         }
     }
 
+    /// Moves a tab to `index`, or as near as the pinned tabs allow.
+    pub fn move_to(&mut self, id: TabId, index: usize) {
+        let Some(from) = self.index(id) else { return };
+        let tab = self.list.remove(from);
+        let pinned = self.pinned();
+        let index = if tab.pinned { index.min(pinned) } else { index.clamp(pinned, self.list.len()) };
+        self.list.insert(index, tab);
+    }
+
+    pub fn toggle_pin(&mut self, id: TabId) {
+        let Some(tab) = self.get_mut(id) else { return };
+        tab.pinned = !tab.pinned;
+        // Next to the border between the two kinds.
+        let index = if tab.pinned { usize::MAX } else { 0 };
+        self.move_to(id, index);
+    }
+
+    fn pinned(&self) -> usize {
+        self.list.iter().filter(|tab| tab.pinned).count()
+    }
+
     pub fn cycle(&mut self, forward: bool) {
         let Some(index) = self.active_index() else { return };
         let count = self.list.len();
@@ -119,6 +153,10 @@ impl Tabs {
 
     pub fn get_mut(&mut self, id: TabId) -> Option<&mut Tab> {
         self.list.iter_mut().find(|tab| tab.id == id)
+    }
+
+    pub fn get(&self, id: TabId) -> Option<&Tab> {
+        self.list.iter().find(|tab| tab.id == id)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Tab> {
@@ -183,6 +221,26 @@ mod tests {
         assert_eq!(active(&tabs), Some(a));
         tabs.cycle(false);
         assert_eq!(active(&tabs), Some(c));
+    }
+
+    #[test]
+    fn pinned_tabs_stay_in_front() {
+        let (mut tabs, [a, b, c]) = three();
+        let order = |tabs: &Tabs| tabs.iter().map(|tab| tab.id).collect::<Vec<_>>();
+        tabs.move_to(c, 0);
+        assert_eq!(order(&tabs), [c, a, b]);
+        tabs.toggle_pin(b);
+        tabs.toggle_pin(a);
+        assert_eq!(order(&tabs), [b, a, c]);
+        tabs.move_to(c, 0);
+        assert_eq!(order(&tabs), [b, a, c], "not before the pinned ones");
+        tabs.move_to(b, 9);
+        assert_eq!(order(&tabs), [a, b, c], "not after the others");
+        tabs.activate(a);
+        let new = tabs.open();
+        assert_eq!(order(&tabs), [a, b, new, c]);
+        tabs.toggle_pin(a);
+        assert_eq!(order(&tabs), [b, a, new, c]);
     }
 
     #[test]
