@@ -7,6 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod address;
+mod apps;
 mod block;
 mod chrome;
 mod cookies;
@@ -35,6 +36,7 @@ use std::{
 };
 
 use adblock::Engine;
+use apps::Apps;
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use block::Blocker;
 use hide::Hidden;
@@ -81,7 +83,7 @@ use windows::{
     Win32::Foundation::POINT,
     Win32::Graphics::Gdi::ClientToScreen,
     Win32::System::Com::{IStream, STREAM_SEEK_SET},
-    Win32::UI::Shell::SHCreateMemStream,
+    Win32::UI::Shell::{SHCreateMemStream, SetCurrentProcessExplicitAppUserModelID},
     Win32::UI::{
         Controls::Dialogs::{
             GetOpenFileNameW, GetSaveFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT,
@@ -106,6 +108,7 @@ use wry::{
 };
 
 /// Height of the tab strip plus address bar; `ui/index.html` fills it.
+const STRIP_HEIGHT: f64 = 40.0;
 const UI_HEIGHT: f64 = 84.0;
 /// Height of the password or settings bar.
 const EXTRA_BAR_HEIGHT: f64 = 44.0;
@@ -123,6 +126,7 @@ const START_REPORT_ROWS: usize = 5;
 /// Bytes of a site's icon, and of the picture of a page before the overview makes it small.
 const MAX_ICON: usize = 64 * 1024;
 const MAX_SHOT: usize = 16 * 1024 * 1024;
+const MAX_APP_ICON: usize = 1024 * 1024;
 const MAX_BACKGROUND: usize = 8 * 1024 * 1024;
 /// Replaces wry's defaults, which switch SmartScreen off and let pages start sound on their own.
 /// These two only keep Edge's own menus off web pages.
@@ -173,6 +177,8 @@ enum UserEvent {
     Free(TabId, bool),
     NoArticle,
     NoVideo,
+    /// What the page with this address and icon says about itself as an app.
+    AppFound(String, Option<String>, serde_json::Value),
     /// A picture of the whole page as PNG, with the page's title, and whether its end is missing.
     WholePage(String, Option<(Vec<u8>, bool)>),
     /// The number of a version newer than this one.
@@ -276,6 +282,14 @@ enum UiCommand {
     },
     ToggleReader,
     PictureInPicture,
+    /// Gives the site a window of its own, or takes it away.
+    ToggleApp,
+    /// The answer of our own view, which drew the icon as base64 PNG.
+    AddApp {
+        name: String,
+        url: String,
+        icon: String,
+    },
     SaveWholePage,
     ShowUpdate,
     Settings(Settings),
@@ -342,6 +356,8 @@ enum Shortcut {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct UiState<'a> {
+    /// The window belongs to one site.
+    app: bool,
     tabs: Vec<UiTab<'a>>,
     active: Option<TabId>,
     group: &'a str,
@@ -437,6 +453,8 @@ struct Browser {
     /// Leaves no trace: the engine keeps nothing on disk, and we store nothing
     /// unless the user asks for it, such as a bookmark or a password.
     private: bool,
+    app: bool,
+    apps: Apps,
     settings: Settings,
     settings_file: PathBuf,
     background_file: PathBuf,
@@ -470,27 +488,40 @@ struct Browser {
 }
 
 impl Browser {
-    fn new(event_loop: &EventLoop<UserEvent>, private: bool) -> Result<Self> {
+    /// `app` is the address of the only site that the window is for.
+    fn new(event_loop: &EventLoop<UserEvent>, private: bool, app: Option<&str>) -> Result<Self> {
+        let data = data_dir()?;
+        let apps = Apps::load(&data);
+        let host = app.and_then(block::host).unwrap_or_default();
+        let title = match app {
+            Some(url) => apps.name(url).unwrap_or(&host),
+            None if private => "Hellbender – privát",
+            None => "Hellbender",
+        };
+        if app.is_some() {
+            // SAFETY: the string is null-terminated and outlives the call.
+            unsafe { SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(apps::id(&host)))? };
+        }
+        let icon = app.and_then(|url| Icon::from_path(apps.icon(url)?, None).ok());
         let window = WindowBuilder::new()
-            .with_title(if private { "Hellbender – privát" } else { "Hellbender" })
+            .with_title(title)
             // The first icon that build.rs puts into the program.
-            .with_window_icon(Icon::from_resource(1, None).ok())
+            .with_window_icon(icon.or(Icon::from_resource(1, None).ok()))
             .with_inner_size(LogicalSize::new(1280.0, 860.0))
             .with_min_inner_size(LogicalSize::new(480.0, 320.0))
             .with_decorations(false) // the tab strip is the title bar
             .build(event_loop)?;
         let proxy = event_loop.create_proxy();
 
-        let data = data_dir()?;
         let password_file = data.join("passwords.bin");
         std::fs::create_dir_all(&data)?;
         let store = open_store(&data.join("pages.db"))?;
         let lock = || File::create(data.join("session.lock")).ok().filter(|file| file.try_lock().is_ok());
-        let session_lock = if private { None } else { lock() };
+        let session_lock = if private || app.is_some() { None } else { lock() };
         let blocker = Rc::new(Blocker::new(data.join("allowed-sites.txt"), !private));
         let filters = proxy.clone();
         block::keep_updated(data.join("filters"), move |engine| post(&filters, UserEvent::Filters(engine)));
-        if !private {
+        if !private && app.is_none() {
             let news = proxy.clone();
             update::watch(data.join("release.json"), move |version| post(&news, UserEvent::Update(version)));
         }
@@ -540,6 +571,8 @@ impl Browser {
             minimised: false,
             maximised: false,
             private,
+            app: app.is_some(),
+            apps,
             settings,
             settings_file,
             background_file,
@@ -696,6 +729,15 @@ impl Browser {
     /// Returns `false` once the last tab is gone and the browser should exit.
     fn handle(&mut self, event: UserEvent) -> Result<bool> {
         match event {
+            // These need the tabs or the address bar.
+            UserEvent::Shortcut(
+                Shortcut::NewTab | Shortcut::ReopenTab | Shortcut::Overview | Shortcut::FocusAddress,
+            ) if self.app => return Ok(true),
+            UserEvent::OpenTab(url) if self.app => {
+                if store::is_web(&url) {
+                    std::process::Command::new(std::env::current_exe()?).arg(url).spawn()?;
+                }
+            }
             UserEvent::OpenTab(url) => self.open_tab(&url)?,
             UserEvent::OpenLink(link) => {
                 self.window.set_minimized(false);
@@ -775,6 +817,9 @@ impl Browser {
                     })?;
                 }
             }
+            UserEvent::Ui(UiCommand::ToggleApp) => self.toggle_app()?,
+            UserEvent::AppFound(page, icon, found) => self.draw_app_icon(&page, icon.as_deref(), &found)?,
+            UserEvent::Ui(UiCommand::AddApp { name, url, icon }) => self.add_app(&name, &url, &icon),
             UserEvent::Ui(UiCommand::SaveWholePage) => {
                 if let (Some(view), Some(tab)) = (self.active_view(), self.tabs.active()) {
                     let (proxy, title) = (self.proxy.clone(), tab.title.clone());
@@ -1200,6 +1245,15 @@ impl Browser {
             ),
             (w!("Kép a kép&ben"), on_page, Some(UiCommand::PictureInPicture)),
             (w!("Képernyőkép az &egész oldalról…"), on_page, Some(UiCommand::SaveWholePage)),
+            (
+                if later.is_some_and(|tab| self.apps.name(&tab.url).is_some()) {
+                    w!("&Alkalmazás törlése…")
+                } else {
+                    w!("Webhely &alkalmazásként…")
+                },
+                if later.is_some() && !self.private { MF_STRING } else { MF_GRAYED },
+                Some(UiCommand::ToggleApp),
+            ),
             (PCWSTR::null(), MF_STRING, None),
             (w!("&Jelszavak"), bar(ExtraBar::Passwords), Some(UiCommand::Passwords(PasswordCommand::Toggle))),
             (w!("&Memóriahasználat"), bar(ExtraBar::Memory), Some(UiCommand::ToggleMemory)),
@@ -1214,6 +1268,60 @@ impl Browser {
             post(&self.proxy, UserEvent::Ui(command));
         }
         Ok(())
+    }
+
+    fn toggle_app(&mut self) -> Result<()> {
+        let (Some(view), Some(tab)) = (self.active_view(), self.tabs.active()) else { return Ok(()) };
+        let page = tab.url.clone();
+        if let Some(name) = self.apps.name(&page) {
+            let question = format!(
+                "Törlöd a(z) „{name}” alkalmazást?\n\nCsak a külön ablaka és a Start menüs ikonja tűnik el. A bejelentkezésed megmarad."
+            );
+            if self.confirm(&question)
+                && let Err(error) = self.apps.remove(&page)
+            {
+                self.inform(&format!("Nem tudtam törölni.\n\n{error}"));
+            }
+            return Ok(());
+        }
+        let (proxy, icon) = (self.proxy.clone(), tab.icon.as_deref().map(str::to_owned));
+        Ok(ask_page(&view.webview(), include_str!("../ui/app.js"), move |found| {
+            post(&proxy, UserEvent::AppFound(page, icon, found.unwrap_or_default()));
+        })?)
+    }
+
+    /// The page only proposes. Its picture is drawn again by our own view, so Windows gets a harmless one.
+    fn draw_app_icon(&self, page: &str, small: Option<&str>, found: &serde_json::Value) -> Result<()> {
+        let Ok(site) = url::Url::parse(page) else { return Ok(()) };
+        let text = |name: &str| found[name].as_str().unwrap_or_default();
+        let start = url::Url::parse(text("start")).ok().filter(|start| start.origin() == site.origin());
+        let start = start.or(site.join("/").ok()).ok_or("no address")?;
+        let name = match text("name") {
+            "" => site.host_str().unwrap_or_default().trim_start_matches("www."),
+            name => name,
+        };
+        let name = file_name(&name.chars().filter(|c| !is_invisible(*c)).take(40).collect::<String>());
+        let big = Some(text("icon"))
+            .filter(|icon| icon.starts_with("data:image/png;base64,") && icon.len() < MAX_APP_ICON);
+        let message = serde_json::to_string(&(name, start.as_str(), big, small))?;
+        Ok(self.ui.evaluate_script(&format!("window.drawAppIcon?.(...{message})"))?)
+    }
+
+    fn add_app(&mut self, name: &str, url: &str, icon: &str) {
+        let host = block::host(url).unwrap_or_default();
+        let question = format!(
+            "Külön alkalmazás legyen a(z) „{name}”?\n\nWebhely: {host}\n\n\
+             Saját ablakot és ikont kap a Start menüben, fülek nélkül. A bejelentkezésed közös marad a böngészővel."
+        );
+        if !self.confirm(&question) {
+            return;
+        }
+        let added =
+            BASE64_STANDARD.decode(icon).map_err(Into::into).and_then(|png| self.apps.add(url, name, &png));
+        self.inform(&match added {
+            Ok(()) => format!("Kész. A Start menüben a „Hellbender alkalmazások” mappában találod: {name}"),
+            Err(error) => format!("Nem tudtam létrehozni.\n\n{error}"),
+        });
     }
 
     fn measure_memory(&self) -> Result<()> {
@@ -1758,6 +1866,7 @@ impl Browser {
             update: self.update.as_deref(),
             blocking: self.blocker.is_on(&url),
             private: self.private,
+            app: self.app,
             maximised: self.maximised,
             bookmarked: self.store.is_bookmarked(&url)?,
             tabs: self
@@ -1862,7 +1971,7 @@ impl Browser {
             }
             Some(_) => EXTRA_BAR_HEIGHT,
         };
-        self.scaled(UI_HEIGHT + extra)
+        self.scaled(if self.app { STRIP_HEIGHT } else { UI_HEIGHT } + extra)
     }
 
     fn scaled(&self, height: f64) -> u32 {
@@ -1909,6 +2018,11 @@ fn file_name(title: &str) -> String {
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect::<String>();
     let name = name.trim_matches(['.', ' ']);
     if name.is_empty() { "Hellbender".into() } else { name.into() }
+}
+
+/// Characters that could make a name look like another one.
+fn is_invisible(c: char) -> bool {
+    matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
 }
 
 /// Calls a method of the engine's DevTools protocol; `None` means that it failed.
@@ -2396,6 +2510,7 @@ fn set_up(remove: bool) -> Result<()> {
         }
     }
     if remove {
+        Apps::load(&data).remove_all()?;
         install::uninstall()?;
         let text = format!("A Hellbendert eltávolítottam. Az adataid itt maradtak:\n{}", data.display());
         message(None, &text, MB_ICONINFORMATION);
@@ -2418,7 +2533,9 @@ fn run() -> Result<()> {
     if remove || install::is_setup(&std::env::current_exe()?) {
         return set_up(remove);
     }
-    if let (Some(link), false) = (urls.first(), has(PRIVATE)) {
+    let app = switches.iter().find_map(|switch| switch.strip_prefix(apps::SWITCH));
+    let app = app.filter(|url| store::is_web(url));
+    if let (Some(link), false) = (urls.first(), has(PRIVATE) || app.is_some()) {
         // This process was just started by the user, so it may pass on the right to come forward.
         // SAFETY: no preconditions. If it fails, the taskbar button flashes instead.
         let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
@@ -2427,9 +2544,10 @@ fn run() -> Result<()> {
         }
     }
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
-    let mut browser = Browser::new(&event_loop, has(PRIVATE))?;
+    let mut browser = Browser::new(&event_loop, has(PRIVATE), app)?;
     browser.layout()?;
-    let start = urls.first().and_then(|arg| address::resolve(arg, browser.settings.search));
+    let start = app.map(str::to_owned);
+    let start = start.or_else(|| address::resolve(urls.first()?, browser.settings.search));
     log(browser.restore_tabs());
     if browser.session_lock.is_some() {
         let proxy = browser.proxy.clone();

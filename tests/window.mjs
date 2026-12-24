@@ -73,7 +73,7 @@ try {
       try { return await choose(browser.pid, nth) } catch (error) { if (tries === 3) throw error }
     }
   }
-  for (const [nth, id] of [[4, 'hiding'], [8, 'passwords'], [9, 'memory'], [10, 'settings']]) {
+  for (const [nth, id] of [[4, 'hiding'], [9, 'passwords'], [10, 'memory'], [11, 'settings']]) {
     await menu(nth)
     await until(id, () => ui.run(`!$('${id}').hidden`))
   }

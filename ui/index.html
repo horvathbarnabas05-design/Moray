@@ -80,6 +80,14 @@
   .close svg { width: 12px; height: 12px; stroke-width: 2.2 }
   .tab:not(.active):not(:hover) .close { opacity: .75 }
   #new { width: 32px; height: 30px; flex: none; margin: auto 0; padding: 0 }
+  /* The window of one site: the strip is all there is. */
+  .app #logo, .app #group, .app #tabs, .app #new, .app #bar { display: none }
+  #app { display: flex; align-items: center; gap: 10px; min-width: 0; padding-left: 6px; white-space: nowrap }
+  #app[hidden] { display: none }
+  #app b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600 }
+  #app span { flex: none; max-width: 50vw; overflow: hidden; direction: rtl; text-overflow: ellipsis; color: var(--deep) }
+  #app .open { padding: 0 8px; border-radius: 6px; background: #b3261e; color: #fff }
+  #app button { width: 34px; height: 30px; flex: none; padding: 0 }
   #private, #update { flex: none; margin: auto 4px; padding: 4px 12px; border-radius: 10px; background: var(--mark); color: var(--river); font-weight: 600 }
   #update:hover:enabled { background: color-mix(in srgb, #fff 25%, var(--mark)) }
 
@@ -236,6 +244,10 @@
 </svg>
 <div id="top-edge"></div>
 <div id="strip">
+  <div id="app" hidden>
+    <button id="app-back" title="Vissza (Alt+←)" aria-label="Vissza"><svg aria-hidden="true"><use href="#i-back"/></svg></button>
+    <b></b><span title="Ezt a webhelyet látod"></span>
+  </div>
   <svg id="logo" aria-hidden="true"><use href="#i-mark"/></svg>
   <button id="group" title="Lapcsoport – kattintásra az összes lap (Ctrl+Shift+A)" hidden></button>
   <div id="tabs"></div>
@@ -366,6 +378,29 @@
   const showIcon = (box, id) => {
     const address = icons.get(id)
     box.replaceChildren(address ? Object.assign(new Image, { src: address, alt: '' }) : box.dataset.letter)
+  }
+  $('app-back').onclick = () => send('back')
+  // From the picture of the site, else its small icon or a letter on a tile.
+  window.drawAppIcon = async (name, url, big, small) => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 256, height: 256 }), pen = canvas.getContext('2d')
+    const load = async src => { try { const picture = Object.assign(new Image, { src }); await picture.decode(); return picture } catch { return null } }
+    const large = big && await load(big)
+    if (large) pen.drawImage(large, 0, 0, 256, 256)
+    else {
+      pen.fillStyle = '#0f3d42'
+      pen.roundRect(8, 8, 240, 240, 56)
+      pen.fill()
+      const picture = small && await load(small)
+      if (picture) pen.drawImage(picture, 64, 64, 128, 128)
+      else {
+        pen.fillStyle = '#f2b33d'
+        pen.font = '600 150px Bahnschrift, sans-serif'
+        pen.textAlign = 'center'
+        pen.textBaseline = 'middle'
+        pen.fillText([...name][0].toUpperCase(), 128, 136)
+      }
+    }
+    send('add_app', { name, url, icon: canvas.toDataURL().split(',')[1] })
   }
   window.setIcon = (id, address) => {
     icons.set(id, address)
@@ -528,11 +563,25 @@
   }
   let painted = 'null'
 
+  // Anybody on the way can read what goes to these.
+  const isOpen = url => /^http:\/\/(?!localhost[:/]|127\.|\[::1\])/.test(url)
+
   window.render = state => {
     if (JSON.stringify(state.colour) !== painted) paint(state.colour)
     painted = JSON.stringify(state.colour)
     document.documentElement.classList.toggle('private', state.private)
     $('private').hidden = !state.private
+    document.documentElement.classList.toggle('app', state.app)
+    $('app').hidden = !state.app
+    if (state.app) {
+      const [, title, site] = $('app').children
+      title.textContent = state.tabs[0]?.title ?? ''
+      try { site.textContent = new URL(state.url).host } catch { site.textContent = '' }
+      const open = isOpen(state.url)
+      site.classList.toggle('open', open)
+      if (open) site.textContent += ' – nem biztonságos'
+      $('app-back').disabled = !state.canBack
+    }
     document.documentElement.classList.toggle('maximised', state.maximised)
     $('maximise').title = state.maximised ? 'Előző méret' : 'Teljes méret'
     $('maximise').setAttribute('aria-label', $('maximise').title)
@@ -582,7 +631,7 @@
     url = state.url
     if (!editing && address.value !== url) address.value = url
     showSite()
-    $('insecure').hidden = !/^http:\/\/(?!localhost[:/]|127\.|\[::1\])/.test(url)
+    $('insecure').hidden = !isOpen(url)
     $('back').disabled = !state.canBack
     $('forward').disabled = !state.canForward
 

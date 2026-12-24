@@ -48,6 +48,6 @@ Safari-szerű kinézet és működés (a motor marad WebView2):
 32. ~~Oldalhoz színeződő sáv~~ ✔ (szürke oldalnál és privát ablakban a saját színe marad)
 33. ~~Adatvédelmi jelentés a pajzsnál és a kezdőlapon~~ ✔ (csak azt jegyzi meg, kinek ment volna a kérés, azt nem, hogy melyik oldalról)
 34. ~~Testreszabható kezdőlap: csempék, választható részek, háttérkép~~ ✔ (a háttérképből csak egy kicsinyített másolat marad meg)
-35. Webhely alkalmazásként
+35. ~~Webhely alkalmazásként: saját ablak, ikon és hely a Start menüben~~ ✔ (ugyanaz a menüpont törli; az új ablakban nyíló linkek a böngészőbe kerülnek)
 
 Nyitott: nincs digitális aláírás. Egy megnyitott helyi HTML-fájl képei és keretei hálózati megosztásra mutathatnak, ezt nem vizsgáltuk.

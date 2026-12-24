@@ -13,15 +13,16 @@ use std::{
 use windows::{
     Win32::{
         Foundation::ERROR_FILE_NOT_FOUND,
+        Storage::EnhancedStorage::PKEY_AppUserModel_ID,
         System::{
             Com::{
                 CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-                IPersistFile,
+                IPersistFile, StructuredStorage::PROPVARIANT,
             },
             Registry::{HKEY_CURRENT_USER, RegDeleteTreeW},
             Threading::CREATE_NO_WINDOW,
         },
-        UI::Shell::{IShellLinkW, ShellLink},
+        UI::Shell::{IShellLinkW, PropertiesSystem::IPropertyStore, ShellLink},
     },
     core::{HSTRING, Interface},
 };
@@ -45,6 +46,10 @@ fn shortcut() -> Result<PathBuf> {
     folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Hellbender.lnk")
 }
 
+fn app_shortcut(name: &str) -> Result<PathBuf> {
+    folder("APPDATA", &format!(r"Microsoft\Windows\Start Menu\Programs\Hellbender alkalmazások\{name}.lnk"))
+}
+
 /// The installer is this program under another name, such as "hellbender-setup (1).exe".
 pub fn is_setup(exe: &Path) -> bool {
     exe.file_stem().is_some_and(|name| name.to_string_lossy().to_lowercase().contains("setup"))
@@ -66,7 +71,7 @@ pub fn install() -> Result<PathBuf> {
         fs::write(&new, fs::read(from)?)?;
         fs::rename(new, &exe)?;
     }
-    create_shortcut(&exe)?;
+    create_shortcut(&shortcut()?, &exe, None)?;
     let path = exe.display();
     for (name, text) in [
         ("DisplayName", "Hellbender".into()),
@@ -82,27 +87,50 @@ pub fn install() -> Result<PathBuf> {
     Ok(exe)
 }
 
-fn create_shortcut(exe: &Path) -> Result<()> {
-    let file = shortcut()?;
+/// For a site with a window of its own: `arguments` open it, and `id` is that of its process.
+pub fn create_app_shortcut(name: &str, arguments: &str, icon: &Path, id: &str) -> Result<()> {
+    create_shortcut(&app_shortcut(name)?, &env::current_exe()?, Some((arguments, icon, id)))
+}
+
+pub fn remove_app_shortcut(name: &str) -> Result<()> {
+    let file = app_shortcut(name)?;
+    remove_if_there(&file)?;
+    if let Some(folder) = file.parent() {
+        let _ = fs::remove_dir(folder); // fails while other apps are in it
+    }
+    Ok(())
+}
+
+fn remove_if_there(file: &Path) -> std::io::Result<()> {
+    match fs::remove_file(file) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+fn create_shortcut(file: &Path, exe: &Path, app: Option<(&str, &Path, &str)>) -> Result<()> {
     fs::create_dir_all(file.parent().ok_or("no Start menu folder")?)?;
     // SAFETY: COM is initialized on this thread first, and every string outlives its call.
     unsafe {
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?; // the browser has done it already, which is fine
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
         link.SetPath(&HSTRING::from(exe))?;
-        link.SetDescription(&HSTRING::from("Könnyű böngésző alvó fülekkel"))?;
-        link.cast::<IPersistFile>()?.Save(&HSTRING::from(file.as_path()), true)?;
+        if let Some((arguments, icon, id)) = app {
+            link.SetArguments(&HSTRING::from(arguments))?;
+            link.SetIconLocation(&HSTRING::from(icon), 0)?;
+            let properties = link.cast::<IPropertyStore>()?;
+            properties.SetValue(&PKEY_AppUserModel_ID, &PROPVARIANT::from(id))?;
+            properties.Commit()?;
+        } else {
+            link.SetDescription(&HSTRING::from("Könnyű böngésző alvó fülekkel"))?;
+        }
+        link.cast::<IPersistFile>()?.Save(&HSTRING::from(file), true)?;
     }
     Ok(())
 }
 
 pub fn uninstall() -> Result<()> {
-    let removed = fs::remove_file(shortcut()?);
-    if let Err(error) = removed
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
-        return Err(error.into());
-    }
+    remove_if_there(&shortcut()?)?;
     default_browser::unregister()?;
     // SAFETY: the string is null-terminated and outlives the call.
     let result = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(LISTING)) };
