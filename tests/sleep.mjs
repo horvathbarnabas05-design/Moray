@@ -33,6 +33,7 @@ try {
   }
 
   await page('plain')
+  await until('plain title', () => state('plain')) // a page in the background may report it only later
   const draft = await open('draft')
   await type(draft, 'draft', 'unsent')
   const search = await open('search')
@@ -65,7 +66,7 @@ try {
 
   await show('draft')
   assert.equal(await (await page('draft')).run(`document.querySelector('#draft').value`), 'unsent')
-  assert.equal(await state('draft'), 'draft')
+  await until('draft awake', async () => (await state('draft')) === 'draft')
   step('the draft is still there after waking')
 
   await show('plain')

@@ -61,8 +61,9 @@ try {
   step('removal leaves only the browsing data')
 } finally {
   stopInstalled()
-  if (known(LISTING)) execFileSync('reg', ['delete', LISTING, '/f'], { stdio: 'ignore' }) // ours, see the check above
-  if (known(CLIENT)) execFileSync(process.argv[2] ?? 'target/debug/hellbender.exe', ['--unregister'])
+  // Someone may have installed the real one while this ran, so remove only entries that name our folder.
+  if (known(LISTING).includes(exe)) execFileSync('reg', ['delete', LISTING, '/f'], { stdio: 'ignore' })
+  if (known(CLIENT).includes(exe)) execFileSync(process.argv[2] ?? 'target/debug/hellbender.exe', ['--unregister'])
   await sleep(1000)
   try { rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }) } catch {}
 }

@@ -325,6 +325,8 @@ struct Browser {
     tabs: Tabs,
     shown: Option<TabId>,
     fullscreen: bool,
+    /// Then no tab is shown, so the active one can sleep too.
+    minimised: bool,
     /// Leaves no trace: the engine keeps nothing on disk, and we store nothing
     /// unless the user asks for it, such as a bookmark or a password.
     private: bool,
@@ -414,6 +416,7 @@ impl Browser {
             tabs: Tabs::default(),
             shown: None,
             fullscreen: false,
+            minimised: false,
             private,
             settings,
             settings_file,
@@ -1129,8 +1132,11 @@ impl Browser {
         let now = Instant::now();
         let limits = self.settings.limits();
         let steps: Vec<_> = self.tabs.iter().map(|tab| (tab.id, tab.next_step(now, limits))).collect();
+        let active = self.tabs.active().map(|tab| tab.id);
         for (id, step) in steps {
-            if step == Step::Wait || self.is_busy(id)? {
+            // The active tab only sleeps, so a minimised window comes back at once.
+            let keep = step == Step::Release && Some(id) == active;
+            if step == Step::Wait || keep || self.is_busy(id)? {
                 continue;
             }
             let Some(view) = self.views.get(&id) else { continue };
@@ -1185,9 +1191,19 @@ impl Browser {
         Ok(())
     }
 
+    fn resized(&mut self) -> Result<()> {
+        self.layout()?;
+        let minimised = self.window.is_minimized();
+        if minimised != self.minimised {
+            self.minimised = minimised;
+            self.sync()?;
+        }
+        Ok(())
+    }
+
     /// Brings the window in line with `tabs`.
     fn sync(&mut self) -> Result<()> {
-        let active = self.tabs.active().map(|tab| tab.id);
+        let active = self.tabs.active().map(|tab| tab.id).filter(|_| !self.minimised);
         let fullscreen = self.tabs.active().is_some_and(|tab| tab.fullscreen);
         if fullscreen != self.fullscreen {
             self.fullscreen = fullscreen;
@@ -1753,7 +1769,7 @@ fn run() -> Result<()> {
             Event::WindowEvent { window_id, event, .. } if window_id == live.window.id() => match event {
                 WindowEvent::CloseRequested => Ok(false),
                 WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-                    live.layout().map(|()| true)
+                    live.resized().map(|()| true)
                 }
                 WindowEvent::Moved(_) => live.notify_moved().map(|()| true),
                 _ => Ok(true),

@@ -1,5 +1,5 @@
 // Starts a local site and the real browser, and drives it over the DevTools protocol.
-import { execFile, spawn } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -74,6 +74,14 @@ export const choose = (pid, nth) => new Promise((done, fail) => execFile('powers
     Start-Sleep -Milliseconds 100
   }
   exit 1`], error => error ? fail(new Error('no menu')) : done()))
+
+// Ask before minimising: afterwards Windows may name another window of the program.
+export const windowOf = pid => execFileSync('powershell', ['-NoProfile', '-Command', `(Get-Process -Id ${pid}).MainWindowHandle`]).toString().trim()
+
+// Minimises (6) or restores (9) a window.
+export const showWindow = (window, how) => execFileSync('powershell', ['-NoProfile', '-Command', `
+  Add-Type -Name W -Namespace T -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int s);'
+  [void][T.W]::ShowWindow([IntPtr]${window}, ${how})`])
 
 export async function serve(answer) {
   const hits = []

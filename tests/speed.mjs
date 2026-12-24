@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { launch, serve, sleep, until } from './driver.mjs'
+import { launch, serve, showWindow, sleep, until, windowOf } from './driver.mjs'
 
 const [part, exe = 'target/release/hellbender.exe'] = process.argv.slice(2)
 const report = (what, values, unit = 'ms') => {
@@ -131,9 +131,6 @@ const parts = {
 
   async idle() {
     const browser = await start(`${base}/page`, 9363, { HELLBENDER_REST: '3,600' })
-    const window = state => execFileSync('powershell', ['-NoProfile', '-Command', `
-      Add-Type -Name W -Namespace T -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int s);'
-      [void][T.W]::ShowWindow((Get-Process -Id ${browser.pid}).MainWindowHandle, ${state})`])
     const usage = async what => {
       const [own, all] = cpu(browser.pid), began = Date.now()
       await sleep(8000)
@@ -146,7 +143,7 @@ const parts = {
       await browser.ui.run(`address.value = '${base}/busy'; $('bar').requestSubmit()`)
       await sleep(3000)
       await usage('busy page')
-      window(6)
+      showWindow(windowOf(browser.pid), 6)
       await sleep(8000)
       await usage('busy page, minimised')
     } finally { await browser.stop(true) }

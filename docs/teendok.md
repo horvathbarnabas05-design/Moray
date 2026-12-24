@@ -15,3 +15,7 @@ Fejlesztések:
 10. Elem elrejtése – kész
 11. Olvasó nézet – kész
 12. Frissítésjelző – kész, de csak az első GitHub-kiadás után tud mit jelezni
+13. ~~SmartScreen visszakapcsolása~~ ✔
+14. ~~Kis méretű ablakban az aktív lap is elalszik~~ ✔
+
+Sebességmérés: `node tests/speed.mjs start|tabs|requests|idle`. A mérés szerint nem érte meg: a kész szűrő lemezre mentése (65–80 ms háttérmunkát spórolna), a kérésszűrés gyorsítása (300 kérés 12,5 ms) és a felület frissítéseinek összevonása.
