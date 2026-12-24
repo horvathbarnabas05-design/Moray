@@ -1,6 +1,8 @@
 // Other sites get no cookies, and links lose the codes that tell where a visitor came from.
 // Usage: node tests/privacy.mjs [path to moray.exe]
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { launch, serve, sleep, step, until } from './driver.mjs'
 
 const embedded = { cookies: {}, forms: [] } // what the server saw
@@ -57,9 +59,9 @@ const embed = async () => {
   return Object.values(embedded.cookies)
 }
 const restart = async () => {
-  const { profile } = browser
-  await browser.stop(true)
-  await sleep(500)
+  const { profile, pid, exited } = browser
+  process.kill(pid) // and at once again, while the old engine still writes its settings
+  await exited
   browser = await launch(`${first}/start`, { port: 9357, profile })
   await page('/start')
 }
@@ -92,7 +94,7 @@ try {
   await tab.run(`document.querySelector('a').click()`)
   await page('/link?id=1&utm_source=x&fbclid=y')
   await restart()
-  assert.ok((await embed()).every(cookies => cookies.includes('third=1')))
+  assert.match((await embed()).join(' | '), /third=1.*\|.*third=1.*\|.*third=1/)
   step('the shield switches both off for one site, the cookies from the next start')
 
   await browser.ui.run(`send('toggle_blocking')`)
@@ -102,9 +104,9 @@ try {
   await browser.ui.run(`send('toggle_settings')`)
   await until('settings', () => browser.ui.run(`!$('settings').hidden && $('block_cookies').value === 'true'`))
   await browser.ui.run(`$('block_cookies').value = 'false'; $('block_cookies').dispatchEvent(new Event('change', { bubbles: true }))`)
-  await sleep(300)
+  await until('saved', () => JSON.parse(readFileSync(join(browser.profile, 'settings.json'))).block_cookies === false)
   await restart()
-  assert.ok((await embed()).every(cookies => cookies.includes('third=1')))
+  assert.match((await embed()).join(' | '), /third=1.*\|.*third=1.*\|.*third=1/)
   step('back on, and off everywhere in the settings')
 } finally {
   await browser.stop()

@@ -15,8 +15,10 @@ public static class Quiet {
   [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
   [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr h, out int code);
   public static int Run(string line, string dir) {
-    if (CreateDesktop("moray-tests", IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero) == IntPtr.Zero) throw new Win32Exception();
-    var s = new Startup { desktop = "winsta0\\moray-tests", flags = 0x100, input = GetStdHandle(-10), output = GetStdHandle(-11), error = GetStdHandle(-12) };
+    // One for each run: on a shared one the tests take the focus from each other, and that closes open menus.
+    var name = "moray-tests-" + System.Diagnostics.Process.GetCurrentProcess().Id;
+    if (CreateDesktop(name, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero) == IntPtr.Zero) throw new Win32Exception();
+    var s = new Startup { desktop = "winsta0\\" + name, flags = 0x100, input = GetStdHandle(-10), output = GetStdHandle(-11), error = GetStdHandle(-12) };
     s.cb = Marshal.SizeOf(s);
     foreach (var h in new[] { s.input, s.output, s.error }) SetHandleInformation(h, 1, 1);
     Info i; // 0x08000000: no console window either

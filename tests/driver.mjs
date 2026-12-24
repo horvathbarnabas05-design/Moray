@@ -87,7 +87,7 @@ export const giveFile = (pid, path) => new Promise((done, fail) => execFile('pow
   }
   exit 1`], error => error ? fail(new Error('no file dialog')) : done()))
 
-// Chooses the nth item of the program's open menu with the arrow keys.
+// Presses the nth item of the program's open menu, lines not counted. Not with keys: a menu without the real focus ignores them.
 export const choose = (pid, nth) => new Promise((done, fail) => execFile('powershell', ['-NoProfile', '-Command', `
   Add-Type @'
   using System; using System.Runtime.InteropServices;
@@ -96,6 +96,12 @@ export const choose = (pid, nth) => new Promise((done, fail) => execFile('powers
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern uint GetMenuState(IntPtr menu, uint row, uint how);
+    public static int Row(IntPtr h, int nth) {
+      IntPtr menu = SendMessage(h, 0x1E1, IntPtr.Zero, IntPtr.Zero); // MN_GETHMENU
+      for (int row = 0; ; row++) if ((GetMenuState(menu, (uint)row, 0x400) & 0x800) == 0 && --nth == 0) return row; // by place, no line
+    }
   }
 '@
   for ($i = 0; $i -lt 40; $i++) {
@@ -103,8 +109,13 @@ export const choose = (pid, nth) => new Promise((done, fail) => execFile('powers
     while (($h = [M]::FindWindowEx([IntPtr]::Zero, $h, '#32768', [NullString]::Value)) -ne [IntPtr]::Zero) {
       $owner = 0; [void][M]::GetWindowThreadProcessId($h, [ref]$owner)
       if ($owner -ne ${pid} -or -not [M]::IsWindowVisible($h)) { continue }
-      foreach ($key in @(0x28) * ${nth} + 0x0D) { [void][M]::PostMessage($h, 0x100, [IntPtr]$key, [IntPtr]::Zero) }
-      exit 0
+      $row = [IntPtr][M]::Row($h, ${nth})
+      for ($try = 0; $try -lt 30; $try++) {
+        foreach ($press in 0x1ED, 0x1EF) { [void][M]::PostMessage($h, $press, $row, [IntPtr]::Zero) } # MN_BUTTONDOWN, MN_BUTTONUP
+        Start-Sleep -Milliseconds 100
+        if (-not [M]::IsWindowVisible($h)) { exit 0 }
+      }
+      exit 1
     }
     Start-Sleep -Milliseconds 100
   }

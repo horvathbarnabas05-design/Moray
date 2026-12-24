@@ -3,7 +3,7 @@
 //! WebView2 has no call for it, but its engine reads the choice from its own settings file when it
 //! starts. So a change waits for the next start, and `tests/privacy.mjs` watches that it still works.
 
-use std::{error::Error, fs, io::ErrorKind, path::Path};
+use std::{error::Error, fs, io::ErrorKind, path::Path, thread::sleep, time::Duration};
 
 use serde_json::{Map, Value, json};
 
@@ -11,17 +11,31 @@ use serde_json::{Map, Value, json};
 pub fn set(data: &Path, block: bool, allowed: &[String]) -> Result<(), Box<dyn Error>> {
     let dir = data.join("EBWebView/Default");
     let file = dir.join("Preferences");
-    let old: Value = match fs::read(&file) {
-        Ok(bytes) => serde_json::from_slice(&bytes)?,
-        Err(error) if error.kind() == ErrorKind::NotFound => json!({}),
-        Err(error) => return Err(error.into()),
+    let change = || -> Result<Option<Value>, Box<dyn Error>> {
+        let old: Value = match fs::read(&file) {
+            Ok(bytes) => serde_json::from_slice(&bytes)?,
+            Err(error) if error.kind() == ErrorKind::NotFound => json!({}),
+            Err(error) => return Err(error.into()),
+        };
+        let new = with_choice(old.clone(), block, allowed).ok_or("unexpected engine settings")?;
+        Ok((new != old).then_some(new))
     };
-    let new = with_choice(old.clone(), block, allowed).ok_or("unexpected engine settings")?;
-    if new != old {
+    if change()?.is_none() {
+        return Ok(());
+    }
+    // The engine of the last run writes the file once more on its way out, then its lock goes.
+    let lock = data.join("EBWebView/lockfile");
+    for _ in 0..100 {
+        if !lock.exists() {
+            break;
+        }
+        sleep(Duration::from_millis(20));
+    }
+    if let Some(new) = change()? {
         let temporary = dir.join("Preferences.moray");
         fs::create_dir_all(&dir)?;
         fs::write(&temporary, serde_json::to_vec(&new)?)?;
-        fs::rename(temporary, file)?;
+        fs::rename(temporary, &file)?;
     }
     Ok(())
 }

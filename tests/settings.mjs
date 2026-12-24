@@ -35,13 +35,15 @@ try {
   }
   step('the theme reaches the strip and the page')
 
+  const saved = () => JSON.parse(readFileSync(join(profile, 'settings.json')))
   for (const [id, value] of [['search', 'duckduckgo'], ['sleep', '0']]) {
     await pick(ui, id, value)
+    await until(id, () => String(saved()[id]) === value)
     await sleep(300) // the answer sets every choice again
   }
   await pick(ui, 'block_cookies', 'false')
   await until('saved', () => {
-    const { search, theme, sleep, block_cookies } = JSON.parse(readFileSync(join(profile, 'settings.json')))
+    const { search, theme, sleep, block_cookies } = saved()
     return search === 'duckduckgo' && theme === 'dark' && sleep === 0 && !block_cookies
   })
   if (process.argv[3]) execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
