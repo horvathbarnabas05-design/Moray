@@ -23,6 +23,8 @@ export const answer = pid => new Promise((done, fail) => execFile('powershell', 
   using System; using System.Text; using System.Runtime.InteropServices;
   public static class D {
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
@@ -33,10 +35,17 @@ export const answer = pid => new Promise((done, fail) => execFile('powershell', 
     while (($h = [D]::FindWindowEx([IntPtr]::Zero, $h, '#32770', 'Hellbender')) -ne [IntPtr]::Zero) {
       $owner = 0; [void][D]::GetWindowThreadProcessId($h, [ref]$owner)
       if ($owner -ne ${pid}) { continue }
+      if (-not [D]::IsWindowVisible($h)) { continue }
       $text = ''; $c = [IntPtr]::Zero
       while (($c = [D]::FindWindowEx($h, $c, 'Static', [NullString]::Value)) -ne [IntPtr]::Zero) {
         $s = New-Object Text.StringBuilder 2000; [void][D]::GetWindowText($c, $s, 2000); $text += $s }
-      [void][D]::PostMessage([D]::FindWindowEx($h, [IntPtr]::Zero, 'Button', [NullString]::Value), 0xF5, [IntPtr]::Zero, [IntPtr]::Zero)
+      # On a busy computer the button may not be there or not react yet, so press until the box is gone.
+      for (; $i -lt 100 -and [D]::IsWindow($h); $i++) {
+        $button = [D]::FindWindowEx($h, [IntPtr]::Zero, 'Button', [NullString]::Value)
+        if ($button -ne [IntPtr]::Zero) { [void][D]::PostMessage($button, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) }
+        Start-Sleep -Milliseconds 100
+      }
+      if ([D]::IsWindow($h)) { exit 1 }
       Write-Output $text; exit 0
     }
     Start-Sleep -Milliseconds 100
