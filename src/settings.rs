@@ -4,7 +4,7 @@ use std::{fs, io, path::Path, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
-use crate::tabs::Limits;
+use crate::{language::Language, tabs::Limits};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -68,6 +68,7 @@ impl Default for StartParts {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Settings {
+    pub language: Language,
     pub search: Search,
     pub theme: Theme,
     pub layout: Layout,
@@ -85,6 +86,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            language: Language::default(),
             search: Search::default(),
             theme: Theme::default(),
             layout: Layout::default(),
@@ -136,6 +138,7 @@ mod tests {
         let file = std::env::temp_dir().join(format!("moray-settings-{}.json", std::process::id()));
         assert_eq!(Settings::load(&file), Settings::default());
         let chosen = Settings {
+            language: Language::English,
             search: Search::DuckDuckGo,
             theme: Theme::Dark,
             layout: Layout::Compact,

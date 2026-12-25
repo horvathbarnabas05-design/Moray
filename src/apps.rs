@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{block::host, install};
+use crate::{block::host, install, language::tr};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -41,7 +41,9 @@ impl Apps {
 
     /// `png` is `ICON_SIZE` wide and high.
     pub fn add(&mut self, url: &str, name: &str, png: &[u8]) -> Result<()> {
-        let (Some(host), Some(icon)) = (host(url), self.icon(url)) else { return Err("nincs címe".into()) };
+        let (Some(host), Some(icon)) = (host(url), self.icon(url)) else {
+            return Err(tr!("nincs címe", "it has no address").into());
+        };
         let taken = self.names.iter().any(|(other, taken)| *other != host && taken == name);
         let name = if taken { format!("{name} ({})", host.replace(':', "-")) } else { name.to_owned() };
         fs::create_dir_all(self.data.join("apps"))?;
@@ -82,7 +84,7 @@ pub fn id(host: &str) -> String {
 fn ico(png: &[u8]) -> Result<Vec<u8>> {
     let size = (ICON_SIZE as u32).to_be_bytes();
     if !png.starts_with(b"\x89PNG\r\n\x1a\n") || png.get(16..24) != Some(&[size, size].concat()) {
-        return Err("rossz ikon".into());
+        return Err(tr!("rossz ikon", "bad icon").into());
     }
     let mut file = vec![0, 0, 1, 0, 1, 0]; // an icon, one picture
     file.extend([0, 0, 0, 0, 1, 0, 32, 0]); // 0 stands for 256; 32 bits a pixel

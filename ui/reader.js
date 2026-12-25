@@ -79,7 +79,7 @@
     :focus-visible { outline: 2px solid light-dark(#8a5700, #f2b33d) }`)
   shadow.adoptedStyleSheets = [sheet]
   const main = Object.assign(document.createElement('main'), { tabIndex: -1 })
-  const close = Object.assign(document.createElement('button'), { textContent: 'Bezárás (Esc)' })
+  const close = Object.assign(document.createElement('button'), { textContent: 'CLOSE' })
   main.append(article, close)
   shadow.append(main)
 

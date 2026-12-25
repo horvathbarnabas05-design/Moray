@@ -31,7 +31,7 @@ fn entries(exe: &str) -> Vec<(String, &'static str, String)> {
         (format!(r"{CLIENT}\DefaultIcon"), "", icon.clone()),
         (format!(r"{CLIENT}\shell\open\command"), "", format!("\"{exe}\"")),
         (format!(r"{CLIENT}\Capabilities"), "ApplicationName", NAME.into()),
-        (format!(r"{CLIENT}\Capabilities"), "ApplicationDescription", "Könnyű böngésző alvó fülekkel".into()),
+        (format!(r"{CLIENT}\Capabilities"), "ApplicationDescription", crate::install::description()),
         (format!(r"{CLIENT}\Capabilities"), "ApplicationIcon", icon),
         (APPLICATIONS.into(), NAME, format!(r"{CLIENT}\Capabilities")),
     ];

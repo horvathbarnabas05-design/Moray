@@ -17,6 +17,7 @@ mod downloads;
 mod hide;
 mod install;
 mod instance;
+mod language;
 mod memory;
 mod passwords;
 mod report;
@@ -48,6 +49,7 @@ use block::Blocker;
 use carry::Windows;
 use downloads::Downloads;
 use hide::Hidden;
+use language::{Language, tr};
 use passwords::Login;
 use report::{Report, Summary};
 
@@ -146,7 +148,6 @@ const MAX_BACKGROUND: usize = 8 * 1024 * 1024;
 const ENGINE_SWITCHES: &str = "--disable-features=msWebOOUI,msPdfOOUI";
 /// Command line switch of a private window.
 const PRIVATE: &str = "--private";
-const PRIVATE_TITLE: &str = "Moray – privát";
 /// Command line switches that add Moray to Windows' list of browsers and remove it.
 const REGISTER: &str = "--register";
 const UNREGISTER: &str = "--unregister";
@@ -519,7 +520,7 @@ struct UiMemory<'a> {
     title: &'a str,
     bytes: u64,
     /// Why its memory cannot be freed; `None` if it can.
-    keep: Option<&'static str>,
+    keep: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -594,6 +595,10 @@ struct Browser {
     // Fields drop in order: the webviews must go before their parent window.
     views: HashMap<TabId, WebView>,
     ui: WebView,
+    /// Unset, it lets the view load its page once more.
+    ui_loaded: Rc<Cell<bool>>,
+    /// The language the interface was loaded in.
+    speaks_english: bool,
     window: Window,
     environment: ICoreWebView2Environment,
     proxy: Sender,
@@ -635,7 +640,7 @@ impl Browser {
         let host = app.and_then(block::host).unwrap_or_default();
         let title = match app {
             Some(url) => apps.name(url).unwrap_or(&host),
-            None if private => PRIVATE_TITLE,
+            None if private => &private_title(),
             None => "Moray",
         };
         if app.is_some() {
@@ -701,7 +706,7 @@ impl Browser {
         target: &EventLoopWindowTarget<Posted>,
         at: tao::dpi::PhysicalPosition<i32>,
     ) -> Result<Self> {
-        let title = if self.common.private { PRIVATE_TITLE } else { "Moray" };
+        let title = if self.common.private { &private_title() } else { "Moray" };
         let mut window = window_builder(title, None).with_position(at).with_focused(false);
         if !self.maximised {
             window = window.with_inner_size(self.window.inner_size());
@@ -712,11 +717,12 @@ impl Browser {
 
     fn fill(window: Window, builder: WebViewBuilder, proxy: Sender, common: Common) -> Result<Self> {
         let ipc = proxy.clone();
-        let loaded = Cell::new(false);
+        let loaded = Rc::new(Cell::new(false));
+        let ui_loaded = loaded.clone();
         let ui = builder
             // Keeps the private session alive even while every tab is released.
             .with_incognito(common.private)
-            .with_html(include_str!("../ui/index.html"))
+            .with_html(language::page())
             .with_ipc_handler(move |request| match serde_json::from_str(request.body()) {
                 Ok(command) => post(&ipc, UserEvent::Ui(command)),
                 Err(error) => eprintln!("bad UI message: {error}"),
@@ -739,6 +745,8 @@ impl Browser {
             views: HashMap::new(),
             environment: ui.environment(),
             ui,
+            ui_loaded,
+            speaks_english: language::is_english(),
             window,
             proxy,
             senders: HashMap::new(),
@@ -759,6 +767,21 @@ impl Browser {
         };
         browser.apply_theme()?;
         Ok(browser)
+    }
+
+    /// The interface starts anew in the chosen language; it gets everything else when it is ready.
+    fn apply_language(&mut self) -> Result<()> {
+        language::set(self.common.settings.language);
+        if self.speaks_english != language::is_english() {
+            self.speaks_english = language::is_english();
+            if self.common.private {
+                self.window.set_title(&private_title());
+            }
+            self.notice.clear();
+            self.ui_loaded.set(false);
+            self.ui.load_html(&language::page())?;
+        }
+        Ok(())
     }
 
     /// Colours the tab strip and, through the shared profile, every page.
@@ -998,11 +1021,15 @@ impl Browser {
                 }
             }
             UserEvent::Ui(UiCommand::Passwords(command)) => {
-                self.notice = self.password_command(command).unwrap_or_else(|error| format!("Hiba: {error}"));
+                self.notice = self
+                    .password_command(command)
+                    .unwrap_or_else(|error| tr!("Hiba: {error}", "Error: {error}"));
             }
             UserEvent::Ui(UiCommand::Offer { answer }) => self.answer_offer(answer)?,
             UserEvent::LoginRead(url, found) => {
-                self.notice = self.save_login(url, &found).unwrap_or_else(|error| format!("Hiba: {error}"));
+                self.notice = self
+                    .save_login(url, &found)
+                    .unwrap_or_else(|error| tr!("Hiba: {error}", "Error: {error}"));
             }
             UserEvent::Filters(engine) => self.common.blocker.set_engine(engine),
             UserEvent::Typed(_, typed) if typed == WATCHING => {}
@@ -1028,10 +1055,13 @@ impl Browser {
                 self.measure_memory()?;
             }
             UserEvent::NoArticle => {
-                self.inform("Ezen az oldalon nem találtam cikket, ezért nincs mit olvasó nézetben mutatni.");
+                self.inform(&tr!(
+                    "Ezen az oldalon nem találtam cikket, ezért nincs mit olvasó nézetben mutatni.",
+                    "There is no article on this page, so there is nothing to show in the reading view."
+                ));
             }
             UserEvent::NoVideo => {
-                self.inform("Ezen az oldalon nem találtam olyan videót, amit külön ablakba tehetek. Ha van rajta, előbb indítsd el.");
+                self.inform(&tr!("Ezen az oldalon nem találtam olyan videót, amit külön ablakba tehetek. Ha van rajta, előbb indítsd el.", "There is no video on this page that can go into its own window. If there is one, start it first."));
             }
             UserEvent::WholePage(title, picture) => self.save_picture(&title, picture),
             UserEvent::Ui(UiCommand::PictureInPicture) => {
@@ -1082,7 +1112,9 @@ impl Browser {
             UserEvent::Ui(UiCommand::ToggleReader) => {
                 if let Some(view) = self.active_view() {
                     let proxy = self.proxy.clone();
-                    view.evaluate_script_with_callback(include_str!("../ui/reader.js"), move |found| {
+                    let reader = include_str!("../ui/reader.js")
+                        .replace("CLOSE", &tr!("Bezárás (Esc)", "Close (Esc)"));
+                    view.evaluate_script_with_callback(&reader, move |found| {
                         if found == "false" {
                             post(&proxy, UserEvent::NoArticle);
                         }
@@ -1292,15 +1324,24 @@ impl Browser {
                 self.suggest(&text)?;
             }
             UserEvent::Ui(UiCommand::ImportBookmarks) => {
-                let failed = |error| Some(format!("Nem tudtam átvenni a Chrome könyvjelzőit.\n\n{error}"));
+                let failed = |error| {
+                    Some(tr!(
+                        "Nem tudtam átvenni a Chrome könyvjelzőit.\n\n{error}",
+                        "The bookmarks of Chrome could not be imported.\n\n{error}"
+                    ))
+                };
                 if let Some(text) = self.import_bookmarks().unwrap_or_else(failed) {
                     self.inform(&text);
                 }
             }
             UserEvent::Ui(UiCommand::DefaultBrowser) => {
-                let question = "Felveszem a Moray böngészőt a Windows böngészőlistájára, és megnyitom a Windows beállításait. \
-                    Ott neked kell kiválasztanod alapértelmezettnek.\n\nFolytatod?";
-                if self.confirm(question) {
+                let question = tr!(
+                    "Felveszem a Moray böngészőt a Windows böngészőlistájára, és megnyitom a Windows beállításait. \
+                     Ott neked kell kiválasztanod alapértelmezettnek.\n\nFolytatod?",
+                    "Moray will be added to the browsers that Windows knows, and the settings of Windows will open. \
+                     There you choose it as the default yourself.\n\nContinue?"
+                );
+                if self.confirm(&question) {
                     default_browser::register(&std::env::current_exe()?)?;
                     std::process::Command::new("explorer").arg(default_browser::SETTINGS).spawn()?;
                 }
@@ -1324,13 +1365,19 @@ impl Browser {
             }
             UserEvent::Ui(UiCommand::Background { picture }) => {
                 if let Err(error) = self.set_background(picture) {
-                    self.inform(&format!("A háttérképet nem tudtam elmenteni.\n\n{error}"));
+                    self.inform(&tr!(
+                        "A háttérképet nem tudtam elmenteni.\n\n{error}",
+                        "The background picture could not be saved.\n\n{error}"
+                    ));
                 }
                 self.send_background()?;
             }
             UserEvent::Ui(UiCommand::ClearHistory) => {
-                let question = "Törlöd az összes előzményt?\n\nA könyvjelzők, az olvasólista és a bejelentkezéseid megmaradnak.";
-                if self.confirm(question) {
+                let question = tr!(
+                    "Törlöd az összes előzményt?\n\nA könyvjelzők, az olvasólista és a bejelentkezéseid megmaradnak.",
+                    "Delete all history?\n\nYour bookmarks, reading list and logins stay."
+                );
+                if self.confirm(&question) {
                     self.common.report.borrow_mut().take_unsaved();
                     self.common.store.clear_history()?;
                     self.common.closed.borrow_mut().clear();
@@ -1412,10 +1459,12 @@ impl Browser {
     fn change_settings(&mut self, settings: Settings) -> Result<()> {
         self.common.ask_where.set(settings.ask_where);
         self.common.settings = settings;
+        self.apply_language()?;
         self.apply_theme()?;
         if let Err(error) = settings.save(&self.common.settings_file) {
-            self.inform(&format!(
-                "A beállításokat nem tudtam elmenteni, csak kilépésig érvényesek.\n\n{error}"
+            self.inform(&tr!(
+                "A beállításokat nem tudtam elmenteni, csak kilépésig érvényesek.\n\n{error}",
+                "The settings could not be saved. They last only until you quit.\n\n{error}"
             ));
         }
         self.layout()
@@ -1425,7 +1474,7 @@ impl Browser {
         let Some(picture) = picture else { return Ok(std::fs::remove_file(&self.common.background_file)?) };
         let bytes = BASE64_STANDARD.decode(picture)?;
         if bytes.len() > MAX_BACKGROUND {
-            return Err("túl nagy".into());
+            return Err(tr!("túl nagy", "too big").into());
         }
         Ok(std::fs::write(&self.common.background_file, bytes)?)
     }
@@ -1468,36 +1517,71 @@ impl Browser {
         let Some(tab) = self.tabs.get(id) else { return Ok(()) };
         let row = |text: &str, flags, action| (text.into(), flags, Some(UserEvent::Tab(id, action)));
         let mut rows = vec![
-            row(if tab.pinned { "&Rögzítés feloldása" } else { "&Rögzítés" }, MF_STRING, TabAction::Pin),
-            row(if tab.muted { "&Hang bekapcsolása" } else { "&Némítás" }, MF_STRING, TabAction::Mute),
-            row("Lap &megkettőzése", MF_STRING, TabAction::Duplicate),
-            row("Mentés &későbbre", enabled(store::is_web(&tab.url)), TabAction::SaveLater),
-            line(),
-            row("Lap &bezárása", MF_STRING, TabAction::Close),
             row(
-                "&Többi lap bezárása",
+                &if tab.pinned {
+                    tr!("&Rögzítés feloldása", "Un&pin")
+                } else {
+                    tr!("&Rögzítés", "&Pin")
+                },
+                MF_STRING,
+                TabAction::Pin,
+            ),
+            row(
+                &if tab.muted { tr!("&Hang bekapcsolása", "Un&mute") } else { tr!("&Némítás", "&Mute") },
+                MF_STRING,
+                TabAction::Mute,
+            ),
+            row(&tr!("Lap &megkettőzése", "&Duplicate tab"), MF_STRING, TabAction::Duplicate),
+            row(
+                &tr!("Mentés &későbbre", "&Save for later"),
+                enabled(store::is_web(&tab.url)),
+                TabAction::SaveLater,
+            ),
+            line(),
+            row(&tr!("Lap &bezárása", "&Close tab"), MF_STRING, TabAction::Close),
+            row(
+                &tr!("&Többi lap bezárása", "Close &other tabs"),
                 enabled(!self.tabs.others(id, false).is_empty()),
                 TabAction::CloseOthers { only_right: false },
             ),
             row(
-                "&Jobbra lévő lapok bezárása",
+                &tr!("&Jobbra lévő lapok bezárása", "Close tabs to the &right"),
                 enabled(!self.tabs.others(id, true).is_empty()),
                 TabAction::CloseOthers { only_right: true },
             ),
         ];
         if !tab.pinned {
-            rows.extend([line(), row("Áthelyezés &új csoportba…", MF_STRING, TabAction::NewGroup)]);
+            rows.extend([
+                line(),
+                row(
+                    &tr!("Áthelyezés &új csoportba…", "Move to a new &group…"),
+                    MF_STRING,
+                    TabAction::NewGroup,
+                ),
+            ]);
             rows.extend(self.tabs.groups().into_iter().filter(|name| *name != tab.group).map(|name| {
-                let shown = if name.is_empty() { "Lapok".into() } else { name.replace('&', "&&") };
-                row(&format!("Áthelyezés ide: {shown}"), MF_STRING, TabAction::MoveTo(name.to_owned()))
+                let shown = if name.is_empty() { tr!("Lapok", "Tabs") } else { name.replace('&', "&&") };
+                row(
+                    &tr!("Áthelyezés ide: {shown}", "Move to: {shown}"),
+                    MF_STRING,
+                    TabAction::MoveTo(name.to_owned()),
+                )
             }));
         }
         rows.extend([
             line(),
-            row("Áthelyezés új a&blakba", enabled(self.tabs.iter().count() > 1), TabAction::NewWindow),
+            row(
+                &tr!("Áthelyezés új a&blakba", "Move to a new &window"),
+                enabled(self.tabs.iter().count() > 1),
+                TabAction::NewWindow,
+            ),
         ]);
         if other_window {
-            rows.push(row("Áthelyezés a más&ik ablakba", MF_STRING, TabAction::OtherWindow));
+            rows.push(row(
+                &tr!("Áthelyezés a más&ik ablakba", "Move to the o&ther window"),
+                MF_STRING,
+                TabAction::OtherWindow,
+            ));
         }
         let mut at = POINT::default();
         // SAFETY: the pointers are valid locals and the window is ours. Windows keeps the place of
@@ -1546,31 +1630,51 @@ impl Browser {
         let row =
             |text: &str, flags, command: Option<UiCommand>| (text.into(), flags, command.map(UserEvent::Ui));
         let rows = vec![
-            row("&Privát ablak\tCtrl+N", MF_STRING, Some(UiCommand::PrivateWindow)),
-            line(),
-            row("&Olvasó nézet", on_page, Some(UiCommand::ToggleReader)),
-            row("&Keresés az oldalon\tCtrl+F", on_page, Some(UiCommand::Find)),
-            row("&Zavaró elem elrejtése", on_page | bar(ExtraBar::Hiding), Some(UiCommand::ToggleHiding)),
             row(
-                "Mentés ké&sőbbre",
+                &tr!("&Privát ablak\tCtrl+N", "&Private window\tCtrl+N"),
+                MF_STRING,
+                Some(UiCommand::PrivateWindow),
+            ),
+            line(),
+            row(&tr!("&Olvasó nézet", "&Reading view"), on_page, Some(UiCommand::ToggleReader)),
+            row(&tr!("&Keresés az oldalon\tCtrl+F", "&Find on page\tCtrl+F"), on_page, Some(UiCommand::Find)),
+            row(
+                &tr!("&Zavaró elem elrejtése", "&Hide an annoying element"),
+                on_page | bar(ExtraBar::Hiding),
+                Some(UiCommand::ToggleHiding),
+            ),
+            row(
+                &tr!("Mentés ké&sőbbre", "&Save for later"),
                 if later.is_some() { MF_STRING } else { MF_GRAYED },
                 later.map(|tab| UiCommand::SaveLater { id: tab.id }),
             ),
-            row("Kép a kép&ben", on_page, Some(UiCommand::PictureInPicture)),
-            row("Képernyőkép az &egész oldalról…", on_page, Some(UiCommand::SaveWholePage)),
+            row(&tr!("Kép a kép&ben", "P&icture in picture"), on_page, Some(UiCommand::PictureInPicture)),
             row(
-                if later.is_some_and(|tab| self.common.apps.borrow().name(&tab.url).is_some()) {
-                    "&Alkalmazás törlése…"
+                &tr!("Képernyőkép az &egész oldalról…", "Pictur&e of the whole page…"),
+                on_page,
+                Some(UiCommand::SaveWholePage),
+            ),
+            row(
+                &if later.is_some_and(|tab| self.common.apps.borrow().name(&tab.url).is_some()) {
+                    tr!("&Alkalmazás törlése…", "Remove &app…")
                 } else {
-                    "Webhely &alkalmazásként…"
+                    tr!("Webhely &alkalmazásként…", "Site as an &app…")
                 },
                 if later.is_some() && !self.common.private { MF_STRING } else { MF_GRAYED },
                 Some(UiCommand::ToggleApp),
             ),
             line(),
-            row("&Jelszavak", bar(ExtraBar::Passwords), Some(UiCommand::Passwords(PasswordCommand::Toggle))),
-            row("&Memóriahasználat", bar(ExtraBar::Memory), Some(UiCommand::ToggleMemory)),
-            row("Beá&llítások", bar(ExtraBar::Settings), Some(UiCommand::ToggleSettings)),
+            row(
+                &tr!("&Jelszavak", "Pass&words"),
+                bar(ExtraBar::Passwords),
+                Some(UiCommand::Passwords(PasswordCommand::Toggle)),
+            ),
+            row(
+                &tr!("&Memóriahasználat", "&Memory use"),
+                bar(ExtraBar::Memory),
+                Some(UiCommand::ToggleMemory),
+            ),
+            row(&tr!("Beá&llítások", "Se&ttings"), bar(ExtraBar::Settings), Some(UiCommand::ToggleSettings)),
         ];
         let mut at = POINT { x: self.scaled(right) as i32, y: self.scaled(bottom) as i32 };
         // SAFETY: the pointer is a valid local and the window is ours.
@@ -1584,13 +1688,14 @@ impl Browser {
         let page = tab.url.clone();
         let name = self.common.apps.borrow().name(&page).map(str::to_owned);
         if let Some(name) = name {
-            let question = format!(
-                "Törlöd a(z) „{name}” alkalmazást?\n\nCsak a külön ablaka és a Start menüs ikonja tűnik el. A bejelentkezésed megmarad."
+            let question = tr!(
+                "Törlöd a(z) „{name}” alkalmazást?\n\nCsak a külön ablaka és a Start menüs ikonja tűnik el. A bejelentkezésed megmarad.",
+                "Remove the app “{name}”?\n\nOnly its own window and its Start menu icon go. You stay logged in."
             );
             if self.confirm(&question)
                 && let Err(error) = self.common.apps.borrow_mut().remove(&page)
             {
-                self.inform(&format!("Nem tudtam törölni.\n\n{error}"));
+                self.inform(&tr!("Nem tudtam törölni.\n\n{error}", "It could not be removed.\n\n{error}"));
             }
             return Ok(());
         }
@@ -1619,9 +1724,11 @@ impl Browser {
 
     fn add_app(&mut self, name: &str, url: &str, icon: &str) {
         let host = block::host(url).unwrap_or_default();
-        let question = format!(
+        let question = tr!(
             "Külön alkalmazás legyen a(z) „{name}”?\n\nWebhely: {host}\n\n\
-             Saját ablakot és ikont kap a Start menüben, fülek nélkül. A bejelentkezésed közös marad a böngészővel."
+             Saját ablakot és ikont kap a Start menüben, fülek nélkül. A bejelentkezésed közös marad a böngészővel.",
+            "Make “{name}” an app?\n\nSite: {host}\n\n\
+             It gets its own window without tabs, and an icon in the Start menu. It shares your login with the browser."
         );
         if !self.confirm(&question) {
             return;
@@ -1631,8 +1738,12 @@ impl Browser {
             .map_err(Into::into)
             .and_then(|png| self.common.apps.borrow_mut().add(url, name, &png));
         self.inform(&match added {
-            Ok(()) => format!("Kész. A Start menüben a „Moray alkalmazások” mappában találod: {name}"),
-            Err(error) => format!("Nem tudtam létrehozni.\n\n{error}"),
+            Ok(()) => tr!(
+                "Kész. A Start menüben a „{}” mappában találod: {name}",
+                "Done. It is in the Start menu, in the folder “{}”: {name}",
+                install::app_folder()
+            ),
+            Err(error) => tr!("Nem tudtam létrehozni.\n\n{error}", "It could not be made.\n\n{error}"),
         });
     }
 
@@ -1654,13 +1765,13 @@ impl Browser {
                 unsafe { view.webview().cast::<ICoreWebView2_20>()?.FrameId(&mut frame)? };
             }
             let keep = if tab.rest == Rest::Released {
-                Some("Már nem használ memóriát")
+                Some(tr!("Már nem használ memóriát", "Uses no memory any more"))
             } else if tab.hidden_since.is_none() {
-                Some("Ez a lap van előtted")
+                Some(tr!("Ez a lap van előtted", "The tab in front of you"))
             } else if self.is_busy(tab.id)? {
-                Some("Hang szól vagy letöltés fut rajta")
+                Some(tr!("Hang szól vagy letöltés fut rajta", "Playing sound or downloading"))
             } else if tab.rest == Rest::Asleep && tab.typed {
-                Some("Beírt szöveg van rajta, ezért csak alszik")
+                Some(tr!("Beírt szöveg van rajta, ezért csak alszik", "Holds typed text, so it only sleeps"))
             } else {
                 None
             };
@@ -1755,18 +1866,26 @@ impl Browser {
         let base = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?;
         let pages = chrome::bookmarks(&PathBuf::from(base).join("Google/Chrome/User Data"))?;
         if pages.is_empty() {
-            return Ok(Some("Nem találtam könyvjelzőt a Chrome-ban.".into()));
+            return Ok(Some(tr!(
+                "Nem találtam könyvjelzőt a Chrome-ban.",
+                "There are no bookmarks in Chrome."
+            )));
         }
-        let question = format!(
+        let question = tr!(
             "{} könyvjelzőt találtam a Chrome-ban. Átveszed őket?\n\n\
              A mappák nem jönnek át. A Chrome-ban semmi nem változik.",
+            "Bookmarks found in Chrome: {}. Import them?\n\n\
+             Folders are left out. Nothing changes in Chrome.",
             pages.len()
         );
         if !self.confirm(&question) {
             return Ok(None);
         }
         let added = self.common.store.add_bookmarks(&pages)?;
-        Ok(Some(format!("{added} új könyvjelző. A címsorba gépelve keresheted őket.")))
+        Ok(Some(tr!(
+            "{added} új könyvjelző. A címsorba gépelve keresheted őket.",
+            "New bookmarks: {added}. Type in the address bar to find them."
+        )))
     }
 
     fn save_later(&mut self, id: TabId) -> Result<()> {
@@ -1922,12 +2041,15 @@ impl Browser {
                         login.map(|login| passwords::site(&login.url)).unwrap_or(site_of_page)
                     }
                 };
-                if !self.confirm(&format!("Törlöd ezt a mentett jelszót?\n\n{site}\n{username}")) {
+                if !self.confirm(&tr!(
+                    "Törlöd ezt a mentett jelszót?\n\n{site}\n{username}",
+                    "Delete this saved password?\n\n{site}\n{username}"
+                )) {
                     return Ok(String::new());
                 }
                 passwords::delete(file, &site, &username)?;
                 self.list_logins()?;
-                "Jelszó törölve.".into()
+                tr!("Jelszó törölve.", "Password deleted.")
             }
             PasswordCommand::List => {
                 self.list_logins()?;
@@ -1943,19 +2065,28 @@ impl Browser {
                 String::new()
             }
             PasswordCommand::Export => {
-                let warning = "Az exportált fájlban minden jelszavad titkosítás nélkül, olvashatóan lesz benne.\n\n\
-                    Használat után töröld. Folytatod?";
-                if !self.confirm(warning) {
+                let warning = tr!(
+                    "Az exportált fájlban minden jelszavad titkosítás nélkül, olvashatóan lesz benne.\n\n\
+                     Használat után töröld. Folytatod?",
+                    "The exported file will hold all your passwords unencrypted, for anyone to read.\n\n\
+                     Delete it after use. Continue?"
+                );
+                if !self.confirm(&warning) {
                     return Ok(String::new());
                 }
-                let Some(csv) = self.pick_file(Some("jelszavak.csv"), CSV) else { return Ok(String::new()) };
-                format!("{} jelszó exportálva.", passwords::export(file, &csv)?)
+                let Some(csv) = self.pick_file(Some(&tr!("jelszavak.csv", "passwords.csv")), CSV) else {
+                    return Ok(String::new());
+                };
+                tr!("{} jelszó exportálva.", "Passwords exported: {}.", passwords::export(file, &csv)?)
             }
             PasswordCommand::Import => {
                 let Some(csv) = self.pick_file(None, CSV) else { return Ok(String::new()) };
                 let (added, skipped) = passwords::import(file, &csv)?;
                 self.list_logins()?;
-                format!("{added} új jelszó, {skipped} kihagyva. A CSV fájlt most már töröld.")
+                tr!(
+                    "{added} új jelszó, {skipped} kihagyva. A CSV fájlt most már töröld.",
+                    "New passwords: {added}, skipped: {skipped}. Now delete the CSV file."
+                )
             }
         })
     }
@@ -2037,7 +2168,10 @@ impl Browser {
         match answer {
             OfferAnswer::Save => {
                 if let Err(error) = passwords::save(&self.common.password_file, login) {
-                    self.inform(&format!("A jelszót nem tudtam elmenteni.\n\n{error}"));
+                    self.inform(&tr!(
+                        "A jelszót nem tudtam elmenteni.\n\n{error}",
+                        "The password could not be saved.\n\n{error}"
+                    ));
                 }
             }
             OfferAnswer::NotNow => {}
@@ -2048,10 +2182,13 @@ impl Browser {
 
     fn save_login(&self, url: String, found: &str) -> Result<String> {
         let Some((username, password)) = serde_json::from_str::<Option<(String, String)>>(found)? else {
-            return Ok("Nem találtam kitöltött jelszómezőt ezen az oldalon.".into());
+            return Ok(tr!(
+                "Nem találtam kitöltött jelszómezőt ezen az oldalon.",
+                "There is no filled-in password on this page."
+            ));
         };
         passwords::save(&self.common.password_file, new_login(&url, username, password)?)?;
-        Ok("Jelszó mentve.".into())
+        Ok(tr!("Jelszó mentve.", "Password saved."))
     }
 
     fn hwnd(&self) -> HWND {
@@ -2068,13 +2205,22 @@ impl Browser {
 
     fn save_picture(&self, title: &str, picture: Option<(Vec<u8>, bool)>) {
         let Some((png, cut)) = picture else {
-            return self.inform("Erről az oldalról nem sikerült képet készíteni.");
+            return self.inform(&tr!(
+                "Erről az oldalról nem sikerült képet készíteni.",
+                "No picture could be made of this page."
+            ));
         };
         let Some(file) = self.pick_file(Some(&format!("{}.png", file_name(title))), PNG) else { return };
         if let Err(error) = std::fs::write(&file, png) {
-            self.inform(&format!("A képet nem tudtam elmenteni.\n\n{error}"));
+            self.inform(&tr!(
+                "A képet nem tudtam elmenteni.\n\n{error}",
+                "The picture could not be saved.\n\n{error}"
+            ));
         } else if cut {
-            self.inform("Az oldal túl hosszú egyetlen képhez, ezért az alja lemaradt róla.");
+            self.inform(&tr!(
+                "Az oldal túl hosszú egyetlen képhez, ezért az alja lemaradt róla.",
+                "The page is too long for one picture, so its end is missing."
+            ));
         }
     }
 
@@ -2427,7 +2573,7 @@ fn is_colourful(colour: &[u8; 3]) -> bool {
 
 /// The filter and the usual ending in a file dialog.
 const CSV: (PCWSTR, PCWSTR) = (w!("CSV\0*.csv\0"), w!("csv"));
-const ANY_FILE: (PCWSTR, PCWSTR) = (w!("Minden fájl\0*.*\0"), PCWSTR::null());
+const ANY_FILE: (PCWSTR, PCWSTR) = (w!("*.*\0*.*\0"), PCWSTR::null());
 const PNG: (PCWSTR, PCWSTR) = (w!("PNG\0*.png\0"), w!("png"));
 
 /// Turns a page's title into something Windows takes as the name of a file.
@@ -2538,8 +2684,9 @@ fn log<E: std::fmt::Display>(result: std::result::Result<(), E>) {
 /// A damaged file is left alone, and this run remembers nothing.
 fn open_store(path: &Path) -> Result<Store> {
     Store::open(path).or_else(|error| {
-        let text = HSTRING::from(format!(
+        let text = HSTRING::from(tr!(
             "Az előzmények és könyvjelzők most nem elérhetők, a böngésző nélkülük indul.\n\n{}\n{error}",
+            "History and bookmarks are not available now. The browser starts without them.\n\n{}\n{error}",
             path.display()
         ));
         // SAFETY: both strings are null-terminated for the call.
@@ -2951,6 +3098,10 @@ fn attach_blocker(
     Ok(())
 }
 
+fn private_title() -> String {
+    tr!("Moray – privát", "Moray – private")
+}
+
 fn data_dir() -> Result<PathBuf> {
     if let Some(dir) = std::env::var_os("MORAY_DATA") {
         return Ok(dir.into());
@@ -2964,7 +3115,10 @@ fn data_in(base: &Path) -> Result<PathBuf> {
     let (data, old) = (base.join("Moray"), base.join("Hellbender"));
     if !data.exists() && old.join("pages.db").exists() {
         std::fs::rename(&old, &data).map_err(|error| {
-            format!("Az adataid átviteléhez zárd be a Hellbender minden ablakát, aztán indítsd újra a Moray böngészőt. ({error})")
+            tr!(
+                "Az adataid átviteléhez zárd be a Hellbender minden ablakát, aztán indítsd újra a Moray böngészőt. ({error})",
+                "To move your data, close every window of Hellbender, then start Moray again. ({error})"
+            )
         })?;
     }
     Ok(data)
@@ -2973,12 +3127,16 @@ fn data_in(base: &Path) -> Result<PathBuf> {
 /// Installs or removes the program, after asking.
 fn set_up(remove: bool) -> Result<()> {
     let question = if remove {
-        "Eltávolítod a Moray böngészőt?\n\nA könyvjelzőid, a jelszavaid és a többi adatod a gépeden marad."
-            .into()
+        tr!(
+            "Eltávolítod a Moray böngészőt?\n\nA könyvjelzőid, a jelszavaid és a többi adatod a gépeden marad.",
+            "Remove Moray?\n\nYour bookmarks, passwords and other data stay on this computer."
+        )
     } else {
-        format!(
+        tr!(
             "Telepíted a Moray {} változatát?\n\n\
              Csak a te felhasználódnak települ, a Start menübe kerül, és a Windows beállításaiban távolítható el.",
+            "Install Moray {}?\n\n\
+             It is installed for you only, appears in the Start menu, and can be removed in the settings of Windows.",
             env!("CARGO_PKG_VERSION")
         )
     };
@@ -2987,15 +3145,22 @@ fn set_up(remove: bool) -> Result<()> {
     }
     let data = data_dir()?;
     while install::is_running(&data) {
-        let text = "A Moray most fut. Zárd be az ablakait, aztán kattints az Ismét gombra.";
-        if message(None, text, MB_RETRYCANCEL | MB_ICONWARNING) != IDRETRY {
+        let text = tr!(
+            "A Moray most fut. Zárd be az ablakait, aztán kattints az Ismét gombra.",
+            "Moray is running. Close its windows, then click Retry."
+        );
+        if message(None, &text, MB_RETRYCANCEL | MB_ICONWARNING) != IDRETRY {
             return Ok(());
         }
     }
     if remove {
         Apps::load(&data).remove_all()?;
         install::uninstall()?;
-        let text = format!("A Moray böngészőt eltávolítottam. Az adataid itt maradtak:\n{}", data.display());
+        let text = tr!(
+            "A Moray böngészőt eltávolítottam. Az adataid itt maradtak:\n{}",
+            "Moray has been removed. Your data is still here:\n{}",
+            data.display()
+        );
         message(None, &text, MB_ICONINFORMATION);
     } else {
         std::process::Command::new(install::install()?).spawn()?;
@@ -3016,6 +3181,7 @@ fn run() -> Result<()> {
     if remove || install::is_setup(&std::env::current_exe()?) {
         return set_up(remove);
     }
+    language::set(Settings::load(&data_dir()?.join("settings.json")).language);
     let app = switches.iter().find_map(|switch| switch.strip_prefix(apps::SWITCH));
     let app = app.filter(|url| store::is_web(url));
     if let (Some(link), false) = (urls.first(), has(PRIVATE) || app.is_some()) {
@@ -3076,8 +3242,12 @@ fn run() -> Result<()> {
 }
 
 fn main() {
+    language::set(Language::Auto); // until the settings are read
     if let Err(error) = run() {
-        let text = HSTRING::from(format!("Hiba történt a Moray böngészőben:\n{error}"));
+        let text = HSTRING::from(tr!(
+            "Hiba történt a Moray böngészőben:\n{error}",
+            "Something went wrong in Moray:\n{error}"
+        ));
         // SAFETY: both strings are valid and null-terminated for the call.
         unsafe { MessageBoxW(None, &text, w!("Moray"), MB_ICONERROR) };
         std::process::exit(1);

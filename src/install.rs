@@ -27,7 +27,10 @@ use windows::{
     core::{HSTRING, Interface},
 };
 
-use crate::default_browser;
+use crate::{
+    default_browser,
+    language::{is_english, tr},
+};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -46,8 +49,19 @@ fn shortcut() -> Result<PathBuf> {
     folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Moray.lnk")
 }
 
-fn app_shortcut(name: &str) -> Result<PathBuf> {
-    folder("APPDATA", &format!(r"Microsoft\Windows\Start Menu\Programs\Moray alkalmazások\{name}.lnk"))
+/// The Start menu folder of the apps, in Hungarian and in English.
+const APP_FOLDERS: [&str; 2] = ["Moray alkalmazások", "Moray apps"];
+
+pub fn app_folder() -> &'static str {
+    APP_FOLDERS[usize::from(is_english())]
+}
+
+pub fn description() -> String {
+    tr!("Könnyű böngésző alvó fülekkel", "A light browser with sleeping tabs")
+}
+
+fn app_shortcut(folder_name: &str, name: &str) -> Result<PathBuf> {
+    folder("APPDATA", &format!(r"Microsoft\Windows\Start Menu\Programs\{folder_name}\{name}.lnk"))
 }
 
 /// The installer is this program under another name, such as "moray-setup (1).exe".
@@ -89,14 +103,17 @@ pub fn install() -> Result<PathBuf> {
 
 /// For a site with a window of its own: `arguments` open it, and `id` is that of its process.
 pub fn create_app_shortcut(name: &str, arguments: &str, icon: &Path, id: &str) -> Result<()> {
-    create_shortcut(&app_shortcut(name)?, &env::current_exe()?, Some((arguments, icon, id)))
+    create_shortcut(&app_shortcut(app_folder(), name)?, &env::current_exe()?, Some((arguments, icon, id)))
 }
 
 pub fn remove_app_shortcut(name: &str) -> Result<()> {
-    let file = app_shortcut(name)?;
-    remove_if_there(&file)?;
-    if let Some(folder) = file.parent() {
-        let _ = fs::remove_dir(folder); // fails while other apps are in it
+    // The language may have changed since it was made.
+    for folder in APP_FOLDERS {
+        let file = app_shortcut(folder, name)?;
+        remove_if_there(&file)?;
+        if let Some(folder) = file.parent() {
+            let _ = fs::remove_dir(folder); // fails while other apps are in it
+        }
     }
     Ok(())
 }
@@ -122,7 +139,7 @@ fn create_shortcut(file: &Path, exe: &Path, app: Option<(&str, &Path, &str)>) ->
             properties.SetValue(&PKEY_AppUserModel_ID, &PROPVARIANT::from(id))?;
             properties.Commit()?;
         } else {
-            link.SetDescription(&HSTRING::from("Könnyű böngésző alvó fülekkel"))?;
+            link.SetDescription(&HSTRING::from(description()))?;
         }
         link.cast::<IPersistFile>()?.Save(&HSTRING::from(file), true)?;
     }

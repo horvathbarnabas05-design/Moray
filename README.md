@@ -4,7 +4,7 @@
 
 A lightweight browser for Windows that puts background tabs to sleep. The shell is written in Rust; pages are shown by WebView2, the Chromium engine that ships with Windows and is updated by it.
 
-**The interface is in Hungarian only.**
+The interface speaks English and Hungarian. It follows the language of Windows, or your choice in the settings.
 
 ## Features
 

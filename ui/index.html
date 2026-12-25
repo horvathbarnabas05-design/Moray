@@ -434,6 +434,11 @@
             <label><input type="radio" name="theme" value="dark">Sötét</label>
           </fieldset></div>
         <label class="row"><span>A sáv vegye át a webhely színét<small>Fehér, szürke és fekete oldalaknál a saját színe marad.</small></span><input type="checkbox" id="tint"></label>
+        <label class="row"><span>Nyelv (Language)<small>A böngésző nyelve. A weboldalakat nem fordítja le.</small></span><select id="language">
+          <option value="auto">Windows szerint</option>
+          <option value="hungarian">Magyar</option>
+          <option value="english">English</option>
+        </select></label>
       </section>
       <section id="topic-start" hidden>
         <h2>Kezdőlap</h2>
@@ -499,6 +504,23 @@
 </main>
 <script>
   const $ = id => document.getElementById(id)
+  // The texts are Hungarian here. In English, `language.rs` puts `english.json` in place of the braces.
+  const english = {}
+  const language = document.documentElement.lang
+  const t = (parts, ...values) => {
+    const text = parts.join('{}')
+    return (english[text] ?? text).split('{}').map((part, index) => part + (values[index] ?? '')).join('')
+  }
+  if (language !== 'hu') {
+    const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    while (texts.nextNode()) {
+      const text = texts.currentNode.data.trim()
+      if (text in english) texts.currentNode.data = texts.currentNode.data.replace(text, () => english[text])
+    }
+    for (const box of document.querySelectorAll('[title], [aria-label], [placeholder]'))
+      for (const name of ['title', 'aria-label', 'placeholder'])
+        if (box.getAttribute(name) in english) box.setAttribute(name, english[box.getAttribute(name)])
+  }
   const send = (cmd, rest) => window.ipc.postMessage(JSON.stringify({ cmd, ...rest }))
   const address = $('address')
   let editing = false, active = null, url = '', drawn = '', listed = ''
@@ -506,10 +528,10 @@
   const icon = (tag, className, name) => Object.assign(part(tag, className, ''),
     { innerHTML: name && `<svg aria-hidden="true"><use href="#i-${name}"/></svg>` })
   const COMMANDS = {
-    private_window: 'Privát ablak (Ctrl+N)',
-    import_bookmarks: 'Könyvjelzők átvétele a Chrome-ból…',
-    default_browser: 'Alapértelmezett böngésző…',
-    clear_history: 'Összes előzmény törlése…',
+    private_window: t`Privát ablak (Ctrl+N)`,
+    import_bookmarks: t`Könyvjelzők átvétele a Chrome-ból…`,
+    default_browser: t`Alapértelmezett böngésző…`,
+    clear_history: t`Összes előzmény törlése…`,
   }
   const commands = () => Object.entries(COMMANDS).map(([name, text]) => part('button', name, text))
 
@@ -567,8 +589,8 @@
   window.nameGroup = (id, from) => {
     naming = { id, from }
     $('naming').hidden = false
-    $('naming').lastChild.textContent = from ? 'Átnevezés' : 'Létrehozás'
-    $('group-name').placeholder = $('group-name').ariaLabel = 'A csoport neve'
+    $('naming').lastChild.textContent = from ? t`Átnevezés` : t`Létrehozás`
+    $('group-name').placeholder = $('group-name').ariaLabel = t`A csoport neve`
     $('group-name').value = from ?? ''
     $('group-name').select()
   }
@@ -587,14 +609,14 @@
     if (!counts.has(viewed)) viewed = overview.group
     const button = (text, className, onclick) => Object.assign(part('button', className, text), { onclick })
     const chips = [...counts].map(([name, count]) => {
-      const chip = button(name || 'Lapok', '', () => { viewed = name; $('lookup').value = ''; showTiles() })
+      const chip = button(name || t`Lapok`, '', () => { viewed = name; $('lookup').value = ''; showTiles() })
       chip.setAttribute('aria-pressed', name === viewed)
       chip.append(part('span', 'count', count))
       return chip
     })
-    chips.push(button('+ Új csoport', 'edit', () => nameGroup(null)))
-    if (viewed) chips.push(button('Átnevezés', 'edit', () => nameGroup(null, viewed)),
-      Object.assign(button('Feloszlatás', 'edit', () => { const from = viewed; viewed = ''; send('rename_group', { from, to: '' }) }), { title: 'A lapjai megmaradnak, a „Lapok” közé kerülnek' }))
+    chips.push(button(t`+ Új csoport`, 'edit', () => nameGroup(null)))
+    if (viewed) chips.push(button(t`Átnevezés`, 'edit', () => nameGroup(null, viewed)),
+      Object.assign(button(t`Feloszlatás`, 'edit', () => { const from = viewed; viewed = ''; send('rename_group', { from, to: '' }) }), { title: t`A lapjai megmaradnak, a „Lapok” közé kerülnek` }))
     $('groups').replaceChildren(...chips)
   }
   const showTiles = () => {
@@ -608,14 +630,14 @@
     $('tiles').replaceChildren(...tabs.map(tab => {
       const box = part('div', 'tile', ''), show = part('button', 'show', ''), shot = part('span', 'shot', '')
       const favicon = () => { const box = part('span', 'favicon', ''); box.dataset.letter = ''; showIcon(box, tab.id); return box }
-      const title = tab.title || 'Új lap', caption = part('span', 'caption', ''), remove = icon('button', 'remove', 'close')
+      const title = tab.title || t`Új lap`, caption = part('span', 'caption', ''), remove = icon('button', 'remove', 'close')
       box.dataset.id = tab.id
       box.classList.toggle('active', tab.id === overview.active)
       shot.append(shots.has(tab.id) ? shotOf(tab.id) : favicon())
       caption.append(favicon(), part('span', '', title))
       show.append(shot, caption)
       show.title = title
-      remove.title = 'Lap bezárása'
+      remove.title = t`Lap bezárása`
       remove.setAttribute('aria-label', remove.title + ': ' + title)
       box.append(show, remove)
       return box
@@ -712,7 +734,7 @@
   // The host comes from the address, never from the page, and stays in its xn-- form if it has one.
   let away = false // the settings lie over the page
   const showSite = () => {
-    const site = away && address.value === url ? 'Beállítások' : address.value === url && URL.canParse(url) ? new URL(url).host.replace(/^www\./, '') : ''
+    const site = away && address.value === url ? t`Beállítások` : address.value === url && URL.canParse(url) ? new URL(url).host.replace(/^www\./, '') : ''
     $('site').firstChild.textContent = site
     address.classList.toggle('short', Boolean(site))
     address.title = site && url
@@ -759,11 +781,11 @@
       try { site.textContent = new URL(state.url).host } catch { site.textContent = '' }
       const open = isOpen(state.url)
       site.classList.toggle('open', open)
-      if (open) site.textContent += ' – nem biztonságos'
+      if (open) site.textContent += t` – nem biztonságos`
       $('app-back').disabled = !state.canBack
     }
     document.documentElement.classList.toggle('maximised', state.maximised)
-    $('maximise').title = state.maximised ? 'Előző méret' : 'Teljes méret'
+    $('maximise').title = state.maximised ? t`Előző méret` : t`Teljes méret`
     $('maximise').setAttribute('aria-label', $('maximise').title)
     $('maximise').querySelector('use').setAttribute('href', state.maximised ? '#i-restore' : '#i-maximise')
     const shown = state.tabs.filter(tab => tab.pinned || tab.group === state.group)
@@ -786,18 +808,18 @@
         showIcon(favicon, tab.id)
         const name = document.createElement('button')
         name.className = 'name'
-        name.textContent = name.title = tab.title || 'Új lap'
-        if (tab.rest !== 'awake') name.title += tab.rest === 'asleep' ? ' (alszik)' : ' (alszik, kattintásra újratölt)'
+        name.textContent = name.title = tab.title || t`Új lap`
+        if (tab.rest !== 'awake') name.title += tab.rest === 'asleep' ? t` (alszik)` : t` (alszik, kattintásra újratölt)`
         if (tab.id === state.active) name.setAttribute('aria-current', 'page')
         const close = document.createElement('button')
         close.className = 'close'
         close.innerHTML = '<svg aria-hidden="true"><use href="#i-close"/></svg>'
-        close.title = 'Lap bezárása (Ctrl+W)'
-        close.setAttribute('aria-label', 'Lap bezárása: ' + name.textContent)
+        close.title = t`Lap bezárása (Ctrl+W)`
+        close.setAttribute('aria-label', t`Lap bezárása: ` + name.textContent)
         box.append(favicon, name)
         if (tab.playing || tab.muted) {
           const sound = icon('button', 'sound', tab.muted ? 'muted' : 'sound')
-          sound.title = tab.muted ? 'Hang bekapcsolása' : 'Némítás'
+          sound.title = tab.muted ? t`Hang bekapcsolása` : t`Némítás`
           sound.setAttribute('aria-label', sound.title + ': ' + name.textContent)
           box.append(sound)
         }
@@ -821,14 +843,14 @@
 
     const shield = $('shield')
     shield.setAttribute('aria-pressed', state.blocking)
-    shield.title = state.blocking ? 'Védelem bekapcsolva: mit állított meg ezen az oldalon?' : 'Védelem kikapcsolva ezen az oldalon'
+    shield.title = state.blocking ? t`Védelem bekapcsolva: mit állított meg ezen az oldalon?` : t`Védelem kikapcsolva ezen az oldalon`
     shield.setAttribute('aria-expanded', Boolean(state.shield))
     shield.setAttribute('aria-label', shield.title)
     shield.disabled = !state.url
 
     const star = $('star')
     star.setAttribute('aria-pressed', state.bookmarked)
-    star.title = (state.bookmarked ? 'Könyvjelző törlése' : 'Könyvjelző hozzáadása') + ' (Ctrl+D)'
+    star.title = (state.bookmarked ? t`Könyvjelző törlése` : t`Könyvjelző hozzáadása`) + ' (Ctrl+D)'
     star.setAttribute('aria-label', star.title)
     star.disabled = !state.url
 
@@ -871,13 +893,13 @@
     }
 
     $('update').hidden = !state.update
-    $('update').textContent = 'Új változat: ' + state.update
+    $('update').textContent = t`Új változat: ` + state.update
     $('hiding').hidden = !state.hiding
     if (state.hiding) {
       const { count, picking } = state.hiding
-      $('hint').textContent = !state.url ? 'Nyiss meg egy oldalt, ahol zavar valami.'
-        : picking ? 'Kattints az oldalon arra, amit el akarsz rejteni. Mégsem: Esc'
-        : count ? `Elrejtve ezen az oldalon: ${count}` : 'Ezen az oldalon nincs elrejtett elem.'
+      $('hint').textContent = !state.url ? t`Nyiss meg egy oldalt, ahol zavar valami.`
+        : picking ? t`Kattints az oldalon arra, amit el akarsz rejteni. Mégsem: Esc`
+        : count ? t`Elrejtve ezen az oldalon: ${count}` : t`Ezen az oldalon nincs elrejtett elem.`
       $('pick').disabled = picking || !state.url
       $('last').disabled = $('all').disabled = !count
     }
@@ -903,8 +925,8 @@
     $('offer').hidden = !state.offer
     if (state.offer) {
       const { site, username, known } = state.offer
-      $('question').textContent = known ? `Megváltozott a jelszó. Frissítsem? ${username || '(név nélkül)'} – ${site}`
-        : `Elmentsem a jelszót? ${username || '(név nélkül)'} – ${site}`
+      $('question').textContent = known ? t`Megváltozott a jelszó. Frissítsem? ${username || t`(név nélkül)`} – ${site}`
+        : t`Elmentsem a jelszót? ${username || t`(név nélkül)`} – ${site}`
     }
 
     const bar = state.passwords
@@ -912,17 +934,17 @@
     if (!bar) return
     $('suggestion').hidden = !bar.suggested
     $('save').hidden = bar.suggested
-    $('notice').textContent = bar.notice || (bar.usernames.length ? '' : 'Ehhez az oldalhoz nincs mentett jelszó.')
+    $('notice').textContent = bar.notice || (bar.usernames.length ? '' : t`Ehhez az oldalhoz nincs mentett jelszó.`)
     $('logins').replaceChildren(...bar.usernames.flatMap(username => {
-      const label = username || '(név nélkül)'
+      const label = username || t`(név nélkül)`
       const fill = document.createElement('button')
       fill.textContent = label
-      fill.title = 'Kitöltés: ' + label
+      fill.title = t`Kitöltés: ` + label
       fill.onclick = () => passwords('fill', { username })
       const remove = document.createElement('button')
       remove.innerHTML = '<svg aria-hidden="true"><use href="#i-close"/></svg>'
       remove.className = 'remove'
-      remove.title = 'Törlés: ' + label
+      remove.title = t`Törlés: ` + label
       remove.setAttribute('aria-label', remove.title)
       remove.onclick = () => passwords('delete', { username })
       return bar.suggested ? [fill] : [fill, remove] // deleting is for who opened the bar
@@ -932,13 +954,13 @@
   let files = [], seen = 0, polling = null
   const speeds = new Map // of each file: when we began to count, and from how many bytes
   const amount = bytes => bytes < 1000 * 1024 ? Math.ceil(bytes / 1024) + ' KB'
-    : bytes < 1000 * 1048576 ? (bytes / 1048576).toLocaleString('hu', { maximumFractionDigits: 1 }) + ' MB'
-    : (bytes / 1073741824).toLocaleString('hu', { maximumFractionDigits: 2 }) + ' GB'
+    : bytes < 1000 * 1048576 ? (bytes / 1048576).toLocaleString(language, { maximumFractionDigits: 1 }) + ' MB'
+    : (bytes / 1073741824).toLocaleString(language, { maximumFractionDigits: 2 }) + ' GB'
   const remaining = ({ id, received, total }) => {
     const { time, bytes } = speeds.get(id), passed = performance.now() - time
     if (passed < 2500 || received === bytes || total <= 0) return ''
     const seconds = (total - received) / (received - bytes) * passed / 1000
-    return seconds < 60 ? ', még pár másodperc' : seconds < 5400 ? `, még ${Math.round(seconds / 60)} perc` : `, még ${Math.round(seconds / 3600)} óra`
+    return seconds < 60 ? t`, még pár másodperc` : seconds < 5400 ? t`, még ${Math.round(seconds / 60)} perc` : t`, még ${Math.round(seconds / 3600)} óra`
   }
   window.showDownloads = list => {
     files = list
@@ -953,7 +975,7 @@
     button.hidden = !files.length
     button.lastChild.textContent = running.length ? share || '…' : ''
     button.classList.toggle('fresh', !running.length && files.length > 0 && files[0].id !== seen)
-    button.title = running.length ? `Letöltés folyamatban: ${running.length} fájl ${share}` : 'Letöltések'
+    button.title = running.length ? t`Letöltés folyamatban: ${running.length} fájl ${share}` : t`Letöltések`
     button.setAttribute('aria-label', button.title)
     showFiles()
   }
@@ -969,17 +991,17 @@
       button.onclick = onclick
       return button
     }
-    const head = part('div', '', ''), clear = button('Lista ürítése', '', 'clear', () => send('clear_downloads'))
-    clear.title = 'A letöltött fájlok megmaradnak'
+    const head = part('div', '', ''), clear = button(t`Lista ürítése`, '', 'clear', () => send('clear_downloads'))
+    clear.title = t`A letöltött fájlok megmaradnak`
     clear.disabled = files.every(file => ['running', 'paused'].includes(file.state))
-    head.append(part('span', 'rest', files.length ? 'Letöltések' : 'Még nem töltöttél le semmit.'), clear, shut('toggle_downloads'))
+    head.append(part('span', 'rest', files.length ? t`Letöltések` : t`Még nem töltöttél le semmit.`), clear, shut('toggle_downloads'))
     box.replaceChildren(head, ...files.map(file => {
       const { id, name, site, state, reason, received, total, can_resume } = file
       const row = part('div', state, ''), act = (text, name, action) => button(text, name, action + id, () => send('download', { id, action }))
       const label = part('span', 'title', name)
       label.title = name + (site ? '\n' + site : '')
       const of = total > 0 ? `${amount(received)} / ${amount(total)}` : amount(received)
-      const note = part('span', 'note', state === 'running' ? of + remaining(file) : state === 'paused' ? `szünetel, ${of}`
+      const note = part('span', 'note', state === 'running' ? of + remaining(file) : state === 'paused' ? t`szünetel, ${of}`
         : state === 'done' ? amount(received) : reason)
       row.append(label)
       if (state === 'running' || state === 'paused') {
@@ -989,28 +1011,28 @@
         row.append(bar)
       }
       row.append(note)
-      if (state === 'running') row.append(act('Szünet', 'pause', 'pause'))
-      if (state !== 'running' && can_resume) row.append(act('Folytatás', 'play', 'resume'))
-      if (state === 'done') row.append(act('Megnyitás', '', 'open'), act('Megjelenítés a mappában', 'folder', 'show'))
-      row.append(['running', 'paused'].includes(state) ? act('Leállítás', 'close', 'cancel') : act('Eltávolítás a listából', 'close', 'remove'))
+      if (state === 'running') row.append(act(t`Szünet`, 'pause', 'pause'))
+      if (state !== 'running' && can_resume) row.append(act(t`Folytatás`, 'play', 'resume'))
+      if (state === 'done') row.append(act(t`Megnyitás`, '', 'open'), act(t`Megjelenítés a mappában`, 'folder', 'show'))
+      row.append(['running', 'paused'].includes(state) ? act(t`Leállítás`, 'close', 'cancel') : act(t`Eltávolítás a listából`, 'close', 'remove'))
       return row
     }))
     if (focused) box.querySelector(`[data-key="${focused}"]`)?.focus()
   }
   let measuring, counting, counted = ''
-  const number = count => count.toLocaleString('hu')
+  const number = count => count.toLocaleString(language)
   const showStopped = ({ shield, blocking, url }) => {
     const box = $('stopped'), next = JSON.stringify([shield, blocking, url])
     if (next === counted || box.matches(':active')) return // redrawing mid-click would swallow the click
     counted = next
     const focused = box.contains(document.activeElement) && document.activeElement.id
-    const head = part('div', '', ''), protect = part('button', '', blocking ? 'Kikapcsolás ezen az oldalon' : 'Bekapcsolás ezen az oldalon')
+    const head = part('div', '', ''), protect = part('button', '', blocking ? t`Kikapcsolás ezen az oldalon` : t`Bekapcsolás ezen az oldalon`)
     protect.id = 'protect'
-    protect.title = blocking ? 'Ha emiatt nem működik jól az oldal. A reklámok, a követők és – a következő indítástól – más webhelyek sütijei is visszajönnek.' : 'Reklámok, követők és – a következő indítástól – más webhelyek sütijei ellen'
+    protect.title = blocking ? t`Ha emiatt nem működik jól az oldal. A reklámok, a követők és – a következő indítástól – más webhelyek sütijei is visszajönnek.` : t`Reklámok, követők és – a következő indítástól – más webhelyek sütijei ellen`
     protect.disabled = !url
     protect.onclick = () => send('toggle_blocking')
-    head.append(part('span', 'rest', !blocking ? 'A védelem ki van kapcsolva ezen az oldalon.'
-      : shield.total ? `${number(shield.total)} reklám- és követőkérés megállítva ezen az oldalon` : 'Ezen az oldalon eddig nem volt mit megállítani.'),
+    head.append(part('span', 'rest', !blocking ? t`A védelem ki van kapcsolva ezen az oldalon.`
+      : shield.total ? t`${number(shield.total)} reklám- és követőkérés megállítva ezen az oldalon` : t`Ezen az oldalon eddig nem volt mit megállítani.`),
       protect, shut('toggle_shield'))
     box.replaceChildren(head, ...shield.owners.map(([name, count]) => {
       const row = part('div', '', '')
@@ -1020,25 +1042,25 @@
     if (focused) $(focused)?.focus()
     if (box.getBoundingClientRect().bottom > innerHeight) send('refresh_shield') // asks for room
   }
-  const size = bytes => (bytes / 1048576).toLocaleString('hu', { maximumFractionDigits: 0 }) + ' MB'
+  const size = bytes => (bytes / 1048576).toLocaleString(language, { maximumFractionDigits: 0 }) + ' MB'
   window.showMemory = (tabs, all) => {
     const box = $('memory')
     if (box.matches(':active')) return // redrawing mid-click would swallow the click
     const focused = box.contains(document.activeElement) && document.activeElement.dataset.id
     const pages = tabs.reduce((sum, tab) => sum + tab.bytes, 0)
     const head = part('div', '', '')
-    head.append(part('span', 'bytes', size(all)), part('span', '', 'összesen'),
-      part('span', 'note', `ebből a lapok ${size(pages)}, a többi a böngésző motorja`), shut('toggle_memory'))
+    head.append(part('span', 'bytes', size(all)), part('span', '', t`összesen`),
+      part('span', 'note', t`ebből a lapok ${size(pages)}, a többi a böngésző motorja`), shut('toggle_memory'))
     box.replaceChildren(head, ...tabs.map(tab => {
       const row = part('div', '', ''), favicon = part('span', 'favicon', '')
       favicon.dataset.letter = ''
       showIcon(favicon, tab.id)
-      row.append(part('span', 'bytes', size(tab.bytes)), favicon, part('span', 'title', tab.title || 'Új lap'))
+      row.append(part('span', 'bytes', size(tab.bytes)), favicon, part('span', 'title', tab.title || t`Új lap`))
       if (tab.keep) row.append(part('span', 'note', tab.keep))
       else {
-        const free = part('button', '', 'Elaltatás')
-        free.title = 'Felszabadítja a memóriáját. Ha rákattintasz a lapra, újratölt.'
-        free.setAttribute('aria-label', 'Elaltatás: ' + (tab.title || 'Új lap'))
+        const free = part('button', '', t`Elaltatás`)
+        free.title = t`Felszabadítja a memóriáját. Ha rákattintasz a lapra, újratölt.`
+        free.setAttribute('aria-label', t`Elaltatás: ` + (tab.title || t`Új lap`))
         free.dataset.id = tab.id
         free.onclick = () => send('free_tab', { id: tab.id })
         row.append(free)
@@ -1068,7 +1090,7 @@
     const { parts, favourites, later, recent, report } = state.start
     $('to-customise').hidden = state.private
     const tiles = () => {
-      const box = list('Könyvjelzők', []), grid = part('div', '', '')
+      const box = list(t`Könyvjelzők`, []), grid = part('div', '', '')
       grid.id = 'favourites'
       grid.append(...favourites.map(({ url, title, icon }) => {
         const tile = part('button', 'favourite', ''), name = title || new URL(url).host
@@ -1084,8 +1106,8 @@
       return box
     }
     const privacy = () => {
-      const box = text('Adatvédelem', report.total ? `A pajzs az elmúlt 30 napban ${number(report.total)} reklám- és követőkérést állított meg.${report.owners.length > 1 ? ' A legtöbbet tőlük:' : ''}`
-        : 'Itt látod majd, hány reklámot és követőt állított meg a pajzs.')
+      const box = text(t`Adatvédelem`, report.total ? t`A pajzs az elmúlt 30 napban ${number(report.total)} reklám- és követőkérést állított meg.${report.owners.length > 1 ? t` A legtöbbet tőlük:` : ''}`
+        : t`Itt látod majd, hány reklámot és követőt állított meg a pajzs.`)
       box.lastChild.after(...report.owners.map(([name, count]) => {
         const row = part('div', '', '')
         row.append(part('span', '', name), part('b', '', number(count)))
@@ -1096,20 +1118,20 @@
     }
     const removable = (row, page) => {
       const box = part('div', 'later', ''), remove = icon('button', 'remove', 'close')
-      remove.title = 'Törlés az olvasólistáról'
+      remove.title = t`Törlés az olvasólistáról`
       remove.setAttribute('aria-label', remove.title + ': ' + (page.title || page.url))
       remove.onclick = () => send('remove_later', { url: page.url })
       box.append(row, remove)
       return box
     }
     $('lists').replaceChildren(...state.private
-      ? [text('Privát ablak', 'Amit itt megnyitsz, nem kerül az előzmények közé. A sütik és a belépések az utolsó privát ablak bezárásakor törlődnek. A letöltött fájlok, a könyvjelzők és az elmentett jelszavak megmaradnak.')]
-      : [parts.favourites && (favourites.length ? tiles() : text('Könyvjelzők', 'Amit a címsor melletti csillaggal megjelölsz, itt találod meg.')),
-        parts.later && later.length && list('Olvasólista', later, removable),
-        parts.recent && (recent.length ? list('Legutóbbi oldalak', recent) : text('Legutóbbi oldalak', 'Kezdj el gépelni a címsorba: keres, vagy megnyitja a webcímet.')),
+      ? [text(t`Privát ablak`, t`Amit itt megnyitsz, nem kerül az előzmények közé. A sütik és a belépések az utolsó privát ablak bezárásakor törlődnek. A letöltött fájlok, a könyvjelzők és az elmentett jelszavak megmaradnak.`)]
+      : [parts.favourites && (favourites.length ? tiles() : text(t`Könyvjelzők`, t`Amit a címsor melletti csillaggal megjelölsz, itt találod meg.`)),
+        parts.later && later.length && list(t`Olvasólista`, later, removable),
+        parts.recent && (recent.length ? list(t`Legutóbbi oldalak`, recent) : text(t`Legutóbbi oldalak`, t`Kezdj el gépelni a címsorba: keres, vagy megnyitja a webcímet.`)),
         parts.report && privacy()].filter(Boolean))
   }
-  $('commands').append(...commands(), Object.assign(part('button', '', 'Kezdőlap testreszabása'), { id: 'to-customise' }))
+  $('commands').append(...commands(), Object.assign(part('button', '', t`Kezdőlap testreszabása`), { id: 'to-customise' }))
   $('to-customise').onclick = () => { openTopic('topic-start'); send('toggle_settings') }
   $('parts').onchange = event => {
     event.stopPropagation() // these are saved apart from the rest
@@ -1124,8 +1146,8 @@
     $('picture').value = ''
     if (!file) return
     const picture = await createImageBitmap(file).catch(() => null)
-    if (!picture) return $('choose-picture').textContent = 'Ez nem kép. Másik választása…'
-    $('choose-picture').textContent = 'Kép választása…'
+    if (!picture) return $('choose-picture').textContent = t`Ez nem kép. Másik választása…`
+    $('choose-picture').textContent = t`Kép választása…`
     const scale = Math.min(1, 1920 / picture.width, 1920 / picture.height)
     const canvas = Object.assign(document.createElement('canvas'), { width: Math.round(picture.width * scale), height: Math.round(picture.height * scale) })
     canvas.getContext('2d').drawImage(picture, 0, 0, canvas.width, canvas.height)
@@ -1175,7 +1197,7 @@
       row.dataset.url = page.url
       const remove = icon('button', 'remove', 'close')
       remove.tabIndex = -1
-      remove.title = 'Eltávolítás a listából' + (page.bookmark ? ' és a könyvjelzők közül' : '')
+      remove.title = t`Eltávolítás a listából` + (page.bookmark ? t` és a könyvjelzők közül` : '')
       remove.setAttribute('aria-label', remove.title)
       row.append(icon('span', 'mark', page.bookmark ? 'star' : ''), part('span', 'title', page.title || page.url),
         part('span', 'where', page.title ? page.url : ''), remove)
@@ -1226,7 +1248,7 @@
   $('all').onclick = () => send('restore_hidden', { all: true })
   const shut = (command, rest) => {
     const button = icon('button', 'shut', 'close')
-    button.title = 'Bezárás'
+    button.title = t`Bezárás`
     button.setAttribute('aria-label', button.title)
     button.onclick = () => send(command, rest)
     return button
@@ -1273,26 +1295,26 @@
   window.showLogins = list => {
     if ($('settings').hidden || $('topic-passwords').hidden) list = []
     loginRows.clear()
-    const label = site => /^android:.*@/.test(site) ? site.replace(/^.*@|\/$/g, '') + ' (Android-alkalmazás)' : site.replace(/^https:\/\//, '')
+    const label = site => /^android:.*@/.test(site) ? site.replace(/^.*@|\/$/g, '') + t` (Android-alkalmazás)` : site.replace(/^https:\/\//, '')
     for (const [site, username, name] of list.map(([site, username]) => [site, username, label(site)])
-      .sort((a, b) => a[2].localeCompare(b[2], 'hu') || a[1].localeCompare(b[1], 'hu'))) {
-      const row = part('div', 'row login', ''), who = part('span', '', name), about = `${name}, ${username || '(név nélkül)'}`
-      who.append(part('small', '', username || '(név nélkül)'))
-      const show = part('button', 'show', 'Megnézem'), remove = part('button', 'remove', 'Törlés')
-      show.setAttribute('aria-label', 'Jelszó megnézése: ' + about)
-      remove.setAttribute('aria-label', 'Törlés: ' + about)
+      .sort((a, b) => a[2].localeCompare(b[2], language) || a[1].localeCompare(b[1], language))) {
+      const row = part('div', 'row login', ''), who = part('span', '', name), about = `${name}, ${username || t`(név nélkül)`}`
+      who.append(part('small', '', username || t`(név nélkül)`))
+      const show = part('button', 'show', t`Megnézem`), remove = part('button', 'remove', t`Törlés`)
+      show.setAttribute('aria-label', t`Jelszó megnézése: ` + about)
+      remove.setAttribute('aria-label', t`Törlés: ` + about)
       show.onclick = () => {
         const secret = row.querySelector('input')
         if (!secret) return passwords('show', { site, username })
         secret.remove()
-        show.textContent = 'Megnézem'
+        show.textContent = t`Megnézem`
       }
       remove.onclick = () => passwords('delete', { site, username })
       row.append(who, show, remove)
       loginRows.set(JSON.stringify([site, username]), row)
     }
     $('saved-logins').replaceChildren(...loginRows.values())
-    $('saved-count').textContent = list.length ? `${list.length} belépés. A bejelentkező oldalakon a böngésző felajánlja őket.` : 'Még nincs egy sem.'
+    $('saved-count').textContent = list.length ? t`${list.length} belépés. A bejelentkező oldalakon a böngésző felajánlja őket.` : t`Még nincs egy sem.`
     $('find-login').hidden = !list.length
     filterLogins()
   }
@@ -1300,10 +1322,10 @@
     const row = loginRows.get(JSON.stringify([site, username]))
     if (!row || row.querySelector('input')) return
     const secret = document.createElement('input')
-    Object.assign(secret, { readOnly: true, value: password, spellcheck: false, ariaLabel: 'Jelszó' })
+    Object.assign(secret, { readOnly: true, value: password, spellcheck: false, ariaLabel: t`Jelszó` })
     secret.onfocus = () => secret.select()
     row.querySelector('.show').before(secret)
-    row.querySelector('.show').textContent = 'Elrejtem'
+    row.querySelector('.show').textContent = t`Elrejtem`
   }
   $('find-login').oninput = filterLogins
   $('find-login').onchange = event => event.stopPropagation() // it is no setting
@@ -1321,7 +1343,7 @@
   }
   $('settings').onchange = event => {
     if (event.target.id === 'picture') return
-    const names = ['search', 'theme', 'layout', 'block_cookies', 'tint', 'ask_where']
+    const names = ['language', 'search', 'theme', 'layout', 'block_cookies', 'tint', 'ask_where']
     const chosen = { ...Object.fromEntries(names.map(name => [name, choice(name)])), sleep: Number(choice('sleep')) }
     const id = event.target.id || event.target.name // a radio button has only the name
     wanted.set(id, chosen[id])

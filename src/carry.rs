@@ -11,7 +11,8 @@ use windows::Win32::{
 };
 
 use crate::{
-    ANY_WINDOW, Browser, Posted, Result, TabAction, UiCommand, UserEvent, settings::Settings, tabs::TabId,
+    ANY_WINDOW, Browser, Posted, Result, TabAction, UiCommand, UserEvent, language::tr, settings::Settings,
+    tabs::TabId,
 };
 
 /// Where the mouse holds a window that is carried by its only tab, from the left.
@@ -105,6 +106,7 @@ impl Windows {
         for (_, other) in self.list.iter_mut().enumerate().filter(|(index, _)| *index != at) {
             if settings != before {
                 other.common.settings = settings;
+                other.apply_language()?;
                 other.apply_theme()?;
                 other.layout()?;
                 other.sync()?;
@@ -129,7 +131,11 @@ impl Windows {
 
     fn close(&mut self, at: usize) -> Result<()> {
         let last = self.list.len() == 1 && self.list[at].common.downloads.borrow().is_running();
-        if last && !self.list[at].confirm("Még fut egy letöltés. Ha kilépsz, félbeszakad.\n\nKilépsz?")
+        if last
+            && !self.list[at].confirm(&tr!(
+                "Még fut egy letöltés. Ha kilépsz, félbeszakad.\n\nKilépsz?",
+                "A download is still running. If you quit, it will be cut off.\n\nQuit?"
+            ))
         {
             // It may have been the last tab that was closed.
             let empty = self.list[at].tabs.active().is_none();

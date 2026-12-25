@@ -5,6 +5,8 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+process.env.MORAY_LANGUAGE ??= 'hu' // the tests know the Hungarian texts, on a Windows of any language
+
 export const sleep = ms => new Promise(done => setTimeout(done, ms))
 export const step = name => console.log('ok', name)
 

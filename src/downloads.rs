@@ -36,7 +36,9 @@ use windows::{
 };
 use wry::{WebView, WebViewExtWindows};
 
-use crate::{ANY_WINDOW, BLANK, Result, Sender, Shared, UserEvent, block::host, post, tabs::TabId};
+use crate::{
+    ANY_WINDOW, BLANK, Result, Sender, Shared, UserEvent, block::host, language::tr, post, tabs::TabId,
+};
 
 struct Download {
     id: u32,
@@ -72,7 +74,7 @@ pub struct UiDownload {
     site: String,
     state: State,
     /// Why it failed.
-    reason: &'static str,
+    reason: String,
     received: i64,
     /// Not positive if the site does not say.
     total: i64,
@@ -151,14 +153,16 @@ impl Download {
             site: host(&url).unwrap_or_default(),
             state,
             reason: match reason {
-                COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED => "leállítva",
-                COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NO_SPACE => "nincs elég hely a lemezen",
+                COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED => tr!("leállítva", "stopped"),
+                COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NO_SPACE => {
+                    tr!("nincs elég hely a lemezen", "not enough room on the disk")
+                }
                 COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_MALICIOUS
                 | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_BLOCKED_BY_POLICY
                 | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_SECURITY_CHECK_FAILED => {
-                    "letiltva, mert veszélyes lehet"
+                    tr!("letiltva, mert veszélyes lehet", "blocked, it may be dangerous")
                 }
-                _ => "megszakadt",
+                _ => tr!("megszakadt", "interrupted"),
             },
             received,
             total,
