@@ -6,6 +6,13 @@ A lightweight browser for Windows that puts background tabs to sleep. The shell 
 
 The interface speaks English and Hungarian. It follows the language of Windows, or your choice in the settings.
 
+![Moray with a Wikipedia article open](docs/pictures/separate.png)
+
+| | |
+|---|---|
+| ![Start page with bookmarks, recent pages and the privacy report](docs/pictures/start.png)<br>Start page | ![Compact layout, where the tabs and the address share one row](docs/pictures/compact.png)<br>Compact layout |
+| ![Two pages side by side](docs/pictures/split.png)<br>Split view | ![Every open tab as a small picture](docs/pictures/overview.png)<br>Tab overview |
+
 ## Features
 
 **Tabs and windows**
@@ -149,3 +156,5 @@ Passwords are encrypted by Windows for your user account (DPAPI). Anyone who can
 ## Licence
 
 [MIT](LICENSE). Dependencies have their own licences, among them [adblock-rust](https://github.com/brave/adblock-rust) under MPL-2.0.
+
+The pictures show the Wikipedia article [Moray eel](https://en.wikipedia.org/wiki/Moray_eel) (CC BY-SA 4.0) with a [photo](https://commons.wikimedia.org/wiki/File:Moray_eel.jpg) by Mstroeck (CC BY-SA 3.0). Other sites in them belong to their owners; the map is © OpenStreetMap contributors.
