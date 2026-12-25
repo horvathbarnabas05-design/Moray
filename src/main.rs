@@ -132,10 +132,10 @@ const COMPACT_HEIGHT: f64 = 46.0;
 /// Height of the password bar and its like.
 const EXTRA_BAR_HEIGHT: f64 = 44.0;
 /// The settings hold two pictures.
-/// One line of the list under the address bar; its last line holds commands.
 /// Between the two pages of a split, and above them, where a line marks the active one. As in `ui/index.html`.
 const SPLIT_GAP: f64 = 8.0;
 const SPLIT_MARK: f64 = 2.0;
+/// One line of the list under the address bar; its last line holds commands.
 const ROW_HEIGHT: f64 = 34.0;
 const MAX_ROWS: usize = 9;
 /// Tabs in the memory list before it scrolls; one more line shows the sum.
