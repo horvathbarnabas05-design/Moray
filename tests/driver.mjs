@@ -87,6 +87,20 @@ export const giveFile = (pid, path) => new Promise((done, fail) => execFile('pow
   }
   exit 1`], error => error ? fail(new Error('no file dialog')) : done()))
 
+// Whether the open menu lives on the same thread as `window`. There it stays white while that thread is busy.
+export const menuShares = (pid, window) => execFileSync('powershell', ['-NoProfile', '-Command', `
+  Add-Type -Name F -Namespace T -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);'
+  $o = 0; $main = [T.F]::GetWindowThreadProcessId([IntPtr]${window}, [ref]$o)
+  for ($i = 0; $i -lt 40; $i++) {
+    $h = [IntPtr]::Zero
+    while (($h = [T.F]::FindWindowEx([IntPtr]::Zero, $h, '#32768', [NullString]::Value)) -ne [IntPtr]::Zero) {
+      $thread = [T.F]::GetWindowThreadProcessId($h, [ref]$o)
+      if ($o -eq ${pid} -and [T.F]::IsWindowVisible($h)) { $thread -eq $main; exit 0 }
+    }
+    Start-Sleep -Milliseconds 100
+  }
+  exit 1`]).toString().trim() === 'True'
+
 // Presses the nth item of the program's open menu, lines not counted. Not with keys: a menu without the real focus ignores them.
 export const choose = (pid, nth) => new Promise((done, fail) => execFile('powershell', ['-NoProfile', '-Command', `
   Add-Type @'

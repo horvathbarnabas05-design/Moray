@@ -91,12 +91,13 @@ use windows::{
         },
         Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT, VK_TAB},
         WindowsAndMessaging::{
-            ASFW_ANY, AllowSetForegroundWindow, AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos,
-            HWND_TOP, IDRETRY, IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION,
-            MB_ICONWARNING, MB_RETRYCANCEL, MB_YESNO, MENU_ITEM_FLAGS, MESSAGEBOX_RESULT, MESSAGEBOX_STYLE,
-            MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MessageBoxW, SWP_NOACTIVATE, SWP_NOMOVE,
-            SWP_NOSIZE, SetForegroundWindow, SetWindowPos, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
-            TPM_RIGHTALIGN, TRACK_POPUP_MENU_FLAGS, TrackPopupMenu,
+            ASFW_ANY, AllowSetForegroundWindow, AppendMenuW, CreatePopupMenu, CreateWindowExW, DestroyMenu,
+            DestroyWindow, GetCursorPos, GetForegroundWindow, HWND_TOP, IDRETRY, IDYES, MB_DEFBUTTON2,
+            MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION, MB_ICONWARNING, MB_RETRYCANCEL, MB_YESNO,
+            MENU_ITEM_FLAGS, MESSAGEBOX_RESULT, MESSAGEBOX_STYLE, MF_CHECKED, MF_GRAYED, MF_SEPARATOR,
+            MF_STRING, MessageBoxW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow,
+            SetWindowPos, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTALIGN, TRACK_POPUP_MENU_FLAGS,
+            TrackPopupMenu, WS_EX_TOOLWINDOW, WS_POPUP,
         },
     },
     core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, w},
@@ -191,6 +192,29 @@ enum UserEvent {
     /// The tab, the address of the page that spoke, and what it said.
     PageNames(TabId, String, String),
     Zoomed(TabId, String, f64),
+    /// Chosen in the menu of a tab.
+    Tab(TabId, TabAction),
+    /// The menu had the keyboard, and nobody has it now.
+    MenuClosed,
+}
+
+#[derive(Debug)]
+enum TabAction {
+    Pin,
+    Mute,
+    Duplicate,
+    SaveLater,
+    Close,
+    CloseOthers { only_right: bool },
+    NewGroup,
+    MoveTo(String),
+}
+
+/// The text, how it looks, and what happens when it is chosen.
+type MenuRow = (HSTRING, MENU_ITEM_FLAGS, Option<UserEvent>);
+
+fn line() -> MenuRow {
+    (HSTRING::new(), MF_SEPARATOR, None)
 }
 
 /// Messages from our own tab strip. Web pages have no way to send these.
@@ -613,6 +637,13 @@ impl Browser {
             Theme::Dark => (Some(tao::window::Theme::Dark), wry::Theme::Dark),
         };
         self.window.set_theme(window);
+        // `--face` of `ui/index.html`: what shows below the strip until a list that opens there is drawn.
+        let face = match self.window.theme() {
+            _ if self.private => (0x0c, 0x1f, 0x2b, 255),
+            tao::window::Theme::Light => (0xee, 0xed, 0xf2, 255),
+            _ => (0x0c, 0x0b, 0x11, 255),
+        };
+        self.ui.set_background_color(face)?;
         Ok(self.ui.set_theme(pages)?)
     }
 
@@ -948,6 +979,8 @@ impl Browser {
             UserEvent::Ui(UiCommand::MoveTab { id, index }) => self.tabs.move_to(id, index),
             UserEvent::Ui(UiCommand::ToggleMute { id }) => self.toggle_mute(id)?,
             UserEvent::Ui(UiCommand::TabMenu { id }) => self.tab_menu(id)?,
+            UserEvent::Tab(id, action) => self.act_on_tab(id, action)?,
+            UserEvent::MenuClosed => self.ui.focus()?,
             UserEvent::SourceChanged(id, new_page) => {
                 if let (Some(view), Some(tab)) = (self.views.get(&id), self.tabs.get_mut(id)) {
                     let url = view.url()?;
@@ -1151,57 +1184,52 @@ impl Browser {
     }
 
     /// Windows' own menu, because our strip is too low to hold one. Rows without a text are lines.
-    /// Returns the index of the chosen row.
-    fn choose(
-        &self,
-        rows: &[(PCWSTR, MENU_ITEM_FLAGS)],
-        at: POINT,
-        align: TRACK_POPUP_MENU_FLAGS,
-    ) -> Result<usize> {
-        // SAFETY: the menu lives until `DestroyMenu`, the texts outlive it, the window is ours.
-        unsafe {
-            let menu = CreatePopupMenu()?;
-            for (index, (text, flags)) in rows.iter().enumerate() {
-                let flags = if text.is_null() { MF_SEPARATOR } else { *flags };
-                AppendMenuW(menu, flags, index + 1, *text)?;
+    /// The event of the chosen row arrives like any other. The menu has a thread of its own: on ours it
+    /// stays an empty white box for as long as anything else keeps the event loop from painting it.
+    fn choose(&self, rows: Vec<MenuRow>, at: POINT, align: TRACK_POPUP_MENU_FLAGS) {
+        let (proxy, window) = (self.proxy.clone(), self.window.hwnd());
+        std::thread::spawn(move || match show_menu(&rows, at, align, window) {
+            Ok((chosen, refocus)) => {
+                if refocus {
+                    post(&proxy, UserEvent::MenuClosed);
+                }
+                if let Some((.., Some(event))) = chosen.and_then(|index| rows.into_iter().nth(index)) {
+                    post(&proxy, event);
+                }
             }
-            // Windows only keeps a menu open for the window in front.
-            let _ = SetForegroundWindow(self.hwnd());
-            let flags = TPM_RETURNCMD | TPM_NONOTIFY | align;
-            let chosen = TrackPopupMenu(menu, flags, at.x, at.y, None, self.hwnd(), None);
-            DestroyMenu(menu)?;
-            Ok((chosen.0 as usize).wrapping_sub(1)) // no row has the index that "nothing" becomes
-        }
+            Err(error) => eprintln!("menu: {error}"),
+        });
     }
 
-    fn tab_menu(&mut self, id: TabId) -> Result<()> {
-        let (others, right) = (self.tabs.others(id, false), self.tabs.others(id, true));
-        let enabled = |ids: &[TabId]| if ids.is_empty() { MF_GRAYED } else { MF_STRING };
+    fn tab_menu(&self, id: TabId) -> Result<()> {
+        let enabled = |any| if any { MF_STRING } else { MF_GRAYED };
         let Some(tab) = self.tabs.get(id) else { return Ok(()) };
-        let url = tab.url.clone();
+        let row = |text: &str, flags, action| (text.into(), flags, Some(UserEvent::Tab(id, action)));
         let mut rows = vec![
-            (if tab.pinned { w!("&Rögzítés feloldása") } else { w!("&Rögzítés") }, MF_STRING),
-            (if tab.muted { w!("&Hang bekapcsolása") } else { w!("&Némítás") }, MF_STRING),
-            (w!("Lap &megkettőzése"), MF_STRING),
-            (w!("Mentés &későbbre"), if store::is_web(&url) { MF_STRING } else { MF_GRAYED }),
-            (PCWSTR::null(), MF_STRING),
-            (w!("Lap &bezárása"), MF_STRING),
-            (w!("&Többi lap bezárása"), enabled(&others)),
-            (w!("&Jobbra lévő lapok bezárása"), enabled(&right)),
+            row(if tab.pinned { "&Rögzítés feloldása" } else { "&Rögzítés" }, MF_STRING, TabAction::Pin),
+            row(if tab.muted { "&Hang bekapcsolása" } else { "&Némítás" }, MF_STRING, TabAction::Mute),
+            row("Lap &megkettőzése", MF_STRING, TabAction::Duplicate),
+            row("Mentés &későbbre", enabled(store::is_web(&tab.url)), TabAction::SaveLater),
+            line(),
+            row("Lap &bezárása", MF_STRING, TabAction::Close),
+            row(
+                "&Többi lap bezárása",
+                enabled(!self.tabs.others(id, false).is_empty()),
+                TabAction::CloseOthers { only_right: false },
+            ),
+            row(
+                "&Jobbra lévő lapok bezárása",
+                enabled(!self.tabs.others(id, true).is_empty()),
+                TabAction::CloseOthers { only_right: true },
+            ),
         ];
-        let first_group = rows.len() + 2;
-        let mut groups: Vec<String> = Vec::new();
         if !tab.pinned {
-            groups
-                .extend(self.tabs.groups().into_iter().filter(|name| *name != tab.group).map(str::to_owned));
-            rows.extend([(PCWSTR::null(), MF_STRING), (w!("Áthelyezés &új csoportba…"), MF_STRING)]);
+            rows.extend([line(), row("Áthelyezés &új csoportba…", MF_STRING, TabAction::NewGroup)]);
+            rows.extend(self.tabs.groups().into_iter().filter(|name| *name != tab.group).map(|name| {
+                let shown = if name.is_empty() { "Lapok".into() } else { name.replace('&', "&&") };
+                row(&format!("Áthelyezés ide: {shown}"), MF_STRING, TabAction::MoveTo(name.to_owned()))
+            }));
         }
-        let texts: Vec<HSTRING> = groups
-            .iter()
-            .map(|name| if name.is_empty() { "Lapok".into() } else { name.replace('&', "&&") })
-            .map(|name| HSTRING::from(format!("Áthelyezés ide: {name}")))
-            .collect();
-        rows.extend(texts.iter().map(|text| (PCWSTR(text.as_ptr()), MF_STRING)));
         let mut at = POINT::default();
         // SAFETY: the pointers are valid locals and the window is ours. Windows keeps the place of
         // the mouse to itself on a desktop that is not in front; the corner of the window will do.
@@ -1210,29 +1238,32 @@ impl Browser {
                 ClientToScreen(self.hwnd(), &mut at).ok()?;
             }
         }
-        match self.choose(&rows, at, TPM_LEFTALIGN)? {
-            0 => self.tabs.toggle_pin(id),
-            1 => self.toggle_mute(id)?,
-            2 => {
+        self.choose(rows, at, TPM_LEFTALIGN);
+        Ok(())
+    }
+
+    /// The tab may have gone or changed while its menu was open.
+    fn act_on_tab(&mut self, id: TabId, action: TabAction) -> Result<()> {
+        let Some(tab) = self.tabs.get(id) else { return Ok(()) };
+        let url = tab.url.clone();
+        match action {
+            TabAction::Pin => self.tabs.toggle_pin(id),
+            TabAction::Mute => self.toggle_mute(id)?,
+            TabAction::Duplicate => {
                 self.tabs.activate(id); // a new tab opens next to the active one
                 self.open_tab(&url)?;
             }
-            3 => self.save_later(id)?,
-            5 => self.close_tabs(&[id])?,
-            6 => self.close_tabs(&others)?,
-            7 => self.close_tabs(&right)?,
-            chosen if chosen == first_group - 1 => {
+            TabAction::SaveLater => self.save_later(id)?,
+            TabAction::Close => self.close_tabs(&[id])?,
+            TabAction::CloseOthers { only_right } => self.close_tabs(&self.tabs.others(id, only_right))?,
+            TabAction::NewGroup => {
                 self.set_overview(true)?;
                 self.ui.focus()?;
                 self.sync()?;
                 let script = format!("window.nameGroup?.({})", serde_json::to_string(&id)?);
                 self.ui.evaluate_script(&script)?;
             }
-            chosen => {
-                if let Some(name) = chosen.checked_sub(first_group).and_then(|index| groups.get(index)) {
-                    self.tabs.set_group(id, name);
-                }
-            }
+            TabAction::MoveTo(name) => self.tabs.set_group(id, &name),
         }
         Ok(())
     }
@@ -1242,41 +1273,39 @@ impl Browser {
         let on_page = if self.active_view().is_some() && !self.start { MF_STRING } else { MF_GRAYED };
         let bar = |bar| if self.extra_bar == Some(bar) { MF_CHECKED } else { MF_STRING };
         let later = self.tabs.active().filter(|tab| store::is_web(&tab.url));
-        let rows = [
-            (w!("&Privát ablak\tCtrl+N"), MF_STRING, Some(UiCommand::PrivateWindow)),
-            (PCWSTR::null(), MF_STRING, None),
-            (w!("&Olvasó nézet"), on_page, Some(UiCommand::ToggleReader)),
-            (w!("&Keresés az oldalon\tCtrl+F"), on_page, Some(UiCommand::Find)),
-            (w!("&Zavaró elem elrejtése"), on_page | bar(ExtraBar::Hiding), Some(UiCommand::ToggleHiding)),
-            (
-                w!("Mentés ké&sőbbre"),
+        let row =
+            |text: &str, flags, command: Option<UiCommand>| (text.into(), flags, command.map(UserEvent::Ui));
+        let rows = vec![
+            row("&Privát ablak\tCtrl+N", MF_STRING, Some(UiCommand::PrivateWindow)),
+            line(),
+            row("&Olvasó nézet", on_page, Some(UiCommand::ToggleReader)),
+            row("&Keresés az oldalon\tCtrl+F", on_page, Some(UiCommand::Find)),
+            row("&Zavaró elem elrejtése", on_page | bar(ExtraBar::Hiding), Some(UiCommand::ToggleHiding)),
+            row(
+                "Mentés ké&sőbbre",
                 if later.is_some() { MF_STRING } else { MF_GRAYED },
                 later.map(|tab| UiCommand::SaveLater { id: tab.id }),
             ),
-            (w!("Kép a kép&ben"), on_page, Some(UiCommand::PictureInPicture)),
-            (w!("Képernyőkép az &egész oldalról…"), on_page, Some(UiCommand::SaveWholePage)),
-            (
+            row("Kép a kép&ben", on_page, Some(UiCommand::PictureInPicture)),
+            row("Képernyőkép az &egész oldalról…", on_page, Some(UiCommand::SaveWholePage)),
+            row(
                 if later.is_some_and(|tab| self.apps.name(&tab.url).is_some()) {
-                    w!("&Alkalmazás törlése…")
+                    "&Alkalmazás törlése…"
                 } else {
-                    w!("Webhely &alkalmazásként…")
+                    "Webhely &alkalmazásként…"
                 },
                 if later.is_some() && !self.private { MF_STRING } else { MF_GRAYED },
                 Some(UiCommand::ToggleApp),
             ),
-            (PCWSTR::null(), MF_STRING, None),
-            (w!("&Jelszavak"), bar(ExtraBar::Passwords), Some(UiCommand::Passwords(PasswordCommand::Toggle))),
-            (w!("&Memóriahasználat"), bar(ExtraBar::Memory), Some(UiCommand::ToggleMemory)),
-            (w!("Beá&llítások"), bar(ExtraBar::Settings), Some(UiCommand::ToggleSettings)),
+            line(),
+            row("&Jelszavak", bar(ExtraBar::Passwords), Some(UiCommand::Passwords(PasswordCommand::Toggle))),
+            row("&Memóriahasználat", bar(ExtraBar::Memory), Some(UiCommand::ToggleMemory)),
+            row("Beá&llítások", bar(ExtraBar::Settings), Some(UiCommand::ToggleSettings)),
         ];
         let mut at = POINT { x: self.scaled(right) as i32, y: self.scaled(bottom) as i32 };
         // SAFETY: the pointer is a valid local and the window is ours.
         unsafe { ClientToScreen(self.hwnd(), &mut at).ok()? };
-        let chosen =
-            self.choose(&rows.each_ref().map(|(text, flags, _)| (*text, *flags)), at, TPM_RIGHTALIGN)?;
-        if let Some((.., Some(command))) = rows.into_iter().nth(chosen) {
-            post(&self.proxy, UserEvent::Ui(command));
-        }
+        self.choose(rows, at, TPM_RIGHTALIGN);
         Ok(())
     }
 
@@ -2149,6 +2178,50 @@ fn open_store(path: &Path) -> Result<Store> {
 fn message(owner: Option<HWND>, text: &str, style: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT {
     // SAFETY: both strings are null-terminated, and an owner is a window of this thread.
     unsafe { MessageBoxW(owner, &HSTRING::from(text), w!("Moray"), style) }
+}
+
+/// Returns the index of the chosen row, and whether our window has to get the keyboard back.
+fn show_menu(
+    rows: &[MenuRow],
+    at: POINT,
+    align: TRACK_POPUP_MENU_FLAGS,
+    window: isize,
+) -> Result<(Option<usize>, bool)> {
+    // SAFETY: the owner and the menu belong to this thread and live until they are destroyed here,
+    // the texts outlive the menu, and Windows checks the handle of our window itself.
+    unsafe {
+        // A menu needs an owner on its own thread. This one is never shown.
+        let owner = CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            w!("STATIC"),
+            None,
+            WS_POPUP,
+            at.x,
+            at.y,
+            0,
+            0,
+            None,
+            None,
+            None,
+            None,
+        )?;
+        let menu = CreatePopupMenu()?;
+        for (index, (text, flags, _)) in rows.iter().enumerate() {
+            AppendMenuW(menu, *flags, index + 1, text)?;
+        }
+        // Windows only keeps a menu open for the window in front.
+        let _ = SetForegroundWindow(owner);
+        let flags = TPM_RETURNCMD | TPM_NONOTIFY | align;
+        let chosen = TrackPopupMenu(menu, flags, at.x, at.y, None, owner, None).0 as usize;
+        // Not if a click elsewhere closed the menu: that click says where the keyboard goes.
+        let refocus = GetForegroundWindow() == owner;
+        if refocus {
+            let _ = SetForegroundWindow(HWND(window as *mut _));
+        }
+        DestroyMenu(menu)?;
+        DestroyWindow(owner)?;
+        Ok((chosen.checked_sub(1), refocus))
+    }
 }
 
 fn post(proxy: &EventLoopProxy<UserEvent>, event: UserEvent) {

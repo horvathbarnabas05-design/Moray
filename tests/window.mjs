@@ -2,7 +2,7 @@
 // Usage: node tests/window.mjs [path to moray.exe]
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { choose, launch, serve, sleep, step, until, windowOf } from './driver.mjs'
+import { choose, launch, menuShares, serve, sleep, step, until, windowOf } from './driver.mjs'
 
 const { base, close } = await serve((request, response) => response.end('<title>page</title>'))
 const browser = await launch(`${base}/`, { port: 9355 })
@@ -69,6 +69,13 @@ try {
   await ui.run('address.blur()')
   await until('site again', async () => (await site()) !== null)
   step('only the real name of the site shows until the address is clicked')
+
+  await ui.run(`$('more').click()`)
+  assert.equal(menuShares(browser.pid, window), false)
+  await choose(browser.pid, 11)
+  await until('settings', () => ui.run(`!$('settings').hidden`))
+  await ui.run(`$('settings').querySelector('.shut').click()`)
+  step('the menu has a thread of its own')
 
   const menu = async nth => {
     for (let tries = 1; ; tries++) {

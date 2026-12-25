@@ -51,6 +51,7 @@ try {
   await until('second tab', async () => await count() === 2)
   await inPlace('new tab')
   await ui.run(`address.focus(); address.value = 'half typed'; address.dispatchEvent(new Event('input'))`)
+  assert.deepEqual(await ui.run(`[document.querySelector('.tab.active'), $('field')].map(e => getComputedStyle(e).outlineStyle)`), ['solid', 'none'], 'the ring goes around the whole tab')
   await one.run(`document.title = 'changed behind'`)
   await until('drawn anew', () => ui.run(`document.querySelector('.name').textContent === 'changed behind'`))
   assert.ok(await ui.run(`address.value === 'half typed' && document.activeElement === address`))

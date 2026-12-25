@@ -54,5 +54,6 @@ Safari-szerű kinézet és működés (a motor marad WebView2):
 38. ~~Új logó: M és iránytűcsillag egy testben, ezüst és lila fém~~ ✔
 39. ~~Stílus a logó színeiben: fekete, ezüst, lila; a privát ablak jégkék~~ ✔
 40. ~~Választható lapelrendezés: Külön és Tömör (a Safari Separate és Compact nézete nyomán)~~ ✔ (a Tömör nézetben nincs csillag, a Ctrl+D működik)
+41. ~~A menük saját szálon futnak (egy gépen üres fehér dobozként nyíltak meg); Tömör nézetben a keret az egész lapot fogja körül~~ ✔
 
 Nyitott: nincs digitális aláírás. Egy megnyitott helyi HTML-fájl képei és keretei hálózati megosztásra mutathatnak, ezt nem vizsgáltuk.
