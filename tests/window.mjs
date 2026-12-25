@@ -72,7 +72,7 @@ try {
 
   await ui.run(`$('more').click()`)
   assert.equal(menuShares(browser.pid, window), false)
-  await choose(browser.pid, 13)
+  await choose(browser.pid, 14)
   await until('settings', () => ui.run(`!$('settings').hidden`))
   await ui.run(`$('settings').querySelector('.shut').click()`)
   step('the menu has a thread of its own')
@@ -83,7 +83,7 @@ try {
       try { return await choose(browser.pid, nth) } catch (error) { if (tries === 3) throw error }
     }
   }
-  for (const [nth, id] of [[4, 'hiding'], [9, 'visited'], [10, 'library'], [11, 'passwords'], [12, 'memory'], [13, 'settings']]) {
+  for (const [nth, id] of [[4, 'hiding'], [10, 'visited'], [11, 'library'], [12, 'passwords'], [13, 'memory'], [14, 'settings']]) {
     await menu(nth)
     await until(id, () => ui.run(`!$('${id}').hidden`))
   }

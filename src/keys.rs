@@ -16,6 +16,7 @@ pub enum Shortcut {
     Downloads,
     Settings,
     Reader,
+    Split,
     /// To 100%; the engine's own Ctrl+0 goes back to what we set.
     ResetZoom,
     /// 1 to 8 by place, 9 for the last one.
@@ -26,7 +27,7 @@ pub enum Shortcut {
 }
 
 /// Those that can be changed: the name in the file and in `ui/index.html`, and our own choice.
-const ACTIONS: [(&str, Shortcut, &str); 12] = [
+const ACTIONS: [(&str, Shortcut, &str); 13] = [
     ("new_tab", Shortcut::NewTab, "Ctrl+T"),
     ("close_tab", Shortcut::CloseTab, "Ctrl+W"),
     ("reopen_tab", Shortcut::ReopenTab, "Ctrl+Shift+T"),
@@ -38,6 +39,7 @@ const ACTIONS: [(&str, Shortcut, &str); 12] = [
     ("history", Shortcut::History, "Ctrl+H"),
     ("downloads", Shortcut::Downloads, "Ctrl+J"),
     ("reader", Shortcut::Reader, ""),
+    ("split", Shortcut::Split, ""),
     ("settings", Shortcut::Settings, ""),
 ];
 

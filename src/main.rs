@@ -72,7 +72,7 @@ use webview2_com::{
     AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
     CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler,
     ContainsFullScreenElementChangedEventHandler, FaviconChangedEventHandler, FindStartCompletedHandler,
-    GetFaviconCompletedHandler, IsDocumentPlayingAudioChangedEventHandler,
+    FocusChangedEventHandler, GetFaviconCompletedHandler, IsDocumentPlayingAudioChangedEventHandler,
     Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG, COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG,
         COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
@@ -132,6 +132,9 @@ const COMPACT_HEIGHT: f64 = 46.0;
 const EXTRA_BAR_HEIGHT: f64 = 44.0;
 /// The settings hold two pictures.
 /// One line of the list under the address bar; its last line holds commands.
+/// Between the two pages of a split, and above them, where a line marks the active one. As in `ui/index.html`.
+const SPLIT_GAP: f64 = 8.0;
+const SPLIT_MARK: f64 = 2.0;
 const ROW_HEIGHT: f64 = 34.0;
 const MAX_ROWS: usize = 9;
 /// Tabs in the memory list before it scrolls; one more line shows the sum.
@@ -215,6 +218,8 @@ enum UserEvent {
     /// The icon of this page as a `data:` address.
     Icon(TabId, String, Option<String>),
     Playing(TabId, bool),
+    /// The user went into the page.
+    Focused(TabId),
     /// A picture of the page the user just left, as a `data:` address.
     Shot(TabId, Option<String>),
     Memory(Vec<memory::Process>),
@@ -251,11 +256,24 @@ enum TabAction {
     Duplicate,
     SaveLater,
     Close,
-    CloseOthers { only_right: bool },
+    CloseOthers {
+        only_right: bool,
+    },
     NewGroup,
     MoveTo(String),
     NewWindow,
     OtherWindow,
+    /// Side by side with the active tab, or with the one before if it is that itself.
+    Split,
+    Unsplit,
+}
+
+/// Two tabs side by side. They show while one of them is active.
+struct Split {
+    /// The left one, the right one.
+    pair: [TabId; 2],
+    /// How much of the width the left one gets.
+    share: f64,
 }
 
 /// The text, how it looks, and what happens when it is chosen.
@@ -391,6 +409,11 @@ enum UiCommand {
     PictureInPicture,
     /// Gives the site a window of its own, or takes it away.
     ToggleApp,
+    ToggleSplit,
+    /// The line between the two pages was moved.
+    SplitAt {
+        share: f64,
+    },
     /// The answer of our own view, which drew the icon as base64 PNG.
     AddApp {
         name: String,
@@ -502,6 +525,14 @@ struct About<'a> {
 }
 
 #[derive(Serialize)]
+struct UiSplit {
+    pair: [TabId; 2],
+    share: f64,
+    /// Whether the two show now.
+    open: bool,
+}
+
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct UiState<'a> {
     /// The window belongs to one site.
@@ -509,6 +540,7 @@ struct UiState<'a> {
     layout: Layout,
     tabs: Vec<UiTab<'a>>,
     active: Option<TabId>,
+    split: Option<UiSplit>,
     group: &'a str,
     url: String,
     /// Of the site, if the bar is to take it.
@@ -646,7 +678,11 @@ struct Browser {
     senders: HashMap<TabId, Sender>,
     common: Common,
     tabs: Tabs,
-    shown: Option<TabId>,
+    /// Usually the active tab, or both of a split. None while minimised.
+    shown: Vec<TabId>,
+    /// The active tab at the last `sync`.
+    front: Option<TabId>,
+    split: Option<Split>,
     fullscreen: bool,
     /// Then no tab is shown, so the active one can sleep too.
     minimised: bool,
@@ -795,7 +831,9 @@ impl Browser {
             senders: HashMap::new(),
             common,
             tabs: Tabs::default(),
-            shown: None,
+            shown: Vec::new(),
+            front: None,
+            split: None,
             fullscreen: false,
             minimised: false,
             maximised: false,
@@ -930,9 +968,7 @@ impl Browser {
         }
         let page = self.views.remove(&id).zip(self.senders.remove(&id));
         let tab = self.tabs.close(id);
-        if self.shown == Some(id) {
-            self.shown = None;
-        }
+        self.shown.retain(|shown| *shown != id);
         self.sync()?;
         Ok(tab.map(|tab| (tab, page)))
     }
@@ -1134,6 +1170,26 @@ impl Browser {
                 }
             }
             UserEvent::Ui(UiCommand::ToggleApp) => self.toggle_app()?,
+            UserEvent::Ui(UiCommand::ToggleSplit) | UserEvent::Shortcut(Shortcut::Split) => {
+                if self.shown.len() == 2 {
+                    self.split = None;
+                } else if let Some(id) = self.tabs.active().map(|tab| tab.id) {
+                    self.split_with(id);
+                }
+            }
+            UserEvent::Ui(UiCommand::SplitAt { share }) => {
+                if let Some(split) = &mut self.split {
+                    split.share = share.clamp(0.2, 0.8);
+                }
+                self.place_pages()?;
+                return Ok(true);
+            }
+            UserEvent::Focused(id) => {
+                if self.shown.len() < 2 || !self.shown.contains(&id) || self.front == Some(id) {
+                    return Ok(true);
+                }
+                self.tabs.activate(id);
+            }
             UserEvent::AppFound(page, icon, found) => self.draw_app_icon(&page, icon.as_deref(), &found)?,
             UserEvent::Ui(UiCommand::AddApp { name, url, icon }) => self.add_app(&name, &url, &icon),
             UserEvent::Ui(UiCommand::SaveWholePage) => {
@@ -1370,7 +1426,7 @@ impl Browser {
                 self.tabs.rename_group(&from, &group_name(&to));
             }
             UserEvent::Shot(id, shot) => {
-                if self.shown != Some(id)
+                if !self.shown.contains(&id)
                     && let Some(view) = self.views.get(&id)
                 {
                     view.set_visible(false)?; // it stayed until the picture was taken
@@ -1702,6 +1758,25 @@ impl Browser {
                 TabAction::OtherWindow,
             ));
         }
+        rows.push(line());
+        let active = self.tabs.active().map(|tab| tab.id);
+        rows.push(if self.split.as_ref().is_some_and(|split| split.pair.contains(&id)) {
+            row(&tr!("&Osztott nézet bezárása", "End sp&lit view"), MF_STRING, TabAction::Unsplit)
+        } else if active == Some(id) {
+            let possible = tab.url != BLANK && self.previous_tab().is_some();
+            row(
+                &tr!("&Osztott nézet az előző lappal", "Sp&lit view with the last tab"),
+                enabled(possible),
+                TabAction::Split,
+            )
+        } else {
+            let possible = tab.url != BLANK && !self.start;
+            row(
+                &tr!("&Osztott nézet ezzel a lappal", "Sp&lit view with this tab"),
+                enabled(possible),
+                TabAction::Split,
+            )
+        });
         let mut at = POINT::default();
         // SAFETY: the pointers are valid locals and the window is ours. Windows keeps the place of
         // the mouse to itself on a desktop that is not in front; the corner of the window will do.
@@ -1736,6 +1811,11 @@ impl Browser {
                 self.ui.evaluate_script(&script)?;
             }
             TabAction::MoveTo(name) => self.tabs.set_group(id, &name),
+            TabAction::Split => {
+                self.split_with(id);
+                self.show_active()?;
+            }
+            TabAction::Unsplit => self.split = None,
             TabAction::NewWindow | TabAction::OtherWindow => {} // in `carry.rs`
         }
         Ok(())
@@ -1787,6 +1867,15 @@ impl Browser {
                 },
                 if later.is_some() && !self.common.private { MF_STRING } else { MF_GRAYED },
                 Some(UiCommand::ToggleApp),
+            ),
+            row(
+                &with_key(tr!("Oszto&tt nézet", "Sp&lit view"), Shortcut::Split),
+                match self.shown.len() {
+                    2 => MF_CHECKED,
+                    _ if on_page == MF_STRING && self.previous_tab().is_some() => MF_STRING,
+                    _ => MF_GRAYED,
+                },
+                Some(UiCommand::ToggleSplit),
             ),
             line(),
             row(
@@ -2108,8 +2197,8 @@ impl Browser {
             return if page { self.layout() } else { Ok(()) };
         }
         self.overview = open;
-        if let (true, Some(id)) = (open, self.shown) {
-            self.take_shot(id)?;
+        for id in self.shown.iter().filter(|_| open) {
+            self.take_shot(*id)?;
         }
         self.layout()
     }
@@ -2495,7 +2584,9 @@ impl Browser {
 
     /// Brings the window in line with `tabs`.
     fn sync(&mut self) -> Result<()> {
-        let active = self.tabs.active().map(|tab| tab.id).filter(|_| !self.minimised);
+        if self.split.as_ref().is_some_and(|split| split.pair.iter().any(|id| self.tabs.get(*id).is_none())) {
+            self.split = None;
+        }
         let fullscreen = self.tabs.active().is_some_and(|tab| tab.fullscreen);
         if fullscreen != self.fullscreen {
             self.fullscreen = fullscreen;
@@ -2503,33 +2594,41 @@ impl Browser {
             self.ui.set_visible(!fullscreen)?;
             self.layout()?;
         }
-        if active != self.shown {
+        let front = self.tabs.active().map(|tab| tab.id).filter(|_| !self.minimised);
+        let panes = self.panes();
+        if front != self.front || panes != self.shown {
             self.stop_picking()?;
-            if let Some(tab) = active.and_then(|id| self.tabs.get_mut(id)) {
+        }
+        if panes != self.shown {
+            for id in &panes {
+                let Some(tab) = self.tabs.get_mut(*id) else { continue };
                 (tab.rest, tab.hidden_since, tab.typed) = (Rest::Awake, None, false);
-                let (id, url) = (tab.id, tab.url.clone());
-                if !self.views.contains_key(&id) {
-                    let view = self.build_view(id, &url)?;
-                    self.views.insert(id, view);
+                let url = tab.url.clone();
+                if !self.views.contains_key(id) {
+                    let view = self.build_view(*id, &url)?;
+                    self.views.insert(*id, view);
                 }
             }
-            if let Some(view) = self.active_view() {
-                view.set_bounds(self.page_bounds())?;
+            let before = std::mem::replace(&mut self.shown, panes);
+            self.place_pages()?;
+            for view in self.shown.iter().filter_map(|id| self.views.get(id)) {
                 view.set_visible(true)?;
                 raise(view)?;
-                self.raise_cover()?;
             }
-            if let Some((id, old)) = self.shown.and_then(|id| Some((id, self.views.get(&id)?))) {
+            self.layout()?;
+            for id in before.into_iter().filter(|id| !self.shown.contains(id)) {
                 // The new page already covers the old one, which can stay for its picture.
-                let stays = active.is_some() && self.take_shot(id).unwrap_or(false);
-                if !stays {
+                let stays = !self.shown.is_empty() && self.take_shot(id).unwrap_or(false);
+                if let (Some(old), false) = (self.views.get(&id), stays) {
                     old.set_visible(false)?;
                 }
+                if let Some(old) = self.tabs.get_mut(id) {
+                    old.hidden_since = Some(Instant::now());
+                }
             }
-            if let Some(old) = self.shown.and_then(|id| self.tabs.get_mut(id)) {
-                old.hidden_since = Some(Instant::now());
-            }
-            self.shown = active;
+        }
+        if front != self.front {
+            self.front = front;
             self.end_suggestion()?;
             if self.extra_bar == Some(ExtraBar::Shield) {
                 self.layout()?; // this page has a list of its own
@@ -2606,6 +2705,11 @@ impl Browser {
                 .collect(),
             active: self.tabs.active().map(|tab| tab.id),
             group: self.tabs.group(),
+            split: self.split.as_ref().map(|split| UiSplit {
+                pair: split.pair,
+                share: split.share,
+                open: self.shown.len() == 2,
+            }),
             // A private window always looks like one.
             colour: self
                 .tabs
@@ -2655,11 +2759,18 @@ impl Browser {
         if size.width == 0 || size.height == 0 {
             return Ok(()); // minimised
         }
+        // Our own view lies behind two pages, so that the line between them can be dragged.
+        let behind = self.shown.len() == 2 && self.rows == 0;
+        if behind && !self.is_covered() {
+            for view in self.shown.iter().filter_map(|id| self.views.get(id)) {
+                raise(view)?;
+            }
+        }
         self.ui.set_bounds(Rect {
             position: PhysicalPosition::new(0, 0).into(),
             size: PhysicalSize::new(
                 size.width,
-                if self.is_covered() {
+                if self.is_covered() || behind {
                     size.height
                 } else {
                     self.ui_height() + self.scaled(self.rows as f64 * ROW_HEIGHT)
@@ -2668,10 +2779,7 @@ impl Browser {
             .into(),
         })?;
         self.raise_cover()?;
-        if let Some(view) = self.active_view() {
-            view.set_bounds(self.page_bounds())?;
-        }
-        Ok(())
+        self.place_pages()
     }
 
     /// The start page, the overview and pages such as the settings fill the window.
@@ -2734,9 +2842,65 @@ impl Browser {
         Ok(self.active_view().map_or(Ok(()), WebView::focus)?)
     }
 
+    /// The one that was shown last, of those in the strip.
+    fn previous_tab(&self) -> Option<TabId> {
+        let active = self.tabs.active()?.id;
+        let others = self.tabs.iter().filter(|tab| tab.id != active && tab.url != BLANK);
+        let near = others.filter(|tab| tab.pinned || tab.group == self.tabs.group());
+        Some(near.max_by_key(|tab| tab.hidden_since)?.id)
+    }
+
+    fn split_with(&mut self, id: TabId) {
+        let Some(active) = self.tabs.active().map(|tab| tab.id) else { return };
+        let other = if id == active { self.previous_tab() } else { Some(id) };
+        if let Some(other) = other {
+            self.split = Some(Split { pair: [active, other], share: 0.5 });
+        }
+    }
+
+    /// The tabs to show now. The start page and a page in full screen stand alone.
+    fn panes(&self) -> Vec<TabId> {
+        let Some(active) = self.tabs.active().filter(|_| !self.minimised) else { return Vec::new() };
+        let is_page = |id| self.tabs.get(id).is_some_and(|tab| tab.url != BLANK);
+        match &self.split {
+            Some(split)
+                if split.pair.contains(&active.id)
+                    && !active.fullscreen
+                    && split.pair.into_iter().all(is_page) =>
+            {
+                split.pair.to_vec()
+            }
+            _ => vec![active.id],
+        }
+    }
+
+    fn place_pages(&self) -> Result<()> {
+        let whole = self.page_bounds();
+        let [left, right] = match &self.split {
+            Some(split) if self.shown.len() == 2 => {
+                let (at, size) = (whole.position.to_physical::<u32>(1.0), whole.size.to_physical::<u32>(1.0));
+                let (gap, mark) = (self.scaled(SPLIT_GAP), self.scaled(SPLIT_MARK));
+                let height = size.height.saturating_sub(mark);
+                let free = size.width.saturating_sub(gap);
+                let first = (f64::from(free) * split.share).round() as u32;
+                [(0, first), (first + gap, free - first)].map(|(x, width)| Rect {
+                    position: PhysicalPosition::new(x, at.y + mark).into(),
+                    size: PhysicalSize::new(width, height).into(),
+                })
+            }
+            _ => [whole, whole],
+        };
+        for (id, bounds) in self.shown.iter().zip([left, right]) {
+            if let Some(view) = self.views.get(id) {
+                view.set_bounds(bounds)?;
+            }
+        }
+        Ok(())
+    }
+
     /// WebView2 places its own menus and tooltips by the last position it was told.
     fn notify_moved(&self) -> Result<()> {
-        for view in self.active_view().into_iter().chain([&self.ui]) {
+        for view in self.shown.iter().filter_map(|id| self.views.get(id)).chain([&self.ui]) {
             // SAFETY: the controller is alive as long as `view`, on this thread.
             unsafe { view.controller().NotifyParentWindowPositionChanged()? };
         }
@@ -3020,6 +3184,13 @@ fn attach_page_events(view: &WebView, id: TabId, proxy: &Sender) -> Result<()> {
         Ok(())
     }));
     let screen = proxy.clone();
+    let front = proxy.clone();
+    let focused = FocusChangedEventHandler::create(Box::new(move |_, _| {
+        post(&front, UserEvent::Focused(id));
+        Ok(())
+    }));
+    // SAFETY: the controller is live and we are on its thread.
+    unsafe { view.controller().add_GotFocus(&focused, &mut 0)? };
     let fullscreen_changed =
         ContainsFullScreenElementChangedEventHandler::create(Box::new(move |sender, _| {
             if let Some(sender) = sender {

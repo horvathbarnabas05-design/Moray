@@ -67,3 +67,4 @@ Nyitott: nincs digitális aláírás. Egy megnyitott helyi HTML-fájl képei és
 49. ~~Előzmények oldala (Ctrl+H): napokra bontva, keresővel, egyenkénti törléssel~~ ✔ (egy oldal egyszer szerepel, a legutóbbi látogatás napján)
 50. ~~Könyvjelzők oldala (Ctrl+Shift+O): mappák, saját nevek, sorrend, keresés; a Chrome mappái is átjönnek~~ ✔ (egy cím csak egy mappában lehet; a mappák név szerint állnak)
 51. ~~Saját gyorsbillentyűk a beállításokban~~ ✔ (Ctrl + betű vagy F-billentyű; a másolásé, a beillesztésé, a keresésé és a frissítésé foglalt)
+52. ~~Osztott nézet: két lap egymás mellett, húzható elválasztóval~~ ✔ (ablakonként egy pár; újraindítás után nem áll vissza)

@@ -298,6 +298,14 @@
   #memory button:hover, #stopped button:hover, #files button:hover:enabled { background: color-mix(in srgb, currentColor 14%, var(--field)) }
 
   main { flex: 1; min-height: 0; position: relative }
+  /* Two pages lie on this. The gap between them and the line above are ours: SPLIT_GAP and SPLIT_MARK in main.rs. */
+  #split { position: absolute; inset: 0; --left: calc((100% - 8px) * var(--share)) }
+  #split i { position: absolute; top: 0; left: 0; width: var(--left); height: 2px; background: var(--accent) }
+  #split.right i { left: calc(var(--left) + 8px); width: auto; right: 0 }
+  #divider { position: absolute; inset: 2px auto 0 var(--left); width: 8px; cursor: ew-resize; touch-action: none }
+  #divider::after { content: ''; position: absolute; inset: calc(50% - 18px) 3px; border-radius: 2px; background: var(--edge) }
+  #divider:is(:hover, :active, :focus-visible)::after { background: var(--accent) }
+  .tab.together:not(.active) { box-shadow: inset 0 -2px color-mix(in srgb, var(--accent) 55%, transparent) }
   #found { position: absolute; inset: 0 0 auto; z-index: 1; max-height: 306px; overflow-y: auto; background: var(--raised);
     box-shadow: 0 1px color-mix(in srgb, var(--text) 14%, transparent), 0 12px 28px -8px rgb(0 0 0 / .35) }
   #found > * { display: flex; align-items: center; width: min(760px, 100% - 16px); height: 34px; margin: 0 auto; padding: 0 8px 0 12px; gap: 8px; border-radius: 9px }
@@ -456,6 +464,7 @@
   <button id="never">Ezen az oldalon soha</button>
 </div>
 <main>
+  <div id="split" hidden><i></i><div id="divider" role="separator" tabindex="0" aria-orientation="vertical" aria-valuemin="20" aria-valuemax="80" aria-label="A két oldal aránya" title="Húzással állítható. Dupla kattintás: fele-fele"></div></div>
   <div id="found" role="listbox" aria-label="Könyvjelzők és előzmények" hidden></div>
   <div id="overview" hidden>
     <input id="lookup" type="text" placeholder="Keresés a lapok között" aria-label="Keresés a lapok között" autocomplete="off" spellcheck="false">
@@ -872,7 +881,7 @@
     alone = state.tabs.length === 1 && !state.app
     $('group').hidden = !state.group
     $('group').textContent = state.group
-    const strip = JSON.stringify([shown, state.active])
+    const strip = JSON.stringify([shown, state.active, state.split?.pair])
     if (strip !== drawn && !drag?.moved) { // redrawing mid-click would swallow the click
       drawn = strip
       $('tabs').replaceChildren(...shown.map(tab => {
@@ -880,6 +889,7 @@
         box.className = 'tab'
         box.classList.toggle('active', tab.id === state.active)
         box.classList.toggle('loading', tab.loading)
+        box.classList.toggle('together', Boolean(state.split?.pair.includes(tab.id)))
         if (tab.id !== state.active) box.classList.add(tab.rest)
         box.classList.toggle('pinned', tab.pinned)
         box.dataset.id = tab.id
@@ -891,6 +901,7 @@
         name.textContent = name.title = tab.title || t`Új lap`
         if (tab.rest !== 'awake') name.title += tab.rest === 'asleep' ? t` (alszik)` : t` (alszik, kattintásra újratölt)`
         if (tab.id === state.active) name.setAttribute('aria-current', 'page')
+        if (state.split?.pair.includes(tab.id)) name.title += t` (osztott nézetben)`
         const close = document.createElement('button')
         close.className = 'close'
         close.innerHTML = '<svg aria-hidden="true"><use href="#i-close"/></svg>'
@@ -910,6 +921,9 @@
       $('tabs').querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
       for (const kept of [icons, shots]) for (const id of kept.keys()) if (!state.tabs.some(tab => tab.id === id)) kept.delete(id)
     }
+    $('split').hidden = !state.split?.open
+    $('split').classList.toggle('right', state.split?.pair[1] === state.active)
+    if (state.split) setShare(state.split.share)
     $('field').classList.toggle('busy', state.tabs.some(tab => tab.id === state.active && tab.loading))
     if (state.active !== active) editing = false
     active = state.active
@@ -1430,7 +1444,7 @@
   const ACTIONS = {
     new_tab: t`Új lap`, close_tab: t`Lap bezárása`, reopen_tab: t`Bezárt lap visszahozása`, private_window: t`Privát ablak`,
     overview: t`Összes lap`, address: t`Ugrás a címsorba`, bookmark: t`Könyvjelző hozzáadása vagy törlése`, bookmarks: t`Könyvjelzők`,
-    history: t`Előzmények`, downloads: t`Letöltések`, reader: t`Olvasó nézet`, settings: t`Beállítások`,
+    history: t`Előzmények`, downloads: t`Letöltések`, reader: t`Olvasó nézet`, split: t`Osztott nézet`, settings: t`Beállítások`,
   }
   let catching = null
   window.showKeys = (list, action, outcome) => {
@@ -1646,6 +1660,26 @@
   $('minimise').onclick = () => send('minimise')
   $('maximise').onclick = () => send('toggle_maximised')
   $('close').onclick = () => send('close_window')
+  // The line between two pages.
+  let share = 0.5
+  const setShare = to => {
+    share = Math.min(0.8, Math.max(0.2, to))
+    $('split').style.setProperty('--share', share)
+    $('divider').setAttribute('aria-valuenow', Math.round(share * 100))
+  }
+  let moved = false
+  const splitAt = to => {
+    setShare(to)
+    if (!moved) requestAnimationFrame(() => { moved = false; send('split_at', { share }) })
+    moved = true
+  }
+  $('divider').onpointerdown = event => { if (event.button === 0) $('divider').setPointerCapture(event.pointerId) }
+  $('divider').onpointermove = event => { if ($('divider').hasPointerCapture(event.pointerId)) splitAt((event.clientX - 4) / (innerWidth - 8)) }
+  $('divider').ondblclick = () => splitAt(0.5)
+  $('divider').onkeydown = event => {
+    const step = { ArrowLeft: -0.05, ArrowRight: 0.05 }[event.key]
+    if (step) splitAt(share + step)
+  }
   $('top-edge').onpointerdown = event => { if (event.button === 0) send('resize_top') }
   $('new').onclick = () => send('new_tab')
   $('new').oncontextmenu = event => { event.preventDefault(); send('reopen_tab') }

@@ -213,5 +213,9 @@
   "Legyen billentyű nélkül": "Remove the shortcut",
   "Ez nem lehet gyorsbillentyű. Ctrl és egy betű kell, vagy egy F-billentyű; a másolásé, a beillesztésé és a többi közös is foglalt.": "That cannot be a shortcut. It takes Ctrl and a letter, or an F key; those for copy, paste and the like are taken.",
   "Ez eddig a következőé volt: {}. Annak most nincs billentyűje.": "This used to belong to: {}. That has no shortcut now.",
-  "Nyomd le az új billentyűket. Mégsem: Esc": "Press the new keys. Cancel: Esc"
+  "Nyomd le az új billentyűket. Mégsem: Esc": "Press the new keys. Cancel: Esc",
+  "A két oldal aránya": "Share of the two pages",
+  "Húzással állítható. Dupla kattintás: fele-fele": "Drag to resize. Double-click: half and half",
+  " (osztott nézetben)": " (in split view)",
+  "Osztott nézet": "Split view"
 }

@@ -14,6 +14,7 @@ The interface speaks English and Hungarian. It follows the language of Windows, 
 - **Two layouts:** *Separate* keeps the tabs in a row of their own under the address. *Compact* puts everything in one row, where the active tab is the address bar.
 - **Several windows:** drag a tab out of the strip to give it its own window, or onto the strip of another window to move it there. The page does not reload.
 - **Tab groups:** named groups, such as Work and School. The strip shows one group at a time.
+- **Split view:** two tabs side by side, with a line between them that you can drag. Right-click a tab, or use the menu.
 - **Tab overview:** every tab as a small picture, with search (Ctrl+Shift+A).
 - **Tab tools:** pin, duplicate, mute, reorder, and close the others or those to the right.
 - **Memory list:** shows how much memory each tab uses, and puts one to sleep with a click.
