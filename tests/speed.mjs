@@ -33,6 +33,7 @@ const profile = mkdtempSync(join(tmpdir(), 'moray-speed-'))
 mkdirSync(join(profile, 'filters'))
 for (const name of ['easylist.txt', 'easyprivacy.txt', 'hufilter.txt'])
   copyFileSync(join(process.env.LOCALAPPDATA, 'Moray', 'filters', name), join(profile, 'filters', name))
+writeFileSync(join(profile, 'filters', 'cookies.txt'), '[Adblock Plus 2.0]\n') // may not be there yet, and must not be downloaded now
 appendFileSync(join(profile, 'filters', 'hufilter.txt'), '\n/speed-test-ad?\n')
 writeFileSync(join(profile, 'release.json'), '{"tag_name":"v0.0.1"}') // so nobody asks GitHub
 // `filters: null` leaves the copied lists alone; their fresh copies are not downloaded again.

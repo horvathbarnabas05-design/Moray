@@ -79,7 +79,9 @@ try {
 
   await ui.run(`[...document.querySelectorAll('#extensions button')].find(button => button.textContent === 'Beállításai').click()`)
   const options = await browser.connect(await until('options', async () => (await browser.targets()).find(target => target.title === 'Trial options')))
+  await until('its page', () => options.run('typeof chrome.storage === "object"'))
   await options.run(`chrome.storage.local.set({ kept: 'yes' })`)
+  await until('its script', () => options.run('typeof look === "function"'))
   const reached = await options.run('look()')
   assert.ok(reached.includes(`${base}/`) && reached.includes('refused'), String(reached))
   assert.equal(reached.filter(url => !url.startsWith('http') && url !== 'refused').length, 0, String(reached))
@@ -107,6 +109,7 @@ try {
   await until('listed', async () => (await list()).startsWith('Trial extension'))
   await ui.run(`[...document.querySelectorAll('#extensions button')].find(button => button.textContent === 'Beállításai').click()`)
   const again = await browser.connect(await until('options', async () => (await browser.targets()).filter(target => target.title === 'Trial options').at(-1)))
+  await until('its page', () => again.run('typeof chrome.storage === "object"'))
   assert.deepEqual(await again.run(`chrome.storage.local.get()`), { kept: 'yes' })
   step('it stays after a restart, with what it had stored')
 
