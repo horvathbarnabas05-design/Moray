@@ -90,6 +90,11 @@ impl Windows {
                 self.join(window, id, other)?;
                 return self.come_forward(other);
             }
+            UserEvent::DownloadChanged
+            | UserEvent::Ui(UiCommand::Download { .. } | UiCommand::ClearDownloads) => {
+                self.list[at].handle(event)?;
+                return self.list.iter().try_for_each(Browser::show_downloads);
+            }
             UserEvent::Ui(UiCommand::Background { .. }) => (true, false),
             UserEvent::Ui(UiCommand::ToggleBlocking) => (false, true),
             _ => (false, false),
@@ -123,8 +128,20 @@ impl Windows {
     }
 
     fn close(&mut self, at: usize) -> Result<()> {
-        let browser = self.list.remove(at);
+        let last = self.list.len() == 1 && self.list[at].common.downloads.borrow().is_running();
+        if last && !self.list[at].confirm("Még fut egy letöltés. Ha kilépsz, félbeszakad.\n\nKilépsz?")
+        {
+            // It may have been the last tab that was closed.
+            let empty = self.list[at].tabs.active().is_none();
+            return if empty { self.list[at].open_tab(crate::BLANK) } else { Ok(()) };
+        }
+        let mut browser = self.list.remove(at);
         browser.save_report();
+        if !self.list.is_empty() {
+            for (id, view) in browser.views.drain() {
+                browser.common.downloads.borrow_mut().keep(id, view)?;
+            }
+        }
         if self.carried.as_ref().is_some_and(|carried| carried.window == browser.number()) {
             self.carried = None;
         }

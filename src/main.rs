@@ -13,6 +13,7 @@ mod carry;
 mod chrome;
 mod cookies;
 mod default_browser;
+mod downloads;
 mod hide;
 mod install;
 mod instance;
@@ -45,6 +46,7 @@ use apps::Apps;
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use block::Blocker;
 use carry::Windows;
+use downloads::Downloads;
 use hide::Hidden;
 use passwords::Login;
 use report::{Report, Summary};
@@ -64,11 +66,10 @@ use tao::{
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
     CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler,
-    ContainsFullScreenElementChangedEventHandler, DownloadStartingEventHandler, FaviconChangedEventHandler,
-    FindStartCompletedHandler, GetFaviconCompletedHandler, IsDocumentPlayingAudioChangedEventHandler,
+    ContainsFullScreenElementChangedEventHandler, FaviconChangedEventHandler, FindStartCompletedHandler,
+    GetFaviconCompletedHandler, IsDocumentPlayingAudioChangedEventHandler,
     Microsoft::Web::WebView2::Win32::{
-        COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG, COREWEBVIEW2_DOWNLOAD_STATE,
-        COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS, COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG,
+        COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG, COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG,
         COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT,
@@ -76,9 +77,9 @@ use webview2_com::{
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
-        COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, ICoreWebView2, ICoreWebView2_3, ICoreWebView2_4,
-        ICoreWebView2_8, ICoreWebView2_15, ICoreWebView2_20, ICoreWebView2_22, ICoreWebView2_28,
-        ICoreWebView2DownloadOperation, ICoreWebView2Environment, ICoreWebView2Environment15,
+        COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, ICoreWebView2, ICoreWebView2_3, ICoreWebView2_8,
+        ICoreWebView2_15, ICoreWebView2_20, ICoreWebView2_22, ICoreWebView2_28, ICoreWebView2Environment,
+        ICoreWebView2Environment15,
     },
     NewWindowRequestedEventHandler, SourceChangedEventHandler, TrySuspendCompletedHandler,
     WebMessageReceivedEventHandler, WebResourceRequestedEventHandler, ZoomFactorChangedEventHandler,
@@ -128,6 +129,8 @@ const ROW_HEIGHT: f64 = 34.0;
 const MAX_ROWS: usize = 9;
 /// Tabs in the memory list before it scrolls; one more line shows the sum.
 const MEMORY_ROWS: usize = 8;
+/// Files in the list of downloads before it scrolls.
+const DOWNLOAD_ROWS: usize = 8;
 /// Companies in the list of the shield before it scrolls.
 const SHIELD_ROWS: usize = 6;
 /// Bookmarks and recent pages on the start page.
@@ -156,7 +159,7 @@ const WATCHING: &str = "\"watching\"";
 /// The engine draws pictures up to this many pixels; below that it would repeat the page.
 const MAX_PICTURE: &str = "16384";
 
-type Downloads = Rc<RefCell<Vec<(TabId, ICoreWebView2DownloadOperation)>>>;
+type Shared<T> = Rc<RefCell<T>>;
 
 /// On its way to another window; a released tab has no page.
 type MovingTab = (Tab, Option<(WebView, Sender)>);
@@ -223,6 +226,12 @@ enum UserEvent {
     Zoomed(TabId, String, f64),
     /// Chosen in the menu of a tab.
     Tab(TabId, TabAction),
+    /// The page of this tab began one.
+    DownloadStarted(TabId),
+    /// A download began, ended or stopped.
+    DownloadChanged,
+    /// The user wants to choose the place of this download.
+    AskWhere(u32),
     /// The menu had the keyboard, and nobody has it now.
     MenuClosed,
 }
@@ -340,6 +349,15 @@ enum UiCommand {
     FreeTab {
         id: TabId,
     },
+    ToggleDownloads,
+    /// Something is running, and the bar wants fresh numbers.
+    RefreshDownloads,
+    Download {
+        id: u32,
+        action: downloads::Action,
+    },
+    ClearDownloads,
+    ChooseFolder,
     ToggleHiding,
     /// Choose something on the page to hide.
     PickElement,
@@ -380,6 +398,7 @@ enum ExtraBar {
     Hiding,
     Offer,
     Shield,
+    Downloads,
 }
 
 #[derive(Debug, Deserialize)]
@@ -437,6 +456,7 @@ struct UiState<'a> {
     offer: Option<UiOffer<'a>>,
     settings: Option<Settings>,
     memory: bool,
+    downloads: bool,
     shield: Option<Summary>,
     hiding: Option<HidingBar>,
     update: Option<&'a str>,
@@ -514,8 +534,10 @@ struct Common {
     apps: Rc<RefCell<Apps>>,
     settings: Settings,
     settings_file: PathBuf,
+    /// The setting of that name, for the pages that are open already.
+    ask_where: Rc<Cell<bool>>,
     background_file: PathBuf,
-    downloads: Downloads,
+    downloads: Shared<Downloads>,
     /// What to remove from each view when the user switches blocking on or off.
     youtube_scripts: Rc<RefCell<HashMap<TabId, String>>>,
     blocker: Rc<Blocker>,
@@ -622,7 +644,8 @@ impl Browser {
             settings,
             settings_file,
             background_file,
-            downloads: Downloads::default(),
+            downloads: Rc::default(),
+            ask_where: Rc::new(Cell::new(settings.ask_where)),
             youtube_scripts: Rc::default(),
             blocker,
             report: Rc::default(),
@@ -883,7 +906,8 @@ impl Browser {
             set_muted(&view, true)?;
         }
         attach_new_windows(&view, &sender)?;
-        attach_downloads(&view, id, self.common.downloads.clone())?;
+        let ask = self.common.ask_where.clone();
+        downloads::attach(&view, id, self.common.downloads.clone(), sender.clone(), move || ask.get())?;
         attach_blocker(&view, id, self.common.blocker.clone(), self.common.report.clone(), main_url)?;
         self.common.youtube_scripts.borrow_mut().remove(&id); // of an earlier view of this tab
         self.set_youtube_script(id, &view)?;
@@ -1087,12 +1111,58 @@ impl Browser {
                 }
             }
             UserEvent::Ui(UiCommand::ToggleShield) => self.toggle_bar(ExtraBar::Shield)?,
+            UserEvent::Ui(UiCommand::ToggleDownloads) => self.toggle_bar(ExtraBar::Downloads)?,
+            UserEvent::DownloadStarted(id) => {
+                // A link that opened a tab only for a file leaves nothing to see there.
+                let empty = self.views.get(&id).is_some_and(|view| view.url().is_ok_and(|url| url == BLANK));
+                let order: Vec<_> = self.tabs.iter().map(|tab| tab.id).collect();
+                let place = order.iter().position(|other| *other == id).unwrap_or_default();
+                if empty && place > 0 && self.tabs.get(id).is_some_and(|tab| tab.url != BLANK) {
+                    if self.tabs.active().is_some_and(|tab| tab.id == id) {
+                        self.tabs.activate(order[place - 1]); // the page with the link
+                    }
+                    self.close_tabs(&[id])?;
+                    self.common.closed.borrow_mut().pop();
+                }
+            }
+            UserEvent::DownloadChanged | UserEvent::Ui(UiCommand::RefreshDownloads) => {
+                self.show_downloads()?;
+                return Ok(true);
+            }
+            UserEvent::AskWhere(id) => {
+                let place = self.common.downloads.borrow().proposed(id);
+                if let Some(place) = place {
+                    let place = self.pick_file(Some(&place.to_string_lossy()), ANY_FILE);
+                    self.common.downloads.borrow_mut().answer(id, place.as_deref())?;
+                }
+            }
+            UserEvent::Ui(UiCommand::Download { id, action }) => {
+                // Windows may let other events in while it opens something, so nothing is borrowed then.
+                let file = self.common.downloads.borrow().finished(id);
+                let done = match (action, file) {
+                    (downloads::Action::Open, Some(file)) => downloads::open(&file, self.hwnd()),
+                    (downloads::Action::Show, Some(file)) => downloads::show_in_folder(&file),
+                    _ => self.common.downloads.borrow_mut().act(id, action),
+                };
+                if let Err(error) = done {
+                    self.inform(&error.to_string());
+                }
+            }
+            UserEvent::Ui(UiCommand::ClearDownloads) => {
+                self.common.downloads.borrow_mut().clear();
+                if self.common.downloads.borrow().len() == 0 {
+                    self.extra_bar = None;
+                }
+                self.layout()?;
+            }
+            UserEvent::Ui(UiCommand::ChooseFolder) => downloads::choose_folder(&self.ui, self.hwnd())?,
             UserEvent::Ui(UiCommand::RefreshShield) => self.layout()?,
             UserEvent::Ui(UiCommand::Ready) => {
                 for tab in self.tabs.iter() {
                     self.send_icon(tab)?;
                 }
                 self.send_background()?;
+                self.show_downloads()?;
             }
             UserEvent::Icon(id, icon) => {
                 if let Some(tab) = self.tabs.get_mut(id) {
@@ -1280,7 +1350,18 @@ impl Browser {
         Ok(self.ui.evaluate_script(&format!("window.setIcon?.(...{message})"))?)
     }
 
+    fn show_downloads(&self) -> Result<()> {
+        let spare = self.common.downloads.borrow_mut().spare_views();
+        drop(spare);
+        if self.extra_bar == Some(ExtraBar::Downloads) {
+            self.layout()?; // the list may have grown
+        }
+        let list = serde_json::to_string(&self.common.downloads.borrow().show())?;
+        Ok(self.ui.evaluate_script(&format!("window.showDownloads?.({list})"))?)
+    }
+
     fn change_settings(&mut self, settings: Settings) -> Result<()> {
+        self.common.ask_where.set(settings.ask_where);
         self.common.settings = settings;
         self.apply_theme()?;
         if let Err(error) = settings.save(&self.common.settings_file) {
@@ -1659,7 +1740,11 @@ impl Browser {
             self.tabs.close(id);
         }
         self.sync()?; // show the neighbour before the old page disappears
-        self.views.retain(|id, _| !ids.contains(id));
+        for id in ids {
+            if let Some(view) = self.views.remove(id) {
+                self.common.downloads.borrow_mut().keep(*id, view)?;
+            }
+        }
         self.senders.retain(|id, _| !ids.contains(id));
         if self.overview { Ok(()) } else { self.focus_page() }
     }
@@ -1944,13 +2029,7 @@ impl Browser {
         let mut playing = BOOL::default();
         // SAFETY: the out-pointer is a valid local and `view` is alive.
         unsafe { view.webview().cast::<ICoreWebView2_8>()?.IsDocumentPlayingAudio(&mut playing)? };
-        let mut downloads = self.common.downloads.borrow_mut();
-        downloads.retain(|(_, download)| {
-            let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
-            // SAFETY: the out-pointer is a valid local; `download` holds a reference.
-            unsafe { download.State(&mut state) }.is_ok() && state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS
-        });
-        Ok(playing.as_bool() || downloads.iter().any(|(tab, _)| *tab == id))
+        Ok(playing.as_bool() || self.common.downloads.borrow().need(id))
     }
 
     fn suspend(&mut self, id: TabId, typed: bool) -> Result<()> {
@@ -2052,6 +2131,7 @@ impl Browser {
             }),
             settings: (self.extra_bar == Some(ExtraBar::Settings)).then_some(self.common.settings),
             memory: self.extra_bar == Some(ExtraBar::Memory),
+            downloads: self.extra_bar == Some(ExtraBar::Downloads),
             shield: (self.extra_bar == Some(ExtraBar::Shield)).then(|| self.stopped_here()),
             hiding: (self.extra_bar == Some(ExtraBar::Hiding)).then(|| HidingBar {
                 count: self.common.hidden.borrow().count(&url),
@@ -2172,6 +2252,9 @@ impl Browser {
                 (self.stopped_here().owners.len().min(SHIELD_ROWS) + 1) as f64 * ROW_HEIGHT
             }
             Some(ExtraBar::Settings) => SETTINGS_HEIGHT,
+            Some(ExtraBar::Downloads) => {
+                (self.common.downloads.borrow().len().min(DOWNLOAD_ROWS) + 1) as f64 * ROW_HEIGHT
+            }
             Some(_) => EXTRA_BAR_HEIGHT,
         };
         self.scaled(self.bars_height() + extra)
@@ -2220,6 +2303,7 @@ fn is_colourful(colour: &[u8; 3]) -> bool {
 
 /// The filter and the usual ending in a file dialog.
 const CSV: (PCWSTR, PCWSTR) = (w!("CSV\0*.csv\0"), w!("csv"));
+const ANY_FILE: (PCWSTR, PCWSTR) = (w!("Minden fájl\0*.*\0"), PCWSTR::null());
 const PNG: (PCWSTR, PCWSTR) = (w!("PNG\0*.png\0"), w!("png"));
 
 /// Turns a page's title into something Windows takes as the name of a file.
@@ -2737,19 +2821,6 @@ fn attach_blocker(
         )?;
         webview.add_WebResourceRequested(&handler, &mut 0)?;
     }
-    Ok(())
-}
-
-fn attach_downloads(view: &WebView, id: TabId, downloads: Downloads) -> Result<()> {
-    let handler = DownloadStartingEventHandler::create(Box::new(move |_, args| {
-        if let Some(args) = args {
-            // SAFETY: `args` lives for this call.
-            downloads.borrow_mut().push((id, unsafe { args.DownloadOperation()? }));
-        }
-        Ok(())
-    }));
-    // SAFETY: the webview is live and we are on its thread.
-    unsafe { view.webview().cast::<ICoreWebView2_4>()?.add_DownloadStarting(&handler, &mut 0)? };
     Ok(())
 }
 

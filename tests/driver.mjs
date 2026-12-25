@@ -52,7 +52,7 @@ export const answer = pid => new Promise((done, fail) => execFile('powershell', 
   }
   exit 1`], (error, out) => error ? fail(new Error('no dialog')) : done(out.trim())))
 
-// Types a path into the program's open file dialog and presses its first button.
+// Types a path into the open file dialog of the program (or of one of several, as an array), and presses its first button.
 export const giveFile = (pid, path) => new Promise((done, fail) => execFile('powershell', ['-NoProfile', '-Command', `
   Add-Type @'
   using System; using System.Text; using System.Runtime.InteropServices;
@@ -81,7 +81,7 @@ export const giveFile = (pid, path) => new Promise((done, fail) => execFile('pow
     $h = [IntPtr]::Zero
     while (($h = [F]::FindWindowEx([IntPtr]::Zero, $h, '#32770', [NullString]::Value)) -ne [IntPtr]::Zero) {
       $owner = 0; [void][F]::GetWindowThreadProcessId($h, [ref]$owner)
-      if ($owner -eq ${pid} -and [F]::IsWindowVisible($h) -and [F]::Give($h, '${path}')) { exit 0 }
+      if (@(${pid}) -contains $owner -and [F]::IsWindowVisible($h) -and [F]::Give($h, '${path}')) { exit 0 }
     }
     Start-Sleep -Milliseconds 100
   }

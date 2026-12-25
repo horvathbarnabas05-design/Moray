@@ -14,6 +14,7 @@ Könnyű böngésző Windowsra. A keret Rustban készült, az oldalakat a Window
 - **Alvó fülek:** a háttérben lévő fül 5 perc után elalszik (állítható), 30 perc után elengedi a memóriát, és kattintásra újratölt. Nem alszik el, amiben hang szól vagy letöltés fut, és megmarad, amibe szöveget írtál. Ha kis méretre teszed az ablakot, a látható lap is elalszik, és visszanyitáskor ott folytatja, ahol abbahagyta.
 - **Reklámszűrés:** a Brave szűrőmotorja az EasyList, az EasyPrivacy és a hufilter listával. A YouTube videóreklámjait is kiveszi, és a görgetés közben betöltődő reklámhelyeket is elrejti. A pajzsnál oldalanként kikapcsolható.
 - **Több ablak:** egy lapot a sávból kihúzva saját ablakot kap, egy másik ablak lapsávjára ejtve pedig oda költözik. Közben nem tölt újra: a videó megy tovább, a félig kitöltött űrlap megmarad. A lap jobb gombos menüjéből is megy.
+- **Letöltések:** az első letöltéskor megjelenik egy gomb, rajta a haladással. Kattintásra lista nyílik: szünet, folytatás, leállítás, megnyitás, mappa. A letöltés akkor is megy tovább, ha bezárod a lapját; kilépés előtt a böngésző rákérdez.
 - **Memórialista:** a „…” menüből nyílik, megmutatja, melyik lap mennyi memóriát használ, és egy kattintással elaltatja, amelyik nem kell.
 - **Lapfülek:** oldalikonok, áthúzás egérrel, némítás a hangszóró ikonnal. Jobb gombbal a fülön: rögzítés, megkettőzés, a többi vagy a jobbra lévő lapok bezárása.
 - **Nagyítás:** minden oldal megjegyzi, mekkorára állítottad.

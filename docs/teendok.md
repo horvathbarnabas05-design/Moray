@@ -56,5 +56,7 @@ Safari-szerű kinézet és működés (a motor marad WebView2):
 40. ~~Választható lapelrendezés: Külön és Tömör (a Safari Separate és Compact nézete nyomán)~~ ✔ (a Tömör nézetben nincs csillag, a Ctrl+D működik)
 41. ~~A menük áttűnés nélkül nyílnak (azzal sötét témában üres fehér dobozok maradtak), és saját szálon futnak; Tömör nézetben a keret az egész lapot fogja körül~~ ✔
 42. ~~Lapok kihúzása külön ablakba és visszahúzása (egérrel vagy a lap menüjéből), újratöltés nélkül~~ ✔ (újraindítás után minden lap egy ablakba kerül)
+43. ~~Letöltések: gomb a haladással, lista szünettel, folytatással, leállítással, megnyitással; a lap bezárása után is megy tovább~~ ✔ (kilépéskor a lista elfelejtődik, a fájlok maradnak)
+44. ~~Feltöltés: a weboldalak fájlválasztója~~ ✔ (a motor adja, próba védi)
 
 Nyitott: nincs digitális aláírás. Egy megnyitott helyi HTML-fájl képei és keretei hálózati megosztásra mutathatnak, ezt nem vizsgáltuk.

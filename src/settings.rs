@@ -77,6 +77,8 @@ pub struct Settings {
     pub block_cookies: bool,
     /// The bar takes the colour of the site.
     pub tint: bool,
+    /// Ask for the place of every download.
+    pub ask_where: bool,
     pub start: StartParts,
 }
 
@@ -89,6 +91,7 @@ impl Default for Settings {
             sleep: 5,
             block_cookies: true,
             tint: true,
+            ask_where: false,
             start: StartParts::default(),
         }
     }

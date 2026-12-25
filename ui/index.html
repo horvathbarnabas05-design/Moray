@@ -181,28 +181,41 @@
   .extra button:hover:enabled { background: color-mix(in srgb, currentColor 14%, var(--field)) }
   .extra select { margin-right: 12px; color: inherit; font: inherit }
   #notice { flex: 1; color: var(--dim) }
-  .extra .shut, #memory .shut, #stopped .shut { flex: none; width: 32px; margin-left: auto; padding: 0; border: 0; background: none }
+  .extra .shut, #memory .shut, #stopped .shut, #files .shut { flex: none; width: 32px; margin-left: auto; padding: 0; border: 0; background: none }
   .shut svg { width: 12px; height: 12px }
 
   #hint { flex: 1; color: var(--dim) }
   #question { flex: 1; min-width: 160px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
-  #memory, #stopped { flex: none; max-height: 306px; overflow-y: auto; background: var(--face); border-top: 1px solid color-mix(in srgb, var(--text) 12%, transparent); box-sizing: border-box }
-  #memory > div, #stopped > div { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px }
+  #memory, #stopped, #files { flex: none; max-height: 306px; overflow-y: auto; background: var(--face); border-top: 1px solid color-mix(in srgb, var(--text) 12%, transparent); box-sizing: border-box }
+  #memory > div, #stopped > div, #files > div { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px }
   #memory .favicon { margin: 0 }
+  #download span { margin-left: 5px; font-size: 12px; font-variant-numeric: tabular-nums }
+  #download span:empty { display: none }
+  #bar #download:has(span:not(:empty)) { display: flex; align-items: center; width: auto; padding: 0 8px; color: var(--accent) }
+  #download.fresh { color: var(--accent) }
+  #files .title { flex: 0 1 420px; min-width: 90px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+  #files .note { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--dim); font-variant-numeric: tabular-nums }
+  #files .failed .title { text-decoration: line-through; color: var(--dim) }
+  #files progress { flex: 0 1 180px; min-width: 40px; height: 4px; appearance: none; border: 0; border-radius: 2px; overflow: hidden; background: var(--field) }
+  #files progress::-webkit-progress-bar { background: var(--field) }
+  #files progress::-webkit-progress-value { background: var(--accent) }
+  #files .paused progress::-webkit-progress-value { background: var(--edge) }
+  #files .symbol { flex: none; width: 28px; padding: 0; border-color: transparent; background: none }
+  #files .symbol svg { width: 14px; height: 14px }
   #memory .title { flex: 0 1 420px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
   #memory .bytes, #stopped .bytes { flex: none; width: 76px; text-align: right; font-variant-numeric: tabular-nums }
-  #memory > :first-child, #stopped > :first-child { height: 33px } /* with the line above it: one row */
+  #memory > :first-child, #stopped > :first-child, #files > :first-child { height: 33px } /* with the line above it: one row */
   #stopped .bytes { width: 48px }
-  #stopped > :first-child { position: sticky; top: 0; background: var(--face); font-weight: 600 }
-  #stopped .rest { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+  #stopped > :first-child, #files > :first-child { position: sticky; top: 0; background: var(--face); font-weight: 600 }
+  #stopped .rest, #files .rest { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
   .report p + div { margin-top: 10px }
   .report div { display: flex; justify-content: space-between; gap: 16px; padding: 4px 12px; font-size: 14px }
   .report b { font-weight: 600; font-variant-numeric: tabular-nums }
   #memory .note { color: var(--dim) }
   #memory > :first-child { position: sticky; top: 0; z-index: 1; background: var(--face); font-weight: 600 }
   #memory > :first-child .note { font-weight: 400 }
-  #memory button, #stopped button { height: 26px; padding: 0 10px; background: var(--field); border: 1px solid var(--edge) }
-  #memory button:hover, #stopped button:hover { background: color-mix(in srgb, currentColor 14%, var(--field)) }
+  #memory button, #stopped button, #files button { height: 26px; padding: 0 10px; background: var(--field); border: 1px solid var(--edge) }
+  #memory button:hover, #stopped button:hover, #files button:hover:enabled { background: color-mix(in srgb, currentColor 14%, var(--field)) }
 
   main { flex: 1; min-height: 0; position: relative }
   #found { position: absolute; inset: 0 0 auto; z-index: 1; max-height: 306px; overflow-y: auto; background: var(--raised);
@@ -288,6 +301,10 @@
   <symbol id="i-reload" viewBox="0 0 20 20"><path d="M16 10a6 6 0 1 1-1.800-4.300M16 3v3.700h-3.700"/></symbol>
   <symbol id="i-star" viewBox="0 0 20 20"><path d="m10 2.800 2.200 4.600 5 .7-3.600 3.500.9 5L10 14.200l-4.500 2.400.9-5L2.800 8.100l5-.7z"/></symbol>
   <symbol id="i-shield" viewBox="0 0 20 20"><path d="M10 2.500 16 4.700v4.500c0 3.900-2.500 6.800-6 8.300-3.500-1.500-6-4.400-6-8.300V4.700z"/></symbol>
+  <symbol id="i-download" viewBox="0 0 20 20"><path d="M10 3v9.500M5.800 8.600 10 12.800l4.200-4.200M4 16.500h12"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 20 20"><path d="M2.500 15.500v-11h5l1.800 2h8.200v9z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 20 20"><path d="M7 5v10M13 5v10"/></symbol>
+  <symbol id="i-play" viewBox="0 0 20 20"><path d="m7 4.500 8 5.500-8 5.500z"/></symbol>
   <symbol id="i-plus" viewBox="0 0 20 20"><path d="M10 4v12M4 10h12"/></symbol>
   <symbol id="i-sound" viewBox="0 0 20 20"><path d="M3 8v4h3l4 3.500v-11L6 8zM13 7.500a3.500 3.500 0 0 1 0 5M15 5a7 7 0 0 1 0 10"/></symbol>
   <symbol id="i-muted" viewBox="0 0 20 20"><path d="M3 8v4h3l4 3.500v-11L6 8zM13 8l4 4M17 8l-4 4"/></symbol>
@@ -314,6 +331,7 @@
     <button type="button" id="reload" title="Újratöltés (F5)" aria-label="Újratöltés"><svg aria-hidden="true"><use href="#i-reload"/></svg></button>
   </div>
   <div>
+    <button type="button" id="download" hidden><svg aria-hidden="true"><use href="#i-download"/></svg><span></span></button>
     <button type="button" id="shield"><svg class="on" aria-hidden="true"><use href="#i-shield"/></svg><svg class="off" aria-hidden="true"><use href="#i-off"/></svg></button>
     <button type="button" id="star"><svg aria-hidden="true"><use href="#i-star"/></svg></button>
     <button type="button" id="new" title="Új lap (Ctrl+T)&#10;Jobb gomb: bezárt lap visszahozása (Ctrl+Shift+T)" aria-label="Új lap"><svg aria-hidden="true"><use href="#i-plus"/></svg></button>
@@ -352,6 +370,7 @@
 </div>
 <div id="stopped" role="region" aria-label="Védelem" hidden></div>
 <div id="memory" role="region" aria-label="Memóriahasználat" hidden></div>
+<div id="files" role="region" aria-label="Letöltések" hidden></div>
 <div id="offer" class="extra" role="status" hidden>
   <span id="question"></span>
   <button id="keep">Mentés</button>
@@ -388,6 +407,10 @@
       <option value="15">15 perc után</option>
       <option value="60">1 óra után</option>
       <option value="0">soha</option>
+    </select></label>
+    <label>Letöltés előtt <select id="ask_where">
+      <option value="false">ne kérdezzen</option>
+      <option value="true">kérdezze meg, hová</option>
     </select></label>
     <label>Más webhelyek sütijei <select id="block_cookies" title="A következő indításkor lép életbe. Ha egy oldalon emiatt nem megy a belépés, ott elég a pajzsot kikapcsolni.">
       <option value="true">tiltva</option>
@@ -801,6 +824,12 @@
       if (state.memory) measuring = setInterval(() => send('measure_memory'), 2000)
     }
 
+    if ($('files').hidden === state.downloads) {
+      $('files').hidden = !state.downloads
+      if (state.downloads) seen = files.length && files[0].id
+      $('download').classList.remove('fresh')
+      showFiles(true)
+    }
     $('offer').hidden = !state.offer
     if (state.offer) {
       const { site, username, known } = state.offer
@@ -826,6 +855,75 @@
       remove.onclick = () => passwords('delete', { username })
       return [fill, ' ', remove, ' ']
     }))
+  }
+  // Downloads. Rust tells when one begins or ends; while one runs, we ask for the numbers.
+  let files = [], seen = 0, polling = null
+  const speeds = new Map // of each file: when we began to count, and from how many bytes
+  const amount = bytes => bytes < 1000 * 1024 ? Math.ceil(bytes / 1024) + ' KB'
+    : bytes < 1000 * 1048576 ? (bytes / 1048576).toLocaleString('hu', { maximumFractionDigits: 1 }) + ' MB'
+    : (bytes / 1073741824).toLocaleString('hu', { maximumFractionDigits: 2 }) + ' GB'
+  const remaining = ({ id, received, total }) => {
+    const { time, bytes } = speeds.get(id), passed = performance.now() - time
+    if (passed < 2500 || received === bytes || total <= 0) return ''
+    const seconds = (total - received) / (received - bytes) * passed / 1000
+    return seconds < 60 ? ', még pár másodperc' : seconds < 5400 ? `, még ${Math.round(seconds / 60)} perc` : `, még ${Math.round(seconds / 3600)} óra`
+  }
+  window.showDownloads = list => {
+    files = list
+    const running = files.filter(file => file.state === 'running')
+    for (const { id, received } of running) if (!speeds.has(id)) speeds.set(id, { time: performance.now(), bytes: received })
+    for (const id of speeds.keys()) if (!running.some(file => file.id === id)) speeds.delete(id)
+    if (running.length && !polling) polling = setInterval(() => send('refresh_downloads'), 1000)
+    if (!running.length) polling = clearInterval(polling) ?? null
+    if (!$('files').hidden && files.length) seen = files[0].id
+    const button = $('download'), sum = name => running.reduce((all, file) => all + file[name], 0)
+    const share = running.length && running.every(file => file.total > 0) ? Math.floor(100 * sum('received') / sum('total')) + '%' : ''
+    button.hidden = !files.length
+    button.lastChild.textContent = running.length ? share || '…' : ''
+    button.classList.toggle('fresh', !running.length && files.length > 0 && files[0].id !== seen)
+    button.title = running.length ? `Letöltés folyamatban: ${running.length} fájl ${share}` : 'Letöltések'
+    button.setAttribute('aria-label', button.title)
+    showFiles()
+  }
+  const showFiles = now => {
+    const box = $('files')
+    if (box.hidden || !now && box.matches(':active')) return // redrawing mid-click would swallow the click
+    const focused = box.contains(document.activeElement) && document.activeElement.dataset.key
+    const button = (text, name, key, onclick) => {
+      const button = name ? icon('button', 'symbol', name) : part('button', '', text)
+      button.title = text
+      button.ariaLabel = text
+      button.dataset.key = key
+      button.onclick = onclick
+      return button
+    }
+    const head = part('div', '', ''), clear = button('Lista ürítése', '', 'clear', () => send('clear_downloads'))
+    clear.title = 'A letöltött fájlok megmaradnak'
+    clear.disabled = files.every(file => ['running', 'paused'].includes(file.state))
+    head.append(part('span', 'rest', files.length ? 'Letöltések' : 'Még nem töltöttél le semmit.'), clear, shut('toggle_downloads'))
+    box.replaceChildren(head, ...files.map(file => {
+      const { id, name, site, state, reason, received, total, can_resume } = file
+      const row = part('div', state, ''), act = (text, name, action) => button(text, name, action + id, () => send('download', { id, action }))
+      const label = part('span', 'title', name)
+      label.title = name + (site ? '\n' + site : '')
+      const of = total > 0 ? `${amount(received)} / ${amount(total)}` : amount(received)
+      const note = part('span', 'note', state === 'running' ? of + remaining(file) : state === 'paused' ? `szünetel, ${of}`
+        : state === 'done' ? amount(received) : reason)
+      row.append(label)
+      if (state === 'running' || state === 'paused') {
+        const bar = document.createElement('progress')
+        if (total > 0) Object.assign(bar, { max: total, value: received })
+        bar.ariaLabel = name
+        row.append(bar)
+      }
+      row.append(note)
+      if (state === 'running') row.append(act('Szünet', 'pause', 'pause'))
+      if (state !== 'running' && can_resume) row.append(act('Folytatás', 'play', 'resume'))
+      if (state === 'done') row.append(act('Megnyitás', '', 'open'), act('Megjelenítés a mappában', 'folder', 'show'))
+      row.append(['running', 'paused'].includes(state) ? act('Leállítás', 'close', 'cancel') : act('Eltávolítás a listából', 'close', 'remove'))
+      return row
+    }))
+    if (focused) box.querySelector(`[data-key="${focused}"]`)?.focus()
   }
   let measuring, counting, counted = ''
   const number = count => count.toLocaleString('hu')
@@ -1069,9 +1167,10 @@
     send('menu', { right, bottom })
   }
   $('settings').onchange = () =>
-    send('settings', { search: $('search').value, theme: $('theme').value, layout: $('layout').querySelector(':checked').value, sleep: Number($('sleep').value), block_cookies: $('block_cookies').value === 'true', tint: $('tint').value === 'true' })
+    send('settings', { search: $('search').value, theme: $('theme').value, layout: $('layout').querySelector(':checked').value, sleep: Number($('sleep').value), block_cookies: $('block_cookies').value === 'true', tint: $('tint').value === 'true', ask_where: $('ask_where').value === 'true' })
 
   $('star').onclick = () => send('toggle_bookmark')
+  $('download').onclick = () => send('toggle_downloads')
   $('shield').onclick = () => send('toggle_shield')
   $('minimise').onclick = () => send('minimise')
   $('maximise').onclick = () => send('toggle_maximised')
