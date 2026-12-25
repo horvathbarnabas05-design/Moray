@@ -59,5 +59,6 @@ Safari-szerű kinézet és működés (a motor marad WebView2):
 43. ~~Letöltések: gomb a haladással, lista szünettel, folytatással, leállítással, megnyitással; a lap bezárása után is megy tovább~~ ✔ (kilépéskor a lista elfelejtődik, a fájlok maradnak)
 44. ~~Feltöltés: a weboldalak fájlválasztója~~ ✔ (a motor adja, próba védi)
 45. ~~Beállítások teljes oldalon, témákra osztva, minden beállítás mellett rövid magyarázattal~~ ✔
+46. ~~Jelszavak listája a beállításokban, és a mentett belépések felajánlása a bejelentkező oldalakon~~ ✔ (csak kattintásra tölt ki; privát ablakban nem ajánl fel; keretbe ágyazott bejelentkezésnél nem működik)
 
 Nyitott: nincs digitális aláírás. Egy megnyitott helyi HTML-fájl képei és keretei hálózati megosztásra mutathatnak, ezt nem vizsgáltuk.

@@ -39,13 +39,44 @@ impl Login {
 }
 
 /// The part of an address a login belongs to: scheme, host and port.
-// ponytail: exact match, so www.example.com and example.com are separate;
-// use the public suffix list if that gets annoying.
 pub fn site(url: &str) -> String {
     match Url::parse(url).map(|url| url.origin()) {
         Ok(origin) if origin.is_tuple() => origin.ascii_serialization(),
         _ => url.to_owned(), // e.g. android:// entries: kept for export, never filled
     }
+}
+
+/// Whether a login saved for `saved` may be filled in on `page`. A secure page also gets what was
+/// saved with or without `www.`, or before the site became secure; never the other way around.
+// ponytail: login.example.com and example.com stay separate; the public suffix list could join them.
+fn fits(saved: &str, page: &str) -> bool {
+    fn bare(url: &Url) -> Option<&str> {
+        let host = url.host_str().filter(|_| url.port().is_none())?;
+        Some(host.strip_prefix("www.").unwrap_or(host))
+    }
+    if site(saved) == site(page) {
+        return true;
+    }
+    let (Ok(saved), Ok(page)) = (Url::parse(saved), Url::parse(page)) else { return false };
+    page.scheme() == "https"
+        && matches!(saved.scheme(), "http" | "https")
+        && bare(&page).is_some()
+        && bare(&saved) == bare(&page)
+}
+
+/// The logins for `page`, those of its exact address first, each user once.
+pub fn for_page(logins: Vec<Login>, page: &str) -> Vec<Login> {
+    let exact = site(page);
+    let (mut here, others): (Vec<_>, Vec<_>) = logins
+        .into_iter()
+        .filter(|login| fits(&login.url, page))
+        .partition(|login| site(&login.url) == exact);
+    for login in others {
+        if !here.iter().any(|known| known.username == login.username) {
+            here.push(login);
+        }
+    }
+    here
 }
 
 pub fn load(path: &Path) -> Result<Vec<Login>> {
@@ -179,6 +210,32 @@ mod tests {
         assert!(save(&file, login("https://a.test", "me", "x")).is_err());
         assert_eq!(fs::read(&file)?, b"damaged", "an unreadable file is left alone");
         Ok(fs::remove_dir_all(&dir)?)
+    }
+
+    #[test]
+    fn a_page_gets_only_its_own_logins() {
+        assert!(fits("http://www.a.test/x", "https://a.test/login"));
+        assert!(fits("https://a.test", "https://www.a.test"));
+        assert!(fits("http://a.test:81", "http://a.test:81/x"));
+        for (saved, page) in [
+            ("https://a.test", "http://a.test"),
+            ("https://a.test", "http://www.a.test"),
+            ("https://a.test:8443", "https://a.test"),
+            ("https://a.test", "https://www.a.test:8443"),
+            ("https://a.test", "https://a.test.evil.test"),
+            ("https://x.a.test", "https://a.test"),
+            ("android://key@com.a.test/", "https://com.a.test"),
+            ("", "https://a.test"),
+        ] {
+            assert!(!fits(saved, page), "{saved} on {page}");
+        }
+        let all = vec![
+            login("http://a.test", "me", "old"),
+            login("https://a.test", "me", "new"),
+            login("https://www.a.test", "you", "x"),
+        ];
+        let here = for_page(all, "https://a.test/login");
+        assert_eq!(here.iter().map(|login| &*login.password).collect::<Vec<_>>(), ["new", "x"]);
     }
 
     #[test]

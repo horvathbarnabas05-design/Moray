@@ -32,7 +32,7 @@ Könnyű böngésző Windowsra. A keret Rustban készült, az oldalakat a Window
 - **Webhely alkalmazásként:** egy oldal saját ablakot és ikont kap a Start menüben, fülek nélkül.
 - **Privát ablak:** nem ment előzményt, a sütiket és a belépéseket bezáráskor elfelejti. A reklámszűrés ott is működik.
 - **Lapok visszaállítása** újraindítás vagy összeomlás után.
-- **Jelszavak:** belépés után felajánlja a mentést, kitöltés kattintásra, import és export a Chrome, az Edge és a Firefox CSV-formátumában.
+- **Jelszavak:** belépés után felajánlja a mentést. Ha egy bejelentkező oldalhoz van mentett belépésed, magától felajánlja, és kattintásra kitölti. A beállításokban az összes megnézhető, kereshető és törölhető. Import és export a Chrome, az Edge és a Firefox CSV-formátumában.
 - **Alapértelmezett böngésző** lehet: a beállítások Névjegy részében vehető fel a Windows böngészőlistájára. Visszavonás: `moray.exe --unregister`.
 - **Kezdőlap:** az új lapon a könyvjelzők és a legutóbbi oldalak várnak.
 - **Beállítások:** a „…” menüből teljes oldalon nyílnak, témákra osztva: megjelenés, kezdőlap, kereső (Google, DuckDuckGo, Bing, Brave), adatvédelem, letöltések helye, altatási idő, jelszavak.
@@ -95,7 +95,7 @@ A `tests` mappa többi próbája ugyanígy indítható. A valódi böngészőt v
 
 ## Hol vannak az adataid
 
-Minden a gépeden marad, a `%LOCALAPPDATA%\Moray` mappában. A böngésző magától a szűrőlistákat tölti le, és naponta megkérdezi a GitHubot, van-e új változat. A titkosítatlan oldalakat piros „Nem biztonságos” felirat jelzi. A veszélyes oldalak ellen a Microsoft SmartScreen véd, ez a megnyitott címek egy részét ellenőrzésre elküldheti a Microsoftnak. A jelszavakat a Windows titkosítja a felhasználói fiókodhoz (DPAPI). Az előzmények és a könyvjelzők nincsenek titkosítva. Az exportált CSV-ben a jelszavak olvashatók, ezért használat után töröld.
+Minden a gépeden marad, a `%LOCALAPPDATA%\Moray` mappában. A böngésző magától a szűrőlistákat tölti le, és naponta megkérdezi a GitHubot, van-e új változat. A titkosítatlan oldalakat piros „Nem biztonságos” felirat jelzi. A veszélyes oldalak ellen a Microsoft SmartScreen véd, ez a megnyitott címek egy részét ellenőrzésre elküldheti a Microsoftnak. A jelszavakat a Windows titkosítja a felhasználói fiókodhoz (DPAPI); aki a bejelentkezett gépedhez hozzáfér, a beállításokban megnézheti őket. Az előzmények és a könyvjelzők nincsenek titkosítva. Az exportált CSV-ben a jelszavak olvashatók, ezért használat után töröld.
 
 ## Korlátok
 

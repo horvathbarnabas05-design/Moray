@@ -179,6 +179,9 @@
   .row small { display: block; max-width: 56ch; margin-top: 3px; font-size: 13px; line-height: 1.45; color: var(--dim); overflow-wrap: anywhere }
   .row button, .row select { flex: none; height: 34px; padding: 0 14px; background: var(--field); border: 1px solid var(--edge); border-radius: 8px; color: inherit; font: inherit }
   .row button:hover:enabled { background: color-mix(in srgb, currentColor 14%, var(--field)) }
+  .row input:not([type=checkbox]) { flex: 0 1 220px; min-width: 0; height: 34px; padding: 0 12px; background: var(--field); border: 1px solid var(--edge); border-radius: 8px; color: inherit; font: inherit }
+  #settings .login { min-height: 58px; gap: 10px }
+  .login input { font-family: Consolas, monospace }
   .row [type=checkbox] { appearance: none; flex: none; position: relative; width: 42px; height: 24px; margin: 0; border: 1px solid var(--edge); border-radius: 12px; background: var(--field) }
   .row [type=checkbox]::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--dim) }
   .row [type=checkbox]:checked { border-color: var(--accent); background: var(--accent) }
@@ -209,6 +212,7 @@
   .extra select { margin-right: 12px; color: inherit; font: inherit }
   #outcome { color: var(--dim) }
   #notice { flex: 1; color: var(--dim) }
+  #logins { display: flex; gap: 6px }
   .extra .shut, #memory .shut, #stopped .shut, #files .shut { flex: none; width: 32px; margin-left: auto; padding: 0; border: 0; background: none }
   .shut svg { width: 12px; height: 12px }
 
@@ -381,11 +385,11 @@
 </div>
 <div id="top-edge"></div>
 <div id="passwords" class="extra" hidden>
+  <span id="suggestion">Belépés mentett adatokkal:</span>
   <span id="logins"></span>
   <button id="save">Mentés erről az oldalról</button>
   <span id="notice" role="status"></span>
-  <button id="import">Import</button>
-  <button id="export">Export</button>
+  <button id="all-passwords">Összes jelszó</button>
 </div>
 <div id="hiding" class="extra" hidden>
   <span id="hint" role="status"></span>
@@ -476,6 +480,8 @@
         <h2>Jelszavak</h2>
         <div class="row"><span>Jelszavak átvétele<small>Egy másik böngészőből kimentett CSV-fájlból.</small></span><button id="import-passwords">Import…</button></div>
         <div class="row"><span>Jelszavak kimentése<small>A fájlban minden jelszó olvashatóan lesz benne, ezért használat után töröld.</small></span><button id="export-passwords">Export…</button></div>
+        <div class="row" id="saved"><span>Mentett jelszavak<small id="saved-count"></small></span><input type="search" id="find-login" placeholder="Keresés" aria-label="Keresés a mentett jelszavak között"></div>
+        <div id="saved-logins"></div>
         <p id="outcome" role="status"></p>
       </section>
       <section id="topic-about" hidden>
@@ -848,7 +854,9 @@
     }
 
     const opened = $('settings').hidden && state.settings
+    const changed = $('settings').hidden === Boolean(state.settings)
     $('settings').hidden = !state.settings
+    if (changed) askLogins()
     if (opened) wanted.clear()
     if (opened) $('topics').querySelector('[aria-current=true]').focus()
     if (state.settings) {
@@ -902,6 +910,8 @@
     const bar = state.passwords
     $('passwords').hidden = !bar
     if (!bar) return
+    $('suggestion').hidden = !bar.suggested
+    $('save').hidden = bar.suggested
     $('notice').textContent = bar.notice || (bar.usernames.length ? '' : 'Ehhez az oldalhoz nincs mentett jelszó.')
     $('logins').replaceChildren(...bar.usernames.flatMap(username => {
       const label = username || '(név nélkül)'
@@ -915,7 +925,7 @@
       remove.title = 'Törlés: ' + label
       remove.setAttribute('aria-label', remove.title)
       remove.onclick = () => passwords('delete', { username })
-      return [fill, ' ', remove, ' ']
+      return bar.suggested ? [fill] : [fill, remove] // deleting is for who opened the bar
     }))
   }
   // Downloads. Rust tells when one begins or ends; while one runs, we ask for the numbers.
@@ -1207,7 +1217,8 @@
   $('keep').onclick = () => send('offer', { answer: 'save' })
   $('later').onclick = () => send('offer', { answer: 'not_now' })
   $('never').onclick = () => send('offer', { answer: 'never' })
-  for (const id of ['save', 'import', 'export']) $(id).onclick = () => passwords(id)
+  $('save').onclick = () => passwords('save')
+  $('all-passwords').onclick = () => { openTopic('topic-passwords'); send('toggle_settings') }
 
   for (const [id, command] of Object.entries({ pick: 'pick_element', update: 'show_update' }))
     $(id).onclick = () => send(command)
@@ -1245,10 +1256,57 @@
   $('topics').append(...topics.map(topic => {
     const button = part('button', '', topic.querySelector('h2').textContent)
     button.dataset.topic = topic.id
-    button.onclick = () => { openTopic(topic.id); topic.parentElement.scrollTop = 0 }
+    button.onclick = () => { openTopic(topic.id); topic.parentElement.scrollTop = 0; askLogins() }
     return button
   }))
   openTopic('topic-look')
+  // The saved logins. A password comes only when asked for, and goes when the list is left.
+  const loginRows = new Map
+  const askLogins = () => {
+    if ($('settings').hidden || $('topic-passwords').hidden) { window.showLogins([]); $('find-login').value = '' }
+    else passwords('list')
+  }
+  const filterLogins = () => {
+    const text = $('find-login').value.trim().toLowerCase()
+    for (const row of loginRows.values()) row.hidden = !row.firstChild.textContent.toLowerCase().includes(text)
+  }
+  window.showLogins = list => {
+    if ($('settings').hidden || $('topic-passwords').hidden) list = []
+    loginRows.clear()
+    const label = site => /^android:.*@/.test(site) ? site.replace(/^.*@|\/$/g, '') + ' (Android-alkalmazás)' : site.replace(/^https:\/\//, '')
+    for (const [site, username, name] of list.map(([site, username]) => [site, username, label(site)])
+      .sort((a, b) => a[2].localeCompare(b[2], 'hu') || a[1].localeCompare(b[1], 'hu'))) {
+      const row = part('div', 'row login', ''), who = part('span', '', name), about = `${name}, ${username || '(név nélkül)'}`
+      who.append(part('small', '', username || '(név nélkül)'))
+      const show = part('button', 'show', 'Megnézem'), remove = part('button', 'remove', 'Törlés')
+      show.setAttribute('aria-label', 'Jelszó megnézése: ' + about)
+      remove.setAttribute('aria-label', 'Törlés: ' + about)
+      show.onclick = () => {
+        const secret = row.querySelector('input')
+        if (!secret) return passwords('show', { site, username })
+        secret.remove()
+        show.textContent = 'Megnézem'
+      }
+      remove.onclick = () => passwords('delete', { site, username })
+      row.append(who, show, remove)
+      loginRows.set(JSON.stringify([site, username]), row)
+    }
+    $('saved-logins').replaceChildren(...loginRows.values())
+    $('saved-count').textContent = list.length ? `${list.length} belépés. A bejelentkező oldalakon a böngésző felajánlja őket.` : 'Még nincs egy sem.'
+    $('find-login').hidden = !list.length
+    filterLogins()
+  }
+  window.showPassword = (site, username, password) => {
+    const row = loginRows.get(JSON.stringify([site, username]))
+    if (!row || row.querySelector('input')) return
+    const secret = document.createElement('input')
+    Object.assign(secret, { readOnly: true, value: password, spellcheck: false, ariaLabel: 'Jelszó' })
+    secret.onfocus = () => secret.select()
+    row.querySelector('.show').before(secret)
+    row.querySelector('.show').textContent = 'Elrejtem'
+  }
+  $('find-login').oninput = filterLogins
+  $('find-login').onchange = event => event.stopPropagation() // it is no setting
   $('settings').lastElementChild.append(shut('toggle_settings'))
   $('settings').onkeydown = event => { if (event.key === 'Escape') send('toggle_settings') }
   $('clear-history').onclick = () => send('clear_history')

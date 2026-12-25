@@ -108,11 +108,9 @@ try {
   await until('gone', async () => (await offer()) === null)
   await go(`${base}/login`)
   await until('form', async () => (await page('login')).run(`p.value === ''`))
-  await ui.run(`send('passwords', { action: 'toggle' })`)
   await until('saved user', () => ui.run(`$('logins').textContent.includes('me@x.test')`))
   await ui.run(`$('logins').querySelector('button').click()`)
   await until('filled', async () => (await page('login')).run(`p.value === 'second'`))
-  await ui.run(`send('passwords', { action: 'toggle' })`)
   step('a changed password is updated')
 
   await login('/login', 'third')

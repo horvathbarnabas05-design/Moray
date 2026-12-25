@@ -405,8 +405,21 @@ enum ExtraBar {
 enum PasswordCommand {
     Toggle,
     Save,
-    Fill { username: String },
-    Delete { username: String },
+    Fill {
+        username: String,
+    },
+    /// Without a site it is one of the page shown.
+    Delete {
+        site: Option<String>,
+        username: String,
+    },
+    /// Every site and user, for the settings; no passwords.
+    List,
+    /// The password of one of them.
+    Show {
+        site: String,
+        username: String,
+    },
     Export,
     Import,
 }
@@ -511,6 +524,8 @@ struct UiMemory<'a> {
 
 #[derive(Serialize)]
 struct PasswordBar<'a> {
+    /// It opened by itself, because the page asks for a login.
+    suggested: bool,
     usernames: Vec<String>,
     notice: &'a str,
 }
@@ -595,6 +610,8 @@ struct Browser {
     picking: Option<TabId>,
     /// The login the bar asks about, and whether the user is known there.
     offer: Option<(Login, bool)>,
+    /// The tab for which the password bar opened by itself.
+    suggested: Option<TabId>,
     extra_bar: Option<ExtraBar>,
     notice: String,
     /// Lines shown under the address bar.
@@ -733,6 +750,7 @@ impl Browser {
             maximised: false,
             picking: None,
             offer: None,
+            suggested: None,
             extra_bar: None,
             notice: String::new(),
             rows: 0,
@@ -764,6 +782,7 @@ impl Browser {
     fn toggle_bar(&mut self, bar: ExtraBar) -> Result<()> {
         self.extra_bar = if self.extra_bar == Some(bar) { None } else { Some(bar) };
         self.offer = None;
+        self.suggested = None;
         self.stop_picking()?;
         self.layout()
     }
@@ -1198,6 +1217,9 @@ impl Browser {
             UserEvent::Tab(id, action) => self.act_on_tab(id, action)?,
             UserEvent::MenuClosed => self.ui.focus()?,
             UserEvent::SourceChanged(id, new_page) => {
+                if new_page && self.suggested == Some(id) {
+                    self.end_suggestion()?;
+                }
                 if let (Some(view), Some(tab)) = (self.views.get(&id), self.tabs.get_mut(id)) {
                     let url = view.url()?;
                     if block::host(&url) != block::host(&tab.url) {
@@ -1866,7 +1888,7 @@ impl Browser {
     fn password_command(&mut self, command: PasswordCommand) -> Result<String> {
         let file = &self.common.password_file;
         let page = self.active_view().map(WebView::url).transpose()?.unwrap_or_default();
-        let site = passwords::site(&page);
+        let site_of_page = passwords::site(&page);
         Ok(match command {
             PasswordCommand::Toggle => {
                 self.toggle_bar(ExtraBar::Passwords)?;
@@ -1875,27 +1897,50 @@ impl Browser {
             PasswordCommand::Save => {
                 let proxy = self.proxy.clone();
                 if let Some(view) = self.active_view() {
-                    view.evaluate_script_with_callback(&login_script(&site, None)?, move |found| {
+                    view.evaluate_script_with_callback(&login_script(&site_of_page, None)?, move |found| {
                         post(&proxy, UserEvent::LoginRead(page.clone(), found));
                     })?;
                 }
                 String::new()
             }
             PasswordCommand::Fill { username } => {
-                let logins = passwords::load(file)?;
-                let login = logins.iter().find(|l| passwords::site(&l.url) == site && l.username == username);
+                let logins = passwords::for_page(passwords::load(file)?, &page);
+                let login = logins.iter().find(|login| login.username == username);
                 if let (Some(login), Some(view)) = (login, self.active_view()) {
-                    view.evaluate_script(&login_script(&site, Some(login))?)?;
+                    view.evaluate_script(&login_script(&site_of_page, Some(login))?)?;
                     view.focus()?;
                 }
+                self.end_suggestion()?;
                 String::new()
             }
-            PasswordCommand::Delete { username } => {
+            PasswordCommand::Delete { site, username } => {
+                let site = match site {
+                    Some(site) => site,
+                    None => {
+                        let logins = passwords::for_page(passwords::load(file)?, &page);
+                        let login = logins.iter().find(|login| login.username == username);
+                        login.map(|login| passwords::site(&login.url)).unwrap_or(site_of_page)
+                    }
+                };
                 if !self.confirm(&format!("Törlöd ezt a mentett jelszót?\n\n{site}\n{username}")) {
                     return Ok(String::new());
                 }
                 passwords::delete(file, &site, &username)?;
+                self.list_logins()?;
                 "Jelszó törölve.".into()
+            }
+            PasswordCommand::List => {
+                self.list_logins()?;
+                self.notice.clone()
+            }
+            PasswordCommand::Show { site, username } => {
+                let logins = passwords::load(file)?;
+                let login = logins.iter().find(|l| passwords::site(&l.url) == site && l.username == username);
+                if let Some(login) = login {
+                    let message = serde_json::to_string(&(&site, &username, &login.password))?;
+                    self.ui.evaluate_script(&format!("window.showPassword?.(...{message})"))?;
+                }
+                String::new()
             }
             PasswordCommand::Export => {
                 let warning = "Az exportált fájlban minden jelszavad titkosítás nélkül, olvashatóan lesz benne.\n\n\
@@ -1909,9 +1954,42 @@ impl Browser {
             PasswordCommand::Import => {
                 let Some(csv) = self.pick_file(None, CSV) else { return Ok(String::new()) };
                 let (added, skipped) = passwords::import(file, &csv)?;
+                self.list_logins()?;
                 format!("{added} új jelszó, {skipped} kihagyva. A CSV fájlt most már töröld.")
             }
         })
+    }
+
+    fn list_logins(&self) -> Result<()> {
+        let logins = passwords::load(&self.common.password_file)?;
+        let list: Vec<_> =
+            logins.iter().map(|login| (passwords::site(&login.url), &login.username)).collect();
+        let list = serde_json::to_string(&list)?;
+        Ok(self.ui.evaluate_script(&format!("window.showLogins?.({list})"))?)
+    }
+
+    /// Opens the password bar on a page with a login form, if a login is saved for it. Filling it
+    /// in takes a click, so a page can never collect passwords by itself.
+    fn suggest_login(&mut self, id: TabId, page: &str) -> Result<()> {
+        let shown = self.tabs.active().is_some_and(|tab| tab.id == id);
+        if !shown || self.extra_bar.is_some() || self.is_covered() || !page.starts_with("http") {
+            return Ok(());
+        }
+        if passwords::for_page(passwords::load(&self.common.password_file)?, page).is_empty() {
+            return Ok(());
+        }
+        self.notice.clear();
+        self.extra_bar = Some(ExtraBar::Passwords);
+        self.suggested = Some(id);
+        self.layout()
+    }
+
+    fn end_suggestion(&mut self) -> Result<()> {
+        if self.suggested.take().is_none() || self.extra_bar != Some(ExtraBar::Passwords) {
+            return Ok(());
+        }
+        self.extra_bar = None;
+        self.layout()
     }
 
     /// Asks whether to keep a login that was just used, unless it is stored already.
@@ -1920,7 +1998,10 @@ impl Browser {
         struct Said {
             login: (String, String),
         }
-        // Any page can say this, but only about itself, and the user decides.
+        // Any page can say these, but only about itself, and the user decides.
+        if said == r#"{"form":true}"# {
+            return self.suggest_login(id, page);
+        }
         let Ok(Said { login: (mut username, password) }) = serde_json::from_str(said) else {
             return Ok(()); // the error could quote a password
         };
@@ -1932,8 +2013,7 @@ impl Browser {
         if !page.starts_with("http") || !self.common.sites.borrow().may_offer(&site) {
             return Ok(());
         }
-        let logins = passwords::load(&self.common.password_file)?;
-        let here: Vec<_> = logins.iter().filter(|login| passwords::site(&login.url) == site).collect();
+        let here = passwords::for_page(passwords::load(&self.common.password_file)?, page);
         // Some sites ask for the name on a page of its own.
         if let ([only], true) = (here.as_slice(), username.is_empty()) {
             username.clone_from(&only.username);
@@ -1943,6 +2023,7 @@ impl Browser {
             return Ok(());
         }
         let known = known.is_some();
+        self.suggested = None;
         self.extra_bar = Some(ExtraBar::Offer);
         self.offer = Some((new_login(page, username, password)?, known));
         self.stop_picking()?;
@@ -2127,6 +2208,7 @@ impl Browser {
                 old.hidden_since = Some(Instant::now());
             }
             self.shown = active;
+            self.end_suggestion()?;
             if self.extra_bar == Some(ExtraBar::Shield) {
                 self.layout()?; // this page has a list of its own
             }
@@ -2144,11 +2226,14 @@ impl Browser {
         let view = self.active_view();
         let url = view.map(WebView::url).transpose()?.unwrap_or_default();
         let passwords = (self.extra_bar == Some(ExtraBar::Passwords)).then(|| {
-            let site = passwords::site(&url);
             // A damaged file already reports its error on every action.
             let logins = passwords::load(&self.common.password_file).unwrap_or_default();
-            let here = logins.into_iter().filter(|login| passwords::site(&login.url) == site);
-            PasswordBar { usernames: here.map(|login| login.username).collect(), notice: &self.notice }
+            let here = passwords::for_page(logins, &url).into_iter();
+            PasswordBar {
+                suggested: self.suggested.is_some(),
+                usernames: here.map(|login| login.username).collect(),
+                notice: &self.notice,
+            }
         });
         let state = UiState {
             layout: self.common.settings.layout,
