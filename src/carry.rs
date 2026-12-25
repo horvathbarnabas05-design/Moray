@@ -121,6 +121,9 @@ impl Windows {
                 other.common.settings = settings;
                 other.apply_language()?;
                 other.apply_theme()?;
+                if settings.dark_pages != before.dark_pages {
+                    other.darken_all()?;
+                }
                 other.layout()?;
                 other.sync()?;
             }

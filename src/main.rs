@@ -22,6 +22,7 @@ mod keys;
 mod language;
 mod memory;
 mod passwords;
+mod permissions;
 mod report;
 mod settings;
 mod sites;
@@ -138,6 +139,8 @@ const SPLIT_GAP: f64 = 8.0;
 const SPLIT_MARK: f64 = 2.0;
 /// What stays of the bar when only the page shows.
 const EDGE: f64 = 2.0;
+/// Where the rows about the site end in the main menu.
+const SITE_ROWS: usize = 5;
 /// One line of the list under the address bar; its last line holds commands.
 const ROW_HEIGHT: f64 = 34.0;
 const MAX_ROWS: usize = 9;
@@ -228,6 +231,8 @@ enum UserEvent {
     Unpacked(std::result::Result<extensions::Package, String>),
     ExtensionAdded(windows::core::Result<()>),
     ExtensionsChanged,
+    PermissionsChanged,
+    Permissions(Vec<permissions::Permission>),
     Extensions(Vec<extensions::Installed>),
     /// The user went into the page.
     Focused(TabId),
@@ -393,6 +398,14 @@ enum UiCommand {
     ToggleBookmarks,
     Bookmarks(BookmarkCommand),
     Extensions(ExtensionCommand),
+    /// Show what sites may use.
+    Permissions,
+    ForgetPermission {
+        site: String,
+        kind: i32,
+    },
+    /// Whether the site shown stays light while all others are turned dark.
+    ToggleLight,
     ImportBookmarks,
     DefaultBrowser,
     ToggleSettings,
@@ -1169,6 +1182,9 @@ impl Browser {
         self.common.youtube_scripts.borrow_mut().remove(&id); // of an earlier view of this tab
         self.set_youtube_script(id, &view)?;
         self.apply_zoom(&view, url)?;
+        if self.common.settings.dark_pages {
+            self.darken(&view, url)?;
+        }
         view.load_url(url)?; // last, so the blocker sees the very first request
         self.senders.insert(id, sender);
         Ok(view)
@@ -1529,9 +1545,11 @@ impl Browser {
                 if new_page && self.suggested == Some(id) {
                     self.end_suggestion()?;
                 }
+                let mut darken = false;
                 if let (Some(view), Some(tab)) = (self.views.get(&id), self.tabs.get_mut(id)) {
                     let url = view.url()?;
                     if block::host(&url) != block::host(&tab.url) {
+                        darken = self.common.settings.dark_pages;
                         tab.colour = None; // the next page of the same site most likely has the same
                     }
                     tab.url = url;
@@ -1545,6 +1563,9 @@ impl Browser {
                         log(self.common.store.visit(&tab.url));
                     }
                     self.apply_zoom(view, &view.url()?)?;
+                    if darken {
+                        self.darken(view, &view.url()?)?;
+                    }
                 }
             }
             UserEvent::Ui(UiCommand::ToggleBookmark) | UserEvent::Shortcut(Shortcut::Bookmark) => {
@@ -1664,6 +1685,29 @@ impl Browser {
                 self.list_extensions()?;
             }
             UserEvent::ExtensionsChanged => self.list_extensions()?,
+            UserEvent::Ui(UiCommand::Permissions) | UserEvent::PermissionsChanged => {
+                let proxy = self.proxy.clone();
+                permissions::list(&self.ui.webview(), move |list| {
+                    post(&proxy, UserEvent::Permissions(list));
+                })?;
+            }
+            UserEvent::Permissions(list) => {
+                let list = serde_json::to_string(&list)?;
+                self.ui.evaluate_script(&format!("window.showPermissions?.({list})"))?;
+                return Ok(true);
+            }
+            UserEvent::Ui(UiCommand::ForgetPermission { site, kind }) => {
+                let proxy = self.proxy.clone();
+                permissions::forget(&self.ui.webview(), &site, kind, move || {
+                    post(&proxy, UserEvent::PermissionsChanged);
+                })?;
+            }
+            UserEvent::Ui(UiCommand::ToggleLight) => {
+                if let Some(view) = self.active_view() {
+                    self.common.sites.borrow_mut().toggle_light(&view.url()?)?;
+                    self.darken_all()?;
+                }
+            }
             UserEvent::Extensions(list) => {
                 let list = serde_json::to_string(&list)?;
                 self.ui.evaluate_script(&format!("window.showExtensions?.({list})"))?;
@@ -1816,9 +1860,13 @@ impl Browser {
         if settings.hide_notices != self.common.settings.hide_notices {
             self.common.hide_notices.send(settings.hide_notices)?;
         }
+        let darkened = settings.dark_pages != self.common.settings.dark_pages;
         self.common.settings = settings;
         self.apply_language()?;
         self.apply_theme()?;
+        if darkened {
+            self.darken_all()?;
+        }
         if let Err(error) = settings.save(&self.common.settings_file) {
             self.inform(&tr!(
                 "A beállításokat nem tudtam elmenteni, csak kilépésig érvényesek.\n\n{error}",
@@ -1826,6 +1874,17 @@ impl Browser {
             ));
         }
         self.layout()
+    }
+
+    fn darken_all(&self) -> Result<()> {
+        self.views.values().try_for_each(|view| self.darken(view, &view.url()?))
+    }
+
+    /// The engine's own way: it turns colours, leaves pictures alone, and skips pages that are dark already.
+    fn darken(&self, view: &WebView, page: &str) -> Result<()> {
+        let on = self.common.settings.dark_pages && !self.common.sites.borrow().stays_light(page);
+        let params = if on { serde_json::json!({ "enabled": true }) } else { serde_json::json!({}) };
+        Ok(devtools(&view.webview(), w!("Emulation.setAutoDarkModeOverride"), &params, |_| ())?)
     }
 
     fn set_background(&self, picture: Option<String>) -> Result<()> {
@@ -2022,7 +2081,7 @@ impl Browser {
             |text: &str, flags, command: Option<UiCommand>| (text.into(), flags, command.map(UserEvent::Ui));
         // Windows sets what follows the tab apart.
         let with_key = |text: String, shortcut| format!("{text}\t{}", keys::text(shortcut));
-        let rows = vec![
+        let mut rows = vec![
             row(
                 &with_key(tr!("&Privát ablak", "&Private window"), Shortcut::PrivateWindow),
                 MF_STRING,
@@ -2103,6 +2162,12 @@ impl Browser {
             line(),
             row(&tr!("K&ilépés (minden ablak)", "E&xit (all windows)"), MF_STRING, Some(UiCommand::Quit)),
         ];
+        if self.common.settings.dark_pages {
+            let light = later.is_some_and(|tab| self.common.sites.borrow().stays_light(&tab.url));
+            let text = tr!("Ez a &webhely maradjon világos", "Keep this site li&ght");
+            let flags = on_page | if light { MF_CHECKED } else { MF_STRING };
+            rows.insert(SITE_ROWS, row(&text, flags, Some(UiCommand::ToggleLight)));
+        }
         let mut at = POINT { x: self.scaled(right) as i32, y: self.scaled(bottom) as i32 };
         // SAFETY: the pointer is a valid local and the window is ours.
         unsafe { ClientToScreen(self.hwnd(), &mut at).ok()? };

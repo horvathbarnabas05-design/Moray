@@ -173,6 +173,7 @@
   #settings > div { position: relative; overflow-y: auto; padding: 28px 40px 40px }
   #settings section { max-width: 680px }
   #settings h2 { margin: 0 0 12px; font-size: 22px }
+  #settings h3 { margin: 26px 0 4px; font-size: 15px }
   #settings .shut { position: absolute; top: 24px; right: 20px; width: 34px; height: 34px; padding: 0 }
   .row { display: flex; align-items: center; justify-content: space-between; gap: 12px 32px; min-height: 68px; padding: 12px 0; font-size: 14px }
   .row + .row, #parts + .row { border-top: 1px solid color-mix(in srgb, var(--text) 10%, transparent) }
@@ -501,6 +502,7 @@
             <label><input type="radio" name="theme" value="light">Világos</label>
             <label><input type="radio" name="theme" value="dark">Sötét</label>
           </fieldset></div>
+        <label class="row"><span>Sötét mód minden oldalra<small>A világos webhelyeket is sötétre váltja; a képek nem változnak. Ha egy oldal furcsa lesz tőle, a „…” menüben kivétel tehető.</small></span><input type="checkbox" id="dark_pages"></label>
         <label class="row"><span>A sáv vegye át a webhely színét<small>Fehér, szürke és fekete oldalaknál a saját színe marad.</small></span><input type="checkbox" id="tint"></label>
         <label class="row"><span>Nyelv (Language)<small>A böngésző nyelve. A weboldalakat nem fordítja le.</small></span><select id="language">
           <option value="auto">Windows szerint</option>
@@ -533,6 +535,9 @@
         <label class="row"><span>Más webhelyek sütijeinek tiltása<small>A következő indításkor lép életbe. Ha egy oldalon emiatt nem megy a belépés, ott elég a pajzsot kikapcsolni.</small></span><input type="checkbox" id="block_cookies"></label>
         <label class="row"><span>Sütiablakok elrejtése<small>Nem fogad el semmit, csak eltünteti a kérdést. Ha egy oldal emiatt nem működik, ott elég a pajzsot kikapcsolni.</small></span><input type="checkbox" id="hide_notices"></label>
         <div class="row"><span>Előzmények<small>A könyvjelzők, az olvasólista és a bejelentkezéseid megmaradnak.</small></span><button id="clear-history">Összes törlése…</button></div>
+        <h3>Webhelyek engedélyei</h3>
+        <p id="no-permissions"></p>
+        <div id="permissions"></div>
       </section>
       <section id="topic-downloads" hidden>
         <h2>Letöltések</h2>
@@ -991,6 +996,7 @@
     const changed = $('settings').hidden === Boolean(state.settings)
     $('settings').hidden = !state.settings
     if (changed) askLogins()
+    if (changed && state.settings) send('permissions')
     if (changed && state.settings && !state.private) extensions('list')
     if (opened) wanted.clear()
     if (opened) $('topics').querySelector('[aria-current=true]').focus()
@@ -1538,6 +1544,21 @@
   })
   $('reset-keys').onclick = () => send('reset_keys')
 
+  // By the number of the engine.
+  const RIGHTS = [t`Egyéb`, t`Mikrofon`, t`Kamera`, t`Helyadatok`, t`Értesítések`, t`Érzékelők`, t`Vágólap olvasása`, t`Több letöltés egyszerre`,
+    t`Fájlok írása`, t`Automatikus lejátszás`, t`Betűtípusok`, t`Hangszerek (MIDI)`, t`Ablakok elhelyezése`]
+  window.showPermissions = list => {
+    $('no-permissions').textContent = list.length ? t`Amit itt visszavonsz, azt a webhelynek újra kérnie kell.` : t`Még egy webhely sem kapott engedélyt vagy tiltást.`
+    $('permissions').replaceChildren(...list.map(({ site, kind, allowed }) => {
+      const row = part('div', 'row', ''), label = part('span', '', site.replace(/^https:\/\//, '').replace(/:443$|\/$/g, ''))
+      const right = RIGHTS[kind] ?? RIGHTS[0], back = part('button', '', t`Visszavonás`)
+      label.append(part('small', '', allowed ? t`${right}: engedélyezve` : t`${right}: tiltva`))
+      back.ariaLabel = `${t`Visszavonás`}: ${label.firstChild.textContent}, ${right}`
+      back.onclick = () => send('forget_permission', { site, kind })
+      row.append(label, back)
+      return row
+    }))
+  }
   const extensions = (action, rest) => send('extensions', { action, ...rest })
   window.showExtensions = list => $('extensions').replaceChildren(...list.map(({ id, name, version, enabled, panel, options }) => {
     const row = part('div', 'row', ''), label = part('span', '', name)
@@ -1573,7 +1594,7 @@
   }
   $('settings').onchange = event => {
     if (event.target.id === 'picture') return
-    const names = ['language', 'search', 'theme', 'layout', 'block_cookies', 'hide_notices', 'tint', 'ask_where', 'smart_sleep']
+    const names = ['language', 'search', 'theme', 'layout', 'block_cookies', 'hide_notices', 'dark_pages', 'tint', 'ask_where', 'smart_sleep']
     const chosen = { ...Object.fromEntries(names.map(name => [name, choice(name)])), sleep: Number(choice('sleep')) }
     const id = event.target.id || event.target.name // a radio button has only the name
     wanted.set(id, chosen[id])

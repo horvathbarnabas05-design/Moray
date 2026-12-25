@@ -1,4 +1,5 @@
-//! What the user chose for single sites: the zoom, and where not to offer to save a password.
+//! What the user chose for single sites: the zoom, and where not to offer to save a password, and
+//! which ones stay light when all others are turned dark.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -17,6 +18,8 @@ struct Choices {
     zoom: BTreeMap<String, f64>,
     /// As [`crate::passwords::site`] writes them.
     never_save: BTreeSet<String>,
+    /// By host.
+    light: BTreeSet<String>,
 }
 
 pub struct Sites {
@@ -56,6 +59,18 @@ impl Sites {
         self.save()
     }
 
+    pub fn stays_light(&self, page: &str) -> bool {
+        host(page).is_some_and(|host| self.choices.light.contains(&host))
+    }
+
+    pub fn toggle_light(&mut self, page: &str) -> io::Result<()> {
+        let Some(host) = host(page) else { return Ok(()) };
+        if !self.choices.light.remove(&host) {
+            self.choices.light.insert(host);
+        }
+        self.save()
+    }
+
     fn save(&self) -> io::Result<()> {
         let Some(file) = &self.file else { return Ok(()) };
         let temporary = file.with_extension("tmp");
@@ -82,12 +97,17 @@ mod tests {
         sites.set_zoom("https://other.test/b", 1.000_000_02).unwrap();
         sites.never_offer("https://bank.test".into()).unwrap();
 
+        sites.toggle_light("https://news.test/a").unwrap();
+        sites.toggle_light("https://other.test/a").unwrap();
+        sites.toggle_light("https://other.test/b").unwrap();
+
         let mut private = Sites::load(&file, false);
         private.set_zoom("https://private.test/", 2.0).unwrap();
         assert_eq!(private.zoom("https://private.test/"), 2.0);
 
         let sites = Sites::load(&file, true);
         assert_eq!(sites.zoom("https://news.test/b"), 1.5);
+        assert!(sites.stays_light("https://news.test/b") && !sites.stays_light("https://other.test/"));
         assert_eq!(sites.choices.zoom.len(), 1, "neither the usual size nor private choices are kept");
         assert!(!sites.may_offer("https://bank.test") && sites.may_offer("https://news.test"));
 

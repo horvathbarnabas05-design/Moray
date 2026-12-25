@@ -80,6 +80,8 @@ pub struct Settings {
     pub block_cookies: bool,
     /// The windows that ask about cookies stay out of sight.
     pub hide_notices: bool,
+    /// Light pages are turned dark, except where the user does not want it; see `sites.rs`.
+    pub dark_pages: bool,
     /// The bar takes the colour of the site.
     pub tint: bool,
     /// Ask for the place of every download.
@@ -98,6 +100,7 @@ impl Default for Settings {
             smart_sleep: true,
             block_cookies: true,
             hide_notices: true,
+            dark_pages: false,
             tint: true,
             ask_where: false,
             start: StartParts::default(),
@@ -156,6 +159,7 @@ mod tests {
             smart_sleep: false,
             block_cookies: false,
             hide_notices: false,
+            dark_pages: true,
             tint: false,
             ask_where: true,
             start: StartParts { recent: false, ..StartParts::default() },
