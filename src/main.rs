@@ -14,6 +14,7 @@ mod chrome;
 mod cookies;
 mod default_browser;
 mod downloads;
+mod extensions;
 mod hide;
 mod install;
 mod instance;
@@ -218,6 +219,11 @@ enum UserEvent {
     /// The icon of this page as a `data:` address.
     Icon(TabId, String, Option<String>),
     Playing(TabId, bool),
+    /// An extension that the user chose, ready to be added; or what is wrong with it.
+    Unpacked(std::result::Result<extensions::Package, String>),
+    ExtensionAdded(windows::core::Result<()>),
+    ExtensionsChanged,
+    Extensions(Vec<extensions::Installed>),
     /// The user went into the page.
     Focused(TabId),
     /// A picture of the page the user just left, as a `data:` address.
@@ -381,6 +387,7 @@ enum UiCommand {
     },
     ToggleBookmarks,
     Bookmarks(BookmarkCommand),
+    Extensions(ExtensionCommand),
     ImportBookmarks,
     DefaultBrowser,
     ToggleSettings,
@@ -455,6 +462,26 @@ enum BookmarkCommand {
     AddFolder { name: String, parent: i64 },
     ChangeFolder { id: i64, name: String, parent: i64 },
     RemoveFolder { id: i64 },
+}
+
+/// The answer to each is the new list.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+enum ExtensionCommand {
+    List,
+    Add,
+    Enable {
+        id: String,
+        on: bool,
+    },
+    Remove {
+        id: String,
+        name: String,
+    },
+    /// One of its own pages.
+    Open {
+        url: String,
+    },
 }
 
 /// The line that can open under the address bar.
@@ -774,8 +801,10 @@ impl Browser {
             closed: Rc::default(),
         };
         let mut context = WebContext::new(Some(data));
-        let builder =
-            WebViewBuilder::new_with_web_context(&mut context).with_additional_browser_args(ENGINE_SWITCHES);
+        let builder = WebViewBuilder::new_with_web_context(&mut context)
+            .with_additional_browser_args(ENGINE_SWITCHES)
+            // Costs nothing by itself, and has to be the same in every window of a profile.
+            .with_browser_extensions_enabled(true);
         Self::fill(window, builder, proxy, common)
     }
 
@@ -1491,6 +1520,23 @@ impl Browser {
                 }
             }
             UserEvent::Ui(UiCommand::Bookmarks(command)) => self.change_bookmarks(command)?,
+            UserEvent::Ui(UiCommand::Extensions(command)) => self.change_extensions(command)?,
+            UserEvent::Unpacked(package) => self.add_extension(package)?,
+            UserEvent::ExtensionAdded(result) => {
+                if let Err(error) = result {
+                    self.inform(&tr!(
+                        "A motor nem fogadta el a bővítményt.\n\n{error}",
+                        "The engine did not take the extension.\n\n{error}"
+                    ));
+                }
+                self.list_extensions()?;
+            }
+            UserEvent::ExtensionsChanged => self.list_extensions()?,
+            UserEvent::Extensions(list) => {
+                let list = serde_json::to_string(&list)?;
+                self.ui.evaluate_script(&format!("window.showExtensions?.({list})"))?;
+                return Ok(true);
+            }
             // Other open windows take the change over when they next start.
             UserEvent::Ui(UiCommand::Settings(settings)) => {
                 self.change_settings(Settings { start: self.common.settings.start, ..settings })?;
@@ -2119,6 +2165,94 @@ impl Browser {
             "{added} új könyvjelző.{sorted} A címsorba gépelve keresheted őket.",
             "New bookmarks: {added}.{sorted} Type in the address bar to find them."
         )))
+    }
+
+    fn data(&self) -> &Path {
+        self.common.settings_file.parent().expect("the file is in the folder of our data")
+    }
+
+    fn list_extensions(&self) -> Result<()> {
+        let proxy = self.proxy.clone();
+        Ok(extensions::list(&self.ui.webview(), self.data(), move |list| {
+            post(&proxy, UserEvent::Extensions(list))
+        })?)
+    }
+
+    /// Only for the usual windows: a private one has a profile without extensions.
+    fn change_extensions(&mut self, command: ExtensionCommand) -> Result<()> {
+        if self.common.private {
+            return Ok(());
+        }
+        let proxy = self.proxy.clone();
+        let changed = move || post(&proxy, UserEvent::ExtensionsChanged);
+        match command {
+            ExtensionCommand::List => self.list_extensions()?,
+            ExtensionCommand::Add => {
+                let Some(file) = self.pick_file(None, PACKAGE) else { return Ok(()) };
+                let (data, proxy) = (self.data().to_owned(), self.proxy.clone());
+                std::thread::spawn(move || {
+                    let package = extensions::unpack(&data, &file).map_err(|error| error.to_string());
+                    post(&proxy, UserEvent::Unpacked(package));
+                });
+            }
+            ExtensionCommand::Enable { id, on } => extensions::enable(&self.ui.webview(), id, on, changed)?,
+            ExtensionCommand::Remove { id, name } => {
+                if self.confirm(&tr!(
+                    "Törlöd ezt a bővítményt a beállításaival együtt?\n\n{name}",
+                    "Remove this extension and its settings?\n\n{name}"
+                )) {
+                    extensions::remove(&self.ui.webview(), self.data(), id, changed)?;
+                }
+            }
+            ExtensionCommand::Open { url } => {
+                if url.starts_with("chrome-extension://") {
+                    self.open_tab(&url)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn add_extension(&self, package: std::result::Result<extensions::Package, String>) -> Result<()> {
+        let package = match package {
+            Ok(package) => package,
+            Err(error) => {
+                self.inform(&error);
+                return Ok(());
+            }
+        };
+        let (name, version) = (&package.name, &package.version);
+        let reach = if extensions::is_everywhere(&package.sites) {
+            tr!(
+                "Minden oldalt láthat és módosíthat, azt is, amit beírsz, például a jelszavaidat.",
+                "It can see and change every page, and what you type there, such as passwords."
+            )
+        } else if package.sites.is_empty() {
+            tr!("Nem kér hozzáférést egyetlen oldalhoz sem.", "It does not ask for access to any site.")
+        } else {
+            let sites = package.sites.iter().take(8).cloned().collect::<Vec<_>>().join("\n");
+            let more = if package.sites.len() > 8 { "\n…" } else { "" };
+            tr!(
+                "Ezeken az oldalakon mindent láthat és módosíthat:\n{sites}{more}",
+                "On these sites it can see and change everything:\n{sites}{more}"
+            )
+        };
+        if !self.confirm(&tr!(
+            "Hozzáadod ezt a bővítményt?\n\n{name} {version}\n\n{reach}\n\nCsak olyat adj hozzá, amelynek a készítőjében megbízol.",
+            "Add this extension?\n\n{name} {version}\n\n{reach}\n\nOnly add it if you trust who made it."
+        )) {
+            extensions::discard(self.data());
+            return Ok(());
+        }
+        let proxy = self.proxy.clone();
+        let added = move |result| post(&proxy, UserEvent::ExtensionAdded(result));
+        if let Err(error) = extensions::install(&self.ui.webview(), self.data(), &package, added) {
+            self.inform(&tr!(
+                "Nem tudtam telepíteni a bővítményt.\n\n{error}",
+                "The extension could not be installed.\n\n{error}"
+            ));
+        }
+        Ok(())
     }
 
     fn change_bookmarks(&self, command: BookmarkCommand) -> Result<()> {
@@ -2916,6 +3050,7 @@ fn is_colourful(colour: &[u8; 3]) -> bool {
 
 /// The filter and the usual ending in a file dialog.
 const CSV: (PCWSTR, PCWSTR) = (w!("CSV\0*.csv\0"), w!("csv"));
+const PACKAGE: (PCWSTR, PCWSTR) = (w!("*.zip;*.crx\0*.zip;*.crx\0"), PCWSTR::null());
 const ANY_FILE: (PCWSTR, PCWSTR) = (w!("*.*\0*.*\0"), PCWSTR::null());
 const PNG: (PCWSTR, PCWSTR) = (w!("PNG\0*.png\0"), w!("png"));
 

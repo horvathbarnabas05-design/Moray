@@ -38,6 +38,7 @@ The interface speaks English and Hungarian. It follows the language of Windows, 
 - **Bookmarks and history:** searched from the address bar, each with a page of its own. Bookmarks go into folders, in the order and with the names you like. Chrome's bookmarks can be brought over with one click. History is kept for 90 days.
 - **Reading list, reader view, picture in picture,** and **full-page screenshots.**
 - **Start page** with your own background, bookmarks and recent pages. You choose which parts are shown.
+- **Extensions:** add one from a .zip or .crx file in the settings. See the limits below.
 - **Search engines:** Google, DuckDuckGo, Bing or Brave.
 - **Shortcuts of your own:** change them in the settings.
 - **Light and dark theme,** and a top bar that can take on the colour of the site.
@@ -57,6 +58,17 @@ The interface speaks English and Hungarian. It follows the language of Windows, 
 | Ctrl+J | downloads |
 | Ctrl+Shift+O | bookmarks |
 | Ctrl+F | find in page |
+
+### Extensions
+
+The engine runs most extensions made for Chrome, but not everything works:
+
+- An extension has no button beside the address bar. Its panel opens in a tab from the settings, and it cannot tell which page you were on.
+- It does not update by itself. Add the newer file the same way; its settings stay.
+- Extensions do not run in private windows.
+- Moray refuses extensions that ask for the `debugger` permission, because they could reach your saved passwords.
+
+A small one takes about 25 MB of memory.
 
 ## Memory
 

@@ -217,5 +217,13 @@
   "A két oldal aránya": "Share of the two pages",
   "Húzással állítható. Dupla kattintás: fele-fele": "Drag to resize. Double-click: half and half",
   " (osztott nézetben)": " (in split view)",
-  "Osztott nézet": "Split view"
+  "Osztott nézet": "Split view",
+  "Bővítmények": "Extensions",
+  "Bővítmény hozzáadása": "Add an extension",
+  ".zip vagy .crx fájlból, például a készítő GitHub-oldaláról. Magától nem frissül: az új változatot ugyanígy add hozzá, a beállításai megmaradnak. Mindegyik plusz memóriát kér.": "From a .zip or .crx file, for example from its maker’s page on GitHub. It does not update by itself: add the new version the same way, and its settings stay. Each one takes extra memory.",
+  "Fájl kiválasztása…": "Choose a file…",
+  "Beállításai": "Its settings",
+  "Bekapcsolva": "On",
+  "Bővítmény törlése…": "Remove extension…",
+  "Egy oldal frissítése kellhet, hogy a változás ott is érvényes legyen. Privát ablakban nem futnak bővítmények.": "A page may need a reload before a change shows there. Extensions do not run in private windows."
 }

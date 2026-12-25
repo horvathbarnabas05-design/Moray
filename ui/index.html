@@ -252,6 +252,10 @@
   .extra button, .extra select { height: 32px; padding: 0 12px; background: var(--field); border: 1px solid var(--edge); border-radius: 7px }
   .extra button:hover:enabled { background: color-mix(in srgb, currentColor 14%, var(--field)) }
   .extra select { margin-right: 12px; color: inherit; font: inherit }
+  #extensions .shut { width: 34px; padding: 0; border: 0; background: none }
+  #extensions .shut svg { width: 11px; height: 11px }
+  #extensions + .row { border-top: 1px solid color-mix(in srgb, var(--text) 10%, transparent) }
+  #extension-note { color: var(--dim); font-size: 14px }
   #outcome, #key-note { color: var(--dim) }
   #key-note { min-height: 1.4em; font-size: 14px }
   #key-rows .row { min-height: 52px; padding: 8px 0; gap: 8px }
@@ -545,6 +549,12 @@
         <div id="key-rows"></div>
         <p id="key-note" role="status"></p>
         <div class="row"><span>Eredeti billentyűk<small>A Ctrl+Tab, a Ctrl+1–9, a Ctrl+0 és a Ctrl+F nem írható át.</small></span><button id="reset-keys">Visszaállítás</button></div>
+      </section>
+      <section id="topic-extensions" hidden>
+        <h2>Bővítmények</h2>
+        <div id="extensions"></div>
+        <div class="row" id="add-row"><span>Bővítmény hozzáadása<small>.zip vagy .crx fájlból, például a készítő GitHub-oldaláról. Magától nem frissül: az új változatot ugyanígy add hozzá, a beállításai megmaradnak. Mindegyik plusz memóriát kér.</small></span><button id="add-extension">Fájl kiválasztása…</button></div>
+        <p id="extension-note">Egy oldal frissítése kellhet, hogy a változás ott is érvényes legyen. Privát ablakban nem futnak bővítmények.</p>
       </section>
       <section id="topic-passwords" hidden>
         <h2>Jelszavak</h2>
@@ -973,13 +983,14 @@
     const changed = $('settings').hidden === Boolean(state.settings)
     $('settings').hidden = !state.settings
     if (changed) askLogins()
+    if (changed && state.settings && !state.private) extensions('list')
     if (opened) wanted.clear()
     if (opened) $('topics').querySelector('[aria-current=true]').focus()
     if (state.settings) {
       const { start, ...rest } = state.settings, { version, engine, folder, notice } = state.about
       for (const [id, value] of Object.entries(rest)) if (isSettled(id, value)) setChoice(id, value)
       for (const box of $('parts').querySelectorAll('input')) if (isSettled(box.name, start[box.name])) box.checked = start[box.name]
-      $('topics').querySelector('[data-topic=topic-start]').hidden = state.private
+      for (const topic of ['topic-start', 'topic-extensions']) $('topics').querySelector(`[data-topic=${topic}]`).hidden = state.private
       $('version').textContent = version
       $('engine').textContent = engine
       $('folder-path').textContent = folder
@@ -1480,6 +1491,30 @@
     if (catching && !$('key-rows').contains(event.relatedTarget)) send('catch_key', { action: null })
   })
   $('reset-keys').onclick = () => send('reset_keys')
+
+  const extensions = (action, rest) => send('extensions', { action, ...rest })
+  window.showExtensions = list => $('extensions').replaceChildren(...list.map(({ id, name, version, enabled, panel, options }) => {
+    const row = part('div', 'row', ''), label = part('span', '', name)
+    label.append(part('small', '', version))
+    row.append(label)
+    for (const [text, url] of [[t`Megnyitás`, panel], [t`Beállításai`, options]]) if (url && enabled) {
+      const open = part('button', '', text)
+      open.setAttribute('aria-label', text + ': ' + name)
+      open.onclick = () => extensions('open', { url })
+      row.append(open)
+    }
+    const on = Object.assign(document.createElement('input'), { type: 'checkbox', checked: enabled })
+    on.title = t`Bekapcsolva`
+    on.setAttribute('aria-label', on.title + ': ' + name)
+    on.onchange = event => { event.stopPropagation(); extensions('enable', { id, on: on.checked }) }
+    const remove = icon('button', 'shut', 'close')
+    remove.title = t`Bővítmény törlése…`
+    remove.ariaLabel = remove.title + ' ' + name
+    remove.onclick = () => extensions('remove', { id, name })
+    row.append(on, remove)
+    return row
+  }))
+  $('add-extension').onclick = () => extensions('add')
   $('clear-history').onclick = () => send('clear_history')
   $('make-default').onclick = () => send('default_browser')
   $('folder').onclick = () => send('choose_folder')

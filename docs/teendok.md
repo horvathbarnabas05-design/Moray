@@ -68,3 +68,4 @@ Nyitott: nincs digitális aláírás. Egy megnyitott helyi HTML-fájl képei és
 50. ~~Könyvjelzők oldala (Ctrl+Shift+O): mappák, saját nevek, sorrend, keresés; a Chrome mappái is átjönnek~~ ✔ (egy cím csak egy mappában lehet; a mappák név szerint állnak)
 51. ~~Saját gyorsbillentyűk a beállításokban~~ ✔ (Ctrl + betű vagy F-billentyű; a másolásé, a beillesztésé, a keresésé és a frissítésé foglalt)
 52. ~~Osztott nézet: két lap egymás mellett, húzható elválasztóval~~ ✔ (ablakonként egy pár; újraindítás után nem áll vissza)
+53. ~~Bővítmények .zip vagy .crx fájlból: hozzáadás, kikapcsolás, frissítés, törlés~~ ✔ (saját próbabővítménnyel mérve; valódival, pl. Bitwarden vagy Dark Reader, még nem próbáltam. A panel lapon nyílik, és nem tudja, melyik oldalról jöttél. A „debugger” engedélyűt visszautasítja, mert az a mentett jelszavakhoz is hozzáférne)
