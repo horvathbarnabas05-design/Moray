@@ -77,6 +77,32 @@ pub struct Media {
 }
 
 impl Tab {
+    pub fn new() -> Self {
+        // A tab can move to another window, so the number has to be new in all of them.
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let id = TabId(NEXT.fetch_add(1, Ordering::Relaxed));
+        Self {
+            id,
+            title: String::new(),
+            loading: false,
+            fullscreen: false,
+            rest: Rest::Awake,
+            hidden_since: None,
+            typed: false,
+            url: String::new(),
+            icon: None,
+            icon_unsure: false,
+            pinned: false,
+            group: String::new(),
+            playing: false,
+            muted: false,
+            held: None,
+            media: Media::default(),
+            colour: None,
+            arrived: None,
+        }
+    }
+
     /// Whether our bar offers to control its sound.
     pub fn has_media(&self) -> bool {
         self.playing || self.held.is_some()
@@ -112,33 +138,15 @@ pub struct Tabs {
 impl Tabs {
     /// Adds a tab right after the active one and selects it.
     pub fn open(&mut self) -> TabId {
-        // A tab can move to another window, so the number has to be new in all of them.
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        let id = TabId(NEXT.fetch_add(1, Ordering::Relaxed));
+        self.insert(Tab::new())
+    }
+
+    /// The same with a tab that exists already.
+    pub fn insert(&mut self, mut tab: Tab) -> TabId {
+        let id = tab.id;
         let at = self.active_index().map_or(self.list.len(), |i| i + 1).max(self.pinned());
-        self.list.insert(
-            at,
-            Tab {
-                id,
-                title: String::new(),
-                loading: false,
-                fullscreen: false,
-                rest: Rest::Awake,
-                hidden_since: None,
-                typed: false,
-                url: String::new(),
-                icon: None,
-                icon_unsure: false,
-                pinned: false,
-                group: self.group.clone(),
-                playing: false,
-                muted: false,
-                held: None,
-                media: Media::default(),
-                colour: None,
-                arrived: None,
-            },
-        );
+        tab.group.clone_from(&self.group);
+        self.list.insert(at, tab);
         self.active = Some(id);
         id
     }

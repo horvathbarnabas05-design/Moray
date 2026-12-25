@@ -144,6 +144,8 @@ const EDGE: f64 = 2.0;
 /// How round the quick search is.
 const CORNER: f64 = 14.0;
 const PALETTE_PAGES: usize = 8;
+/// The upper edge of a floating page, with its title.
+const QUICK_HEAD: f64 = 40.0;
 /// Where the rows about the site end in the main menu.
 const SITE_ROWS: usize = 5;
 /// One line of the list under the address bar; its last line holds commands.
@@ -214,6 +216,10 @@ enum UserEvent {
     /// The user pressed what is to be a shortcut; `None` if that cannot be one.
     KeyCaught(Option<Key>),
     OpenTab(String),
+    /// The user clicked a link with Shift.
+    OpenQuick(String),
+    /// Escape was pressed in this page.
+    Escape(TabId),
     /// Another program opened a link while this window was running.
     OpenLink(String),
     Title(TabId, String),
@@ -446,6 +452,12 @@ enum UiCommand {
     /// Gives the site a window of its own, or takes it away.
     ToggleApp,
     ToggleSplit,
+    /// Closes the page that floats over the others, or gives it a tab.
+    Quick {
+        keep: bool,
+    },
+    /// Where its frame lies in our view.
+    QuickBox(Area),
     /// Opens or closes the quick search.
     Palette {
         open: bool,
@@ -664,6 +676,14 @@ struct UiState<'a> {
     maximised: bool,
     bare: bool,
     palette: bool,
+    quick: Option<UiQuick<'a>>,
+}
+
+/// The page that floats over the others.
+#[derive(Serialize)]
+struct UiQuick<'a> {
+    title: &'a str,
+    url: &'a str,
 }
 
 /// What an empty tab shows.
@@ -788,6 +808,8 @@ struct Browser {
     split: Option<Split>,
     /// The quick search is open.
     palette: bool,
+    /// A page that floats over the others, not in the strip yet. Its view is in `views`.
+    quick: Option<Tab>,
     /// For the page's own full screen or for `bare`.
     fullscreen: bool,
     /// Only the page shows, on the whole screen.
@@ -944,7 +966,7 @@ impl Browser {
                 size: PhysicalSize::new(1, 1).into(),
             })
             .build_as_child(&window)?;
-        attach_shortcuts(&ui, &proxy)?;
+        attach_shortcuts(&ui, &proxy, None)?;
 
         let browser = Self {
             views: HashMap::new(),
@@ -961,6 +983,7 @@ impl Browser {
             front: None,
             split: None,
             palette: false,
+            quick: None,
             fullscreen: false,
             bare: false,
             laid_out: (false, false),
@@ -1199,7 +1222,7 @@ impl Browser {
                 post(&load, UserEvent::Loading(id, matches!(event, PageLoadEvent::Started)));
             })
             .build_as_child(&self.window)?;
-        attach_shortcuts(&view, &sender)?;
+        attach_shortcuts(&view, &sender, Some(id))?;
         attach_page_events(&view, id, &sender)?;
         attach_page_names(&view, id, &sender)?;
         attach_zoom(&view, id, &sender)?;
@@ -1224,6 +1247,7 @@ impl Browser {
 
     /// Returns `false` once the last tab is gone and the browser should exit.
     fn handle(&mut self, event: UserEvent) -> Result<bool> {
+        let Some(event) = self.note_quick(event)? else { return Ok(true) };
         match event {
             // `carry.rs` keeps these to itself: they need all windows.
             UserEvent::Ui(
@@ -1342,6 +1366,42 @@ impl Browser {
                 } else if let Some(id) = self.tabs.active().map(|tab| tab.id) {
                     self.split_with(id);
                 }
+            }
+            UserEvent::OpenQuick(url) if self.common.app => return self.handle(UserEvent::OpenTab(url)),
+            UserEvent::OpenQuick(url) => self.open_quick(&url)?,
+            UserEvent::Escape(id) => {
+                if self.quick.as_ref().is_none_or(|tab| tab.id != id) {
+                    return Ok(true);
+                }
+                self.close_quick()?;
+            }
+            UserEvent::Ui(UiCommand::Quick { keep: false }) => self.close_quick()?,
+            UserEvent::Ui(UiCommand::Quick { keep: true }) => {
+                if let Some(tab) = self.quick.take() {
+                    shape(&self.ui, &[])?;
+                    let id = self.tabs.insert(tab);
+                    self.send_icon(self.tabs.get(id).expect("just added"))?;
+                    self.layout()?;
+                    self.show_active()?;
+                }
+            }
+            UserEvent::Ui(UiCommand::QuickBox(area)) => {
+                if let Some(view) = self.quick.as_ref().and_then(|tab| self.views.get(&tab.id)) {
+                    let inside = Area {
+                        x: area.x + 1.0,
+                        y: area.y + QUICK_HEAD,
+                        width: area.width - 2.0,
+                        height: area.height - QUICK_HEAD - 1.0,
+                    };
+                    self.cut_out(Some(area))?;
+                    view.set_bounds(Rect {
+                        position: PhysicalPosition::new(self.scaled(inside.x), self.scaled(inside.y)).into(),
+                        size: PhysicalSize::new(self.scaled(inside.width), self.scaled(inside.height)).into(),
+                    })?;
+                    view.set_visible(true)?;
+                    raise(view)?;
+                }
+                return Ok(true);
             }
             UserEvent::DoubleCtrl => {
                 if self.common.settings.double_ctrl && !self.common.app {
@@ -1969,9 +2029,77 @@ impl Browser {
         self.views.get(&id).map_or(Ok(()), |view| set_muted(view, tab.muted))
     }
 
+    /// Floats a page over the one shown, with everything that a tab does for a page.
+    fn open_quick(&mut self, url: &str) -> Result<()> {
+        self.close_quick()?;
+        self.open_palette(false)?;
+        let mut tab = Tab::new();
+        url.clone_into(&mut tab.url);
+        let view = self.build_view(tab.id, url)?;
+        self.views.insert(tab.id, view);
+        self.quick = Some(tab);
+        self.rows = 0;
+        self.cut_out(None)?; // until its place is known
+        self.layout()?;
+        self.sync()?;
+        self.focus_page()
+    }
+
+    fn close_quick(&mut self) -> Result<()> {
+        let Some(tab) = self.quick.take() else { return Ok(()) };
+        self.common.report.borrow_mut().new_page(tab.id);
+        if let Some(view) = self.views.remove(&tab.id) {
+            view.set_visible(false)?;
+            self.common.downloads.borrow_mut().keep(tab.id, view)?;
+        }
+        self.senders.remove(&tab.id);
+        self.layout()?;
+        shape(&self.ui, &[])?;
+        self.focus_page()
+    }
+
+    /// Takes what the floating page tells about itself; everything else goes on.
+    fn note_quick(&mut self, event: UserEvent) -> Result<Option<UserEvent>> {
+        let Some(tab) = &mut self.quick else { return Ok(Some(event)) };
+        let id = tab.id;
+        match event {
+            UserEvent::Title(of, title) if of == id => {
+                if !self.common.private {
+                    log(self.common.store.set_title(&tab.url, &title));
+                }
+                tab.title = title;
+            }
+            UserEvent::Icon(of, page, icon) if of == id => {
+                tab.icon = icon.map(Rc::from);
+                if tab.icon.is_some() && !self.common.private {
+                    log(self.common.store.set_icon(&page, tab.icon.as_deref()));
+                }
+            }
+            UserEvent::Playing(of, playing) if of == id => tab.set_playing(playing),
+            UserEvent::SourceChanged(of, _) if of == id => {
+                let Some(view) = self.views.get(&id) else { return Ok(None) };
+                tab.url = view.url()?;
+                if !self.common.private {
+                    log(self.common.store.visit(&tab.url));
+                }
+                let page = tab.url.clone();
+                self.apply_zoom(view, &page)?;
+                if self.common.settings.dark_pages {
+                    self.darken(view, &page)?;
+                }
+            }
+            event => return Ok(Some(event)),
+        }
+        self.render()?;
+        Ok(None)
+    }
+
     fn open_palette(&mut self, open: bool) -> Result<()> {
         if open == self.palette {
             return Ok(());
+        }
+        if open {
+            self.close_quick()?;
         }
         self.palette = open;
         self.rows = 0;
@@ -3086,6 +3214,11 @@ impl Browser {
                 }
             }
         }
+        // It belongs to the page below it. While minimised there is no front page, but it stays.
+        let left = self.front.is_some() && front.is_some() && front != self.front;
+        if self.quick.is_some() && (left || self.overview || self.extra_bar.is_some_and(ExtraBar::is_page)) {
+            self.close_quick()?;
+        }
         if front != self.front {
             self.front = front;
             self.end_suggestion()?;
@@ -3149,6 +3282,7 @@ impl Browser {
             maximised: self.maximised,
             bare: self.bare,
             palette: self.palette,
+            quick: self.quick.as_ref().map(|tab| UiQuick { title: &tab.title, url: &tab.url }),
             bookmarked: self.common.store.is_bookmarked(&url)?,
             tabs: self
                 .tabs
@@ -3233,7 +3367,7 @@ impl Browser {
             position: PhysicalPosition::new(0, 0).into(),
             size: PhysicalSize::new(
                 size.width,
-                if self.is_covered() || behind || self.palette {
+                if self.is_covered() || behind || self.floats() {
                     size.height
                 } else if self.is_hidden() {
                     self.scaled(EDGE)
@@ -3252,9 +3386,14 @@ impl Browser {
         self.start || self.overview || self.extra_bar.is_some_and(ExtraBar::is_page)
     }
 
+    /// A part of our view lies over the page.
+    fn floats(&self) -> bool {
+        self.palette || self.quick.is_some()
+    }
+
     /// Two pages leave a gap between them, where our view shows.
     fn is_behind(&self) -> bool {
-        self.shown.len() == 2 && self.rows == 0 && !self.palette && (!self.bare || self.is_hidden())
+        self.shown.len() == 2 && self.rows == 0 && !self.floats() && (!self.bare || self.is_hidden())
     }
 
     /// Only a thin line is left of our bar, which notices the mouse.
@@ -3264,7 +3403,7 @@ impl Browser {
 
     /// These and the list of suggestions cover the page instead of pushing it down.
     fn raise_cover(&self) -> Result<()> {
-        let above = self.palette || self.rows > 0 || self.is_covered() || self.bare && !self.is_behind();
+        let above = self.floats() || self.rows > 0 || self.is_covered() || self.bare && !self.is_behind();
         if above { raise(&self.ui) } else { Ok(()) }
     }
 
@@ -3319,7 +3458,8 @@ impl Browser {
     }
 
     fn focus_page(&self) -> Result<()> {
-        Ok(self.active_view().map_or(Ok(()), WebView::focus)?)
+        let quick = self.quick.as_ref().and_then(|tab| self.views.get(&tab.id));
+        Ok(quick.or(self.active_view()).map_or(Ok(()), WebView::focus)?)
     }
 
     /// The one that was shown last, of those in the strip.
@@ -3639,7 +3779,7 @@ thread_local! {
 }
 
 /// Keys pressed inside a webview never reach the window, so listen in each one.
-fn attach_shortcuts(view: &WebView, proxy: &Sender) -> Result<()> {
+fn attach_shortcuts(view: &WebView, proxy: &Sender, id: Option<TabId>) -> Result<()> {
     let proxy = proxy.clone();
     let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
         let Some(args) = args else { return Ok(()) };
@@ -3656,6 +3796,9 @@ fn attach_shortcuts(view: &WebView, proxy: &Sender) -> Result<()> {
             post(&proxy, UserEvent::DoubleCtrl);
         }
         let modifier = [VK_CONTROL.0, VK_SHIFT.0, VK_MENU.0].map(u32::from).contains(&key);
+        if let (Some(id), true) = (id, down && key == u32::from(VK_ESCAPE.0)) {
+            post(&proxy, UserEvent::Escape(id));
+        }
         // Escape is for the interface: it stops waiting.
         if keys::catching().is_some() && down && !modifier && key != u32::from(VK_ESCAPE.0) {
             let caught =
@@ -3760,7 +3903,8 @@ fn attach_new_windows(view: &WebView, proxy: &Sender) -> Result<()> {
         // name, but it would trust us.
         let nameless = ["data:", "filesystem:"].iter().any(|scheme| url.starts_with(scheme));
         if clicked.as_bool() && !sized.as_bool() && !nameless {
-            post(&proxy, UserEvent::OpenTab(url));
+            let quick = is_held(VK_SHIFT) && !is_held(VK_CONTROL);
+            post(&proxy, if quick { UserEvent::OpenQuick(url) } else { UserEvent::OpenTab(url) });
         }
         // SAFETY: `args` lives for this call.
         unsafe { args.SetHandled(!(clicked.as_bool() && sized.as_bool())) }

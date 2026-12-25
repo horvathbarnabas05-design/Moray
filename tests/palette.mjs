@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { launch, press, serve, step, until, windowOf } from './driver.mjs'
+import { launch, press, serve, sleep, step, until, windowOf } from './driver.mjs'
 
 const CTRL = 0x11
 const { base, close } = await serve((request, response) =>
@@ -26,12 +26,19 @@ try {
   await ui.run(`send('go', { text: '${base}/c' })`)
   await until('c', async () => await title() === 'Coral')
 
-  press(window, [CTRL, CTRL], CTRL)
+  // On a busy computer the taps can reach the browser too far apart.
+  for (let tries = 0; tries < 4 && !await open(); tries++) {
+    press(window, [CTRL, CTRL], CTRL)
+    await sleep(400)
+  }
   await until('open', open)
   await until('listed', async () => (await rows()).length > 5)
   assert.ok(await ui.run(`document.activeElement === $('palette-text')`))
   if (process.argv[3]) writeFileSync(join(process.argv[3], 'palette.png'), Buffer.from((await ui.call('Page.captureScreenshot')).data, 'base64'))
-  press(window, [CTRL, CTRL], CTRL)
+  for (let tries = 0; tries < 4 && await open(); tries++) {
+    press(window, [CTRL, CTRL], CTRL)
+    await sleep(400)
+  }
   await until('shut', async () => !await open())
   press(window, CTRL, CTRL)
   press(window, CTRL, CTRL)

@@ -315,6 +315,11 @@
   /* Floats over the page: Rust cuts our view to the bar and this box. */
   #palette { position: fixed; z-index: 3; left: max(12px, 50% - 310px); right: max(12px, 50% - 310px); top: 18vh; height: min(430px, 70vh); display: flex; flex-direction: column;
     border: 1px solid var(--edge); border-radius: 14px; background: var(--raised) }
+  #quick { position: fixed; z-index: 3; inset: calc(var(--bars) + 28px) max(24px, 7vw) 28px; border: 1px solid var(--edge); border-radius: 14px; background: var(--raised) }
+  #quick > div { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 6px 0 16px }
+  #quick span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+  #quick .where { flex: 1; color: var(--dim) }
+  #quick button { flex: none; height: 28px; padding: 0 10px }
   #palette input { flex: none; height: 52px; padding: 0 20px; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--text) 14%, transparent); background: none; color: inherit; font: inherit; font-size: 17px; outline: none }
   #palette-list { flex: 1; overflow-y: auto; padding: 6px }
   #palette-list > div { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 14px; border-radius: 9px }
@@ -484,6 +489,9 @@
   <button id="keep">Mentés</button>
   <button id="later">Most nem</button>
   <button id="never">Ezen az oldalon soha</button>
+</div>
+<div id="quick" role="dialog" aria-label="Gyorsnézet" hidden>
+  <div><span class="what"></span><span class="where"></span><button id="quick-keep">Megnyitás lapként</button><button id="quick-close" title="Bezárás (Esc)" aria-label="Bezárás (Esc)"><svg aria-hidden="true"><use href="#i-close"/></svg></button></div>
 </div>
 <div id="palette" role="dialog" aria-label="Gyorskeresés" hidden>
   <input id="palette-text" placeholder="Lap, könyvjelző, előzmény vagy parancs" aria-label="Lap, könyvjelző, előzmény vagy parancs" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list">
@@ -1025,6 +1033,17 @@
       $('engine').textContent = engine
       $('folder-path').textContent = folder
       $('outcome').textContent = notice
+    }
+
+    const floats = Boolean(state.quick), fresh = $('quick').hidden && floats
+    $('quick').hidden = !floats
+    if (floats) {
+      const { title, url } = state.quick, [what, where] = $('quick').querySelectorAll('span')
+      try { where.textContent = new URL(url).host } catch { where.textContent = '' }
+      if (isOpen(url)) where.textContent += t` – nem biztonságos`
+      what.textContent = title || t`Betöltés…`
+      what.title = url
+      if (fresh) placeQuick()
     }
 
     if ($('palette').hidden === state.palette) {
@@ -1816,7 +1835,17 @@
     const { x, y, width, height } = $('palette').getBoundingClientRect()
     send('palette_box', { x, y, width, height })
   }
-  addEventListener('resize', () => { if (!$('palette').hidden) placePalette() })
+  const placeQuick = () => {
+    whole.style.setProperty('--bars', $('strip').getBoundingClientRect().bottom + 'px')
+    const { x, y, width, height } = $('quick').getBoundingClientRect()
+    send('quick_box', { x, y, width, height })
+  }
+  $('quick-keep').onclick = () => send('quick', { keep: true })
+  $('quick-close').onclick = () => send('quick', { keep: false })
+  addEventListener('resize', () => {
+    if (!$('palette').hidden) placePalette()
+    if (!$('quick').hidden) placeQuick()
+  })
   const orders = () => {
     const onPage = Boolean(wares.url), any = wares.tabs.some(tab => tab.playing && !tab.muted)
     return [
