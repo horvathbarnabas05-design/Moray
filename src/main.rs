@@ -2066,7 +2066,7 @@ impl Browser {
         self.views.values().try_for_each(|view| self.darken(view, &view.url()?))
     }
 
-    /// The engine's own way: it turns colours, leaves pictures alone, and skips pages that are dark already.
+    /// The engine's own way: it turns colours, leaves pictures alone, and mostly leaves pages that are dark already.
     fn darken(&self, view: &WebView, page: &str) -> Result<()> {
         let on = self.common.settings.dark_pages && !self.common.sites.borrow().stays_light(page);
         let params = if on { serde_json::json!({ "enabled": true }) } else { serde_json::json!({}) };
