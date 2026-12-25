@@ -71,7 +71,7 @@ impl Windows {
     ) -> Result<()> {
         let at = if window == ANY_WINDOW { Some(self.list.len() - 1) } else { self.find(window) };
         let Some(at) = at else { return Ok(()) }; // closed in the meantime
-        let (background, blocking) = match event {
+        let (background, blocking, keys) = match event {
             UserEvent::Ui(UiCommand::CarryTab { id, x, y }) => return self.carry(target, at, id, (x, y)),
             UserEvent::Ui(UiCommand::PutTabDown) => return self.put_down(),
             UserEvent::Ui(UiCommand::TabMenu { id }) => {
@@ -96,9 +96,12 @@ impl Windows {
                 self.list[at].handle(event)?;
                 return self.list.iter().try_for_each(Browser::show_downloads);
             }
-            UserEvent::Ui(UiCommand::Background { .. }) => (true, false),
-            UserEvent::Ui(UiCommand::ToggleBlocking) => (false, true),
-            _ => (false, false),
+            UserEvent::Ui(UiCommand::Background { .. }) => (true, false, false),
+            UserEvent::Ui(UiCommand::ToggleBlocking) => (false, true, false),
+            UserEvent::KeyCaught(_) | UserEvent::Ui(UiCommand::DropKey { .. } | UiCommand::ResetKeys) => {
+                (false, false, true)
+            }
+            _ => (false, false, false),
         };
         let before = self.settings_of(at);
         let stays = self.list[at].handle(event)?;
@@ -113,6 +116,9 @@ impl Windows {
             }
             if background {
                 other.send_background()?;
+            }
+            if keys {
+                other.send_keys("")?;
             }
             if blocking {
                 other.set_youtube_scripts()?;

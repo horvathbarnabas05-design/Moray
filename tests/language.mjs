@@ -33,7 +33,7 @@ try {
   await until('settings', () => ui.run(`!$('settings').hidden`))
   assert.equal(await ui.run(`$('site').textContent`), 'Settings')
   assert.equal(await ui.run(`[...$('topics').children].map(topic => topic.textContent).join()`),
-    'Appearance,Start page,Search,Privacy,Downloads,Performance,Passwords,About')
+    'Appearance,Start page,Search,Privacy,Downloads,Performance,Shortcuts,Passwords,About')
   await shoot(ui, 'english-settings')
   await ui.run(`openTopic('topic-passwords'); askLogins()`)
   await until('count', () => ui.run(`$('saved-count').textContent === 'None yet.'`))

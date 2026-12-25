@@ -17,6 +17,7 @@ mod downloads;
 mod hide;
 mod install;
 mod instance;
+mod keys;
 mod language;
 mod memory;
 mod passwords;
@@ -50,6 +51,7 @@ use block::Blocker;
 use carry::Windows;
 use downloads::Downloads;
 use hide::Hidden;
+use keys::{Key, Shortcut};
 use language::{Language, tr};
 use passwords::Login;
 use report::{Report, Summary};
@@ -73,7 +75,8 @@ use webview2_com::{
     GetFaviconCompletedHandler, IsDocumentPlayingAudioChangedEventHandler,
     Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG, COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG,
-        COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
+        COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
+        COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA,
@@ -99,7 +102,9 @@ use windows::{
             GetOpenFileNameW, GetSaveFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT,
             OPENFILENAMEW,
         },
-        Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT, VK_TAB},
+        Input::KeyboardAndMouse::{
+            GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_MENU, VK_SHIFT, VK_TAB,
+        },
         WindowsAndMessaging::{
             ASFW_ANY, AllowSetForegroundWindow, AppendMenuW, CreatePopupMenu, CreateWindowExW, DestroyMenu,
             DestroyWindow, GetCursorPos, GetForegroundWindow, HWND_TOP, IDRETRY, IDYES, MB_DEFBUTTON2,
@@ -190,6 +195,8 @@ impl Sender {
 enum UserEvent {
     Ui(UiCommand),
     Shortcut(Shortcut),
+    /// The user pressed what is to be a shortcut; `None` if that cannot be one.
+    KeyCaught(Option<Key>),
     OpenTab(String),
     /// Another program opened a link while this window was running.
     OpenLink(String),
@@ -393,6 +400,15 @@ enum UiCommand {
     SaveWholePage,
     ShowUpdate,
     Settings(Settings),
+    /// The next key pressed goes to this action; without a name it goes on as usual.
+    CatchKey {
+        action: Option<String>,
+    },
+    /// Takes the key from an action.
+    DropKey {
+        action: String,
+    },
+    ResetKeys,
     StartParts(StartParts),
     /// A picture for the start page as base64 JPEG, made small by our own view; `None` takes it away.
     Background {
@@ -469,26 +485,6 @@ enum OfferAnswer {
     Save,
     NotNow,
     Never,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Shortcut {
-    NewTab,
-    ReopenTab,
-    PrivateWindow,
-    CloseTab,
-    /// To 100%; the engine's own Ctrl+0 goes back to what we set.
-    ResetZoom,
-    /// 1 to 8 by place, 9 for the last one.
-    Tab(u8),
-    FocusAddress,
-    Bookmark,
-    Overview,
-    History,
-    Bookmarks,
-    Cycle {
-        forward: bool,
-    },
 }
 
 /// Its version. Asking takes long, and it stays the same while we run.
@@ -1042,7 +1038,9 @@ impl Browser {
                 | Shortcut::Overview
                 | Shortcut::FocusAddress
                 | Shortcut::History
-                | Shortcut::Bookmarks,
+                | Shortcut::Bookmarks
+                | Shortcut::Downloads
+                | Shortcut::Settings,
             ) if self.common.app => return Ok(true),
             UserEvent::OpenTab(url) if self.common.app => {
                 if store::is_web(&url) {
@@ -1170,7 +1168,7 @@ impl Browser {
                 }
             }
             UserEvent::Ui(UiCommand::Menu { right, bottom }) => self.main_menu(right, bottom)?,
-            UserEvent::Ui(UiCommand::ToggleReader) => {
+            UserEvent::Ui(UiCommand::ToggleReader) | UserEvent::Shortcut(Shortcut::Reader) => {
                 if let Some(view) = self.active_view() {
                     let proxy = self.proxy.clone();
                     let reader = include_str!("../ui/reader.js")
@@ -1237,7 +1235,9 @@ impl Browser {
                 }
             }
             UserEvent::Ui(UiCommand::ToggleShield) => self.toggle_bar(ExtraBar::Shield)?,
-            UserEvent::Ui(UiCommand::ToggleDownloads) => self.toggle_bar(ExtraBar::Downloads)?,
+            UserEvent::Ui(UiCommand::ToggleDownloads) | UserEvent::Shortcut(Shortcut::Downloads) => {
+                self.toggle_bar(ExtraBar::Downloads)?;
+            }
             UserEvent::DownloadStarted(id) => {
                 // A link that opened a tab only for a file leaves nothing to see there.
                 let empty = self.views.get(&id).is_some_and(|view| view.url().is_ok_and(|url| url == BLANK));
@@ -1288,6 +1288,7 @@ impl Browser {
                     self.send_icon(tab)?;
                 }
                 self.send_background()?;
+                self.send_keys("")?;
                 self.show_downloads()?;
             }
             UserEvent::Icon(id, page, icon) => {
@@ -1408,7 +1409,8 @@ impl Browser {
                     std::process::Command::new("explorer").arg(default_browser::SETTINGS).spawn()?;
                 }
             }
-            UserEvent::Ui(UiCommand::ToggleSettings) => {
+            UserEvent::Ui(UiCommand::ToggleSettings) | UserEvent::Shortcut(Shortcut::Settings) => {
+                keys::catch(None);
                 self.notice.clear();
                 self.toggle_page(ExtraBar::Settings)?;
             }
@@ -1436,6 +1438,26 @@ impl Browser {
             // Other open windows take the change over when they next start.
             UserEvent::Ui(UiCommand::Settings(settings)) => {
                 self.change_settings(Settings { start: self.common.settings.start, ..settings })?;
+            }
+            UserEvent::Ui(UiCommand::CatchKey { action }) => {
+                keys::catch(action.as_deref());
+                self.send_keys("")?;
+            }
+            UserEvent::Ui(UiCommand::DropKey { action }) => {
+                keys::set(&action, None);
+                self.save_keys("")?;
+            }
+            UserEvent::Ui(UiCommand::ResetKeys) => {
+                keys::reset();
+                self.save_keys("")?;
+            }
+            UserEvent::KeyCaught(None) => self.send_keys("unfit")?,
+            UserEvent::KeyCaught(Some(key)) => {
+                if let Some(action) = keys::catching() {
+                    keys::catch(None);
+                    let loser = keys::set(action, Some(key)).unwrap_or_default();
+                    self.save_keys(loser)?;
+                }
             }
             UserEvent::Ui(UiCommand::StartParts(start)) => {
                 self.change_settings(Settings { start, ..self.common.settings })?;
@@ -1522,6 +1544,22 @@ impl Browser {
     fn send_icon(&self, tab: &Tab) -> Result<()> {
         let message = serde_json::to_string(&(tab.id, tab.icon.as_deref()))?;
         Ok(self.ui.evaluate_script(&format!("window.setIcon?.(...{message})"))?)
+    }
+
+    /// `outcome` is "unfit" for a key that cannot be a shortcut, or the action that lost its key.
+    fn send_keys(&self, outcome: &str) -> Result<()> {
+        let message = serde_json::to_string(&(keys::all(), keys::catching(), outcome))?;
+        Ok(self.ui.evaluate_script(&format!("window.showKeys?.(...{message})"))?)
+    }
+
+    fn save_keys(&self, outcome: &str) -> Result<()> {
+        if let Err(error) = keys::save(&self.common.settings_file.with_file_name("keys.json")) {
+            self.inform(&tr!(
+                "A billentyűket nem tudtam elmenteni, csak kilépésig érvényesek.\n\n{error}",
+                "The shortcuts could not be saved. They last only until you quit.\n\n{error}"
+            ));
+        }
+        self.send_keys(outcome)
     }
 
     fn show_downloads(&self) -> Result<()> {
@@ -1710,14 +1748,20 @@ impl Browser {
         let later = self.tabs.active().filter(|tab| store::is_web(&tab.url));
         let row =
             |text: &str, flags, command: Option<UiCommand>| (text.into(), flags, command.map(UserEvent::Ui));
+        // Windows sets what follows the tab apart.
+        let with_key = |text: String, shortcut| format!("{text}\t{}", keys::text(shortcut));
         let rows = vec![
             row(
-                &tr!("&Privát ablak\tCtrl+N", "&Private window\tCtrl+N"),
+                &with_key(tr!("&Privát ablak", "&Private window"), Shortcut::PrivateWindow),
                 MF_STRING,
                 Some(UiCommand::PrivateWindow),
             ),
             line(),
-            row(&tr!("&Olvasó nézet", "&Reading view"), on_page, Some(UiCommand::ToggleReader)),
+            row(
+                &with_key(tr!("&Olvasó nézet", "&Reading view"), Shortcut::Reader),
+                on_page,
+                Some(UiCommand::ToggleReader),
+            ),
             row(&tr!("&Keresés az oldalon\tCtrl+F", "&Find on page\tCtrl+F"), on_page, Some(UiCommand::Find)),
             row(
                 &tr!("&Zavaró elem elrejtése", "&Hide an annoying element"),
@@ -1746,12 +1790,12 @@ impl Browser {
             ),
             line(),
             row(
-                &tr!("Előz&mények\tCtrl+H", "Hist&ory\tCtrl+H"),
+                &with_key(tr!("Előz&mények", "Hist&ory"), Shortcut::History),
                 bar(ExtraBar::History),
                 Some(UiCommand::ToggleHistory),
             ),
             row(
-                &tr!("Kön&yvjelzők\tCtrl+Shift+O", "&Bookmarks\tCtrl+Shift+O"),
+                &with_key(tr!("Kön&yvjelzők", "&Bookmarks"), Shortcut::Bookmarks),
                 bar(ExtraBar::Bookmarks),
                 Some(UiCommand::ToggleBookmarks),
             ),
@@ -1765,7 +1809,11 @@ impl Browser {
                 bar(ExtraBar::Memory),
                 Some(UiCommand::ToggleMemory),
             ),
-            row(&tr!("Beá&llítások", "Se&ttings"), bar(ExtraBar::Settings), Some(UiCommand::ToggleSettings)),
+            row(
+                &with_key(tr!("Beá&llítások", "Se&ttings"), Shortcut::Settings),
+                bar(ExtraBar::Settings),
+                Some(UiCommand::ToggleSettings),
+            ),
         ];
         let mut at = POINT { x: self.scaled(right) as i32, y: self.scaled(bottom) as i32 };
         // SAFETY: the pointer is a valid local and the window is ours.
@@ -2909,7 +2957,17 @@ fn attach_shortcuts(view: &WebView, proxy: &Sender) -> Result<()> {
             args.KeyEventKind(&mut kind)?;
             args.VirtualKey(&mut key)?;
         }
-        if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+        let down = [COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN]
+            .contains(&kind);
+        let modifier = [VK_CONTROL.0, VK_SHIFT.0, VK_MENU.0].map(u32::from).contains(&key);
+        // Escape is for the interface: it stops waiting.
+        if keys::catching().is_some() && down && !modifier && key != u32::from(VK_ESCAPE.0) {
+            let caught =
+                if is_held(VK_MENU) { None } else { Key::new(is_held(VK_CONTROL), is_held(VK_SHIFT), key) };
+            // SAFETY: `args` lives for this call.
+            unsafe { args.SetHandled(true)? };
+            post(&proxy, UserEvent::KeyCaught(caught));
+        } else if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
             && let Some(shortcut) = shortcut(key)
         {
             // SAFETY: `args` lives for this call.
@@ -2924,26 +2982,23 @@ fn attach_shortcuts(view: &WebView, proxy: &Sender) -> Result<()> {
 }
 
 fn shortcut(key: u32) -> Option<Shortcut> {
-    // SAFETY: GetKeyState has no preconditions. A negative value means "held".
-    let held = |key: u16| unsafe { GetKeyState(key.into()) } < 0;
     // AltGr reports as Ctrl+Alt; it types characters on Hungarian keyboards.
-    if !held(VK_CONTROL.0) || held(VK_MENU.0) {
+    if is_held(VK_MENU) {
         return None;
     }
-    shortcut_with_ctrl(key, held(VK_SHIFT.0))
+    let (ctrl, shift) = (is_held(VK_CONTROL), is_held(VK_SHIFT));
+    let fixed = if ctrl { fixed_shortcut(key, shift) } else { None };
+    fixed.or_else(|| keys::find(Key::new(ctrl, shift, key)?))
 }
 
-fn shortcut_with_ctrl(key: u32, shift: bool) -> Option<Shortcut> {
+fn is_held(key: VIRTUAL_KEY) -> bool {
+    // SAFETY: GetKeyState has no preconditions. A negative value means "held".
+    unsafe { GetKeyState(key.0.into()) < 0 }
+}
+
+/// With Ctrl, those that cannot be changed.
+fn fixed_shortcut(key: u32, shift: bool) -> Option<Shortcut> {
     match u8::try_from(key).ok()? {
-        b'T' if shift => Some(Shortcut::ReopenTab),
-        b'T' => Some(Shortcut::NewTab),
-        b'A' if shift => Some(Shortcut::Overview),
-        b'H' if !shift => Some(Shortcut::History),
-        b'O' if shift => Some(Shortcut::Bookmarks),
-        b'N' if !shift => Some(Shortcut::PrivateWindow),
-        b'W' if !shift => Some(Shortcut::CloseTab),
-        b'D' if !shift => Some(Shortcut::Bookmark),
-        b'L' if !shift => Some(Shortcut::FocusAddress),
         b'0' if !shift => Some(Shortcut::ResetZoom),
         digit @ b'1'..=b'9' if !shift => Some(Shortcut::Tab(digit - b'0')),
         key if u16::from(key) == VK_TAB.0 => Some(Shortcut::Cycle { forward: !shift }),
@@ -3315,6 +3370,7 @@ fn run() -> Result<()> {
         return set_up(remove);
     }
     language::set(Settings::load(&data_dir()?.join("settings.json")).language);
+    keys::load(&data_dir()?.join("keys.json"));
     let app = switches.iter().find_map(|switch| switch.strip_prefix(apps::SWITCH));
     let app = app.filter(|url| store::is_web(url));
     if let (Some(link), false) = (urls.first(), has(PRIVATE) || app.is_some()) {
@@ -3422,20 +3478,10 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_keys_map_to_their_shortcuts() {
-        let key = |key: u8, shift| shortcut_with_ctrl(key.into(), shift);
-        assert_eq!(key(b'T', false), Some(Shortcut::NewTab));
-        assert_eq!(key(b'T', true), Some(Shortcut::ReopenTab));
-        assert_eq!(key(b'N', false), Some(Shortcut::PrivateWindow));
-        assert_eq!(key(b'W', false), Some(Shortcut::CloseTab));
-        assert_eq!(key(b'W', true), None);
-        assert_eq!((key(b'A', true), key(b'A', false)), (Some(Shortcut::Overview), None));
-        assert_eq!(key(b'D', false), Some(Shortcut::Bookmark));
-        assert_eq!((key(b'H', false), key(b'O', true)), (Some(Shortcut::History), Some(Shortcut::Bookmarks)));
-        assert_eq!(key(b'L', false), Some(Shortcut::FocusAddress));
-        assert_eq!(shortcut_with_ctrl(VK_TAB.0.into(), true), Some(Shortcut::Cycle { forward: false }));
-        assert_eq!(key(b'F', false), None, "left to the engine");
+    fn some_keys_stay_as_they_are() {
+        let key = |key: u8, shift| fixed_shortcut(key.into(), shift);
+        assert_eq!(fixed_shortcut(VK_TAB.0.into(), true), Some(Shortcut::Cycle { forward: false }));
         assert_eq!((key(b'9', false), key(b'9', true)), (Some(Shortcut::Tab(9)), None));
-        assert_eq!(key(b'0', false), Some(Shortcut::ResetZoom));
+        assert_eq!((key(b'0', false), key(b'T', false)), (Some(Shortcut::ResetZoom), None));
     }
 }

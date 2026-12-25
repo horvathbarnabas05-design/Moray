@@ -34,10 +34,11 @@ The interface speaks English and Hungarian. It follows the language of Windows, 
 
 - **Passwords:** offers to save a login, and offers it again on the site's login page. It fills in only when you click. All logins can be viewed, searched and deleted in the settings. Imports and exports the CSV format of Chrome, Edge and Firefox.
 - **Downloads:** a button with the progress, and a list to pause, resume, stop, open or show a file. Downloads go on after their tab is closed.
-- **Bookmarks and history:** searched from the address bar. Chrome's bookmarks can be brought over with one click. History is kept for 90 days.
+- **Bookmarks and history:** searched from the address bar, each with a page of its own. Bookmarks go into folders, in the order and with the names you like. Chrome's bookmarks can be brought over with one click. History is kept for 90 days.
 - **Reading list, reader view, picture in picture,** and **full-page screenshots.**
 - **Start page** with your own background, bookmarks and recent pages. You choose which parts are shown.
 - **Search engines:** Google, DuckDuckGo, Bing or Brave.
+- **Shortcuts of your own:** change them in the settings.
 - **Light and dark theme,** and a top bar that can take on the colour of the site.
 
 | Shortcut | |
@@ -52,6 +53,7 @@ The interface speaks English and Hungarian. It follows the language of Windows, 
 | Ctrl+L | address bar |
 | Ctrl+D | bookmark |
 | Ctrl+H | history |
+| Ctrl+J | downloads |
 | Ctrl+Shift+O | bookmarks |
 | Ctrl+F | find in page |
 

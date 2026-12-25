@@ -252,7 +252,13 @@
   .extra button, .extra select { height: 32px; padding: 0 12px; background: var(--field); border: 1px solid var(--edge); border-radius: 7px }
   .extra button:hover:enabled { background: color-mix(in srgb, currentColor 14%, var(--field)) }
   .extra select { margin-right: 12px; color: inherit; font: inherit }
-  #outcome { color: var(--dim) }
+  #outcome, #key-note { color: var(--dim) }
+  #key-note { min-height: 1.4em; font-size: 14px }
+  #key-rows .row { min-height: 52px; padding: 8px 0; gap: 8px }
+  #key-rows .key { min-width: 150px; font-variant-numeric: tabular-nums }
+  #key-rows .key[aria-pressed=true] { border-color: var(--accent); color: var(--accent) }
+  #key-rows .tool { width: 34px; padding: 0; border: 0; background: none }
+  #key-rows .tool svg { width: 11px; height: 11px }
   #notice { flex: 1; color: var(--dim) }
   #logins { display: flex; gap: 6px }
   .extra .shut, #memory .shut, #stopped .shut, #files .shut { flex: none; width: 32px; margin-left: auto; padding: 0; border: 0; background: none }
@@ -406,8 +412,8 @@
     <button type="button" id="download" hidden><svg aria-hidden="true"><use href="#i-download"/></svg><span></span></button>
     <button type="button" id="shield"><svg class="on" aria-hidden="true"><use href="#i-shield"/></svg><svg class="off" aria-hidden="true"><use href="#i-off"/></svg></button>
     <button type="button" id="star"><svg aria-hidden="true"><use href="#i-star"/></svg></button>
-    <button type="button" id="new" title="Új lap (Ctrl+T)&#10;Jobb gomb: bezárt lap visszahozása (Ctrl+Shift+T)" aria-label="Új lap"><svg aria-hidden="true"><use href="#i-plus"/></svg></button>
-    <button type="button" id="all-tabs" title="Összes lap (Ctrl+Shift+A)" aria-label="Összes lap"><svg aria-hidden="true"><use href="#i-tabs"/></svg></button>
+    <button type="button" id="new" aria-label="Új lap"><svg aria-hidden="true"><use href="#i-plus"/></svg></button>
+    <button type="button" id="all-tabs" aria-label="Összes lap"><svg aria-hidden="true"><use href="#i-tabs"/></svg></button>
     <button type="button" id="more" title="Menü" aria-label="Menü" aria-haspopup="menu"><svg aria-hidden="true"><use href="#i-more"/></svg></button>
   </div>
 </form>
@@ -416,7 +422,7 @@
     <button id="app-back" title="Vissza (Alt+←)" aria-label="Vissza"><svg aria-hidden="true"><use href="#i-back"/></svg></button>
     <b></b><span title="Ezt a webhelyet látod"></span>
   </div>
-  <button type="button" id="group" title="Lapcsoport – kattintásra az összes lap (Ctrl+Shift+A)" hidden></button>
+  <button type="button" id="group" hidden></button>
   <div id="tabs"></div>
   <button type="button" id="update" title="Megnyitja a letöltés oldalát" hidden></button>
   <span id="private" title="Az előzmények, a sütik és a belépések a privát ablakok bezárásakor elvesznek" hidden>Privát</span>
@@ -525,6 +531,12 @@
         </select></label>
         <div class="row"><span>Memóriahasználat<small>Megmutatja, melyik lap mennyit használ.</small></span><button id="show-memory">Megnyitás</button></div>
       </section>
+      <section id="topic-keys" hidden>
+        <h2>Billentyűk</h2>
+        <div id="key-rows"></div>
+        <p id="key-note" role="status"></p>
+        <div class="row"><span>Eredeti billentyűk<small>A Ctrl+Tab, a Ctrl+1–9, a Ctrl+0 és a Ctrl+F nem írható át.</small></span><button id="reset-keys">Visszaállítás</button></div>
+      </section>
       <section id="topic-passwords" hidden>
         <h2>Jelszavak</h2>
         <div class="row"><span>Jelszavak átvétele<small>Egy másik böngészőből kimentett CSV-fájlból.</small></span><button id="import-passwords">Import…</button></div>
@@ -593,8 +605,10 @@
   const part = (tag, className, text) => Object.assign(document.createElement(tag), { className, textContent: text })
   const icon = (tag, className, name) => Object.assign(part(tag, className, ''),
     { innerHTML: name && `<svg aria-hidden="true"><use href="#i-${name}"/></svg>` })
+  let keys = {} // of each action, as text
+  const withKey = (text, action) => keys[action] ? `${text} (${keys[action]})` : text
   const COMMANDS = {
-    private_window: t`Privát ablak (Ctrl+N)`,
+    get private_window() { return withKey(t`Privát ablak`, 'private_window') },
     import_bookmarks: t`Könyvjelzők átvétele a Chrome-ból…`,
     default_browser: t`Alapértelmezett böngésző…`,
     clear_history: t`Összes előzmény törlése…`,
@@ -880,7 +894,7 @@
         const close = document.createElement('button')
         close.className = 'close'
         close.innerHTML = '<svg aria-hidden="true"><use href="#i-close"/></svg>'
-        close.title = t`Lap bezárása (Ctrl+W)`
+        close.title = withKey(t`Lap bezárása`, 'close_tab')
         close.setAttribute('aria-label', t`Lap bezárása: ` + name.textContent)
         box.append(favicon, name)
         if (tab.playing || tab.muted) {
@@ -916,7 +930,7 @@
 
     const star = $('star')
     star.setAttribute('aria-pressed', state.bookmarked)
-    star.title = (state.bookmarked ? t`Könyvjelző törlése` : t`Könyvjelző hozzáadása`) + ' (Ctrl+D)'
+    star.title = withKey(state.bookmarked ? t`Könyvjelző törlése` : t`Könyvjelző hozzáadása`, 'bookmark')
     star.setAttribute('aria-label', star.title)
     star.disabled = !state.url
 
@@ -1212,7 +1226,7 @@
         parts.recent && (recent.length ? list(t`Legutóbbi oldalak`, recent) : text(t`Legutóbbi oldalak`, t`Kezdj el gépelni a címsorba: keres, vagy megnyitja a webcímet.`)),
         parts.report && privacy()].filter(Boolean))
   }
-  $('commands').append(...commands(), Object.assign(part('button', '', t`Kezdőlap testreszabása`), { id: 'to-customise' }))
+  $('commands').append(Object.assign(part('button', '', t`Kezdőlap testreszabása`), { id: 'to-customise' }))
   $('to-customise').onclick = () => { openTopic('topic-start'); send('toggle_settings') }
   $('parts').onchange = event => {
     event.stopPropagation() // these are saved apart from the rest
@@ -1411,7 +1425,47 @@
   $('find-login').oninput = filterLogins
   $('find-login').onchange = event => event.stopPropagation() // it is no setting
   $('settings').lastElementChild.append(shut('toggle_settings'))
-  $('settings').onkeydown = event => { if (event.key === 'Escape') send('toggle_settings') }
+  $('settings').onkeydown = event => { if (event.key === 'Escape') catching ? send('catch_key', { action: null }) : send('toggle_settings') }
+  // The shortcuts. Rust catches the new key, because the engine keeps those in use from this page.
+  const ACTIONS = {
+    new_tab: t`Új lap`, close_tab: t`Lap bezárása`, reopen_tab: t`Bezárt lap visszahozása`, private_window: t`Privát ablak`,
+    overview: t`Összes lap`, address: t`Ugrás a címsorba`, bookmark: t`Könyvjelző hozzáadása vagy törlése`, bookmarks: t`Könyvjelzők`,
+    history: t`Előzmények`, downloads: t`Letöltések`, reader: t`Olvasó nézet`, settings: t`Beállítások`,
+  }
+  let catching = null
+  window.showKeys = (list, action, outcome) => {
+    const before = catching ?? document.activeElement?.closest?.('#key-rows .row')?.dataset.action
+    catching = null // redrawing takes the focus from a button, which must not end the waiting
+    keys = Object.fromEntries(list)
+    drawn = '' // the strip shows one of them
+    $('new').title = withKey(t`Új lap`, 'new_tab') + '\n' + withKey(t`Jobb gomb: bezárt lap visszahozása`, 'reopen_tab')
+    $('all-tabs').title = withKey(t`Összes lap`, 'overview')
+    $('group').title = withKey(t`Lapcsoport – kattintásra az összes lap`, 'overview')
+    $('commands').replaceChildren(...commands(), $('to-customise'))
+    $('key-rows').replaceChildren(...list.map(([name, key]) => {
+      const row = part('div', 'row', ''), button = part('button', 'key', action === name ? t`Nyomd le…` : key || t`nincs`)
+      row.dataset.action = name
+      button.setAttribute('aria-label', ACTIONS[name] + ': ' + button.textContent)
+      button.setAttribute('aria-pressed', action === name)
+      button.onclick = () => send('catch_key', { action: catching === name ? null : name })
+      const drop = icon('button', 'tool', 'close')
+      drop.title = t`Legyen billentyű nélkül`
+      drop.ariaLabel = drop.title + ': ' + ACTIONS[name]
+      drop.onclick = () => send('drop_key', { action: name })
+      drop.style.visibility = key ? '' : 'hidden'
+      row.append(part('span', '', ACTIONS[name]), button, drop)
+      return row
+    }))
+    $('key-note').textContent = outcome === 'unfit' ? t`Ez nem lehet gyorsbillentyű. Ctrl és egy betű kell, vagy egy F-billentyű; a másolásé, a beillesztésé és a többi közös is foglalt.`
+      : outcome ? t`Ez eddig a következőé volt: ${ACTIONS[outcome]}. Annak most nincs billentyűje.`
+      : action ? t`Nyomd le az új billentyűket. Mégsem: Esc` : ''
+    if (before && !$('topic-keys').hidden) $('key-rows').querySelector(`[data-action="${before}"] .key`)?.focus()
+    catching = action
+  }
+  $('key-rows').addEventListener('focusout', event => {
+    if (catching && !$('key-rows').contains(event.relatedTarget)) send('catch_key', { action: null })
+  })
+  $('reset-keys').onclick = () => send('reset_keys')
   $('clear-history').onclick = () => send('clear_history')
   $('make-default').onclick = () => send('default_browser')
   $('folder').onclick = () => send('choose_folder')
