@@ -10,7 +10,7 @@ const { base, close } = await serve((request, response) => {
     response.setHeader('content-type', 'image/svg+xml')
     return response.end('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#c30"/></svg>')
   }
-  response.end(`<title>${request.url.slice(1)}</title>${request.url === '/saved' ? '<link rel="icon" href="/icon.svg">' : '<link rel="icon" href="data:,">'}`)
+  response.end(`<title>${request.url.slice(1)}</title>${request.url.startsWith('/saved') ? '<link rel="icon" href="/icon.svg">' : '<link rel="icon" href="data:,">'}`)
 })
 let browser = await launch(`${base}/saved`, { port: 9375 })
 const { profile } = browser
@@ -90,6 +90,17 @@ try {
   await until('kept', async () => (await parts()) === 'Könyvjelzők' && (await pictured()))
   await until('icons kept', async () => (await tiles()) === 'P plain|saved +icon')
   step('it is the same after a restart')
+
+  // Bookmark each page in the moment its address shows, when the tab still has the icon of the last one.
+  await ui.run(`{ const old = window.render; let last = ''; window.render = state => { old(state); if (state.url !== last && /quick/.test(last = state.url)) send('toggle_bookmark') } } 1`)
+  for (let nth = 0; nth < 10; nth++) for (const name of ['saved' + nth, 'quick' + nth]) {
+    await ui.run(`address.value = '${base}/${name}'; $('bar').requestSubmit()`)
+    await until(name, async () => (await title()) === name && await ui.run(`!!document.querySelector('.active img')`) === name.startsWith('saved'))
+  }
+  await ui.run(`$('new').click()`)
+  await until('ten more', async () => (await tiles()).split('|').filter(tile => tile.includes('quick')).length >= 8)
+  assert.doesNotMatch(await tiles(), /quick\d \+icon/)
+  step('a bookmark never gets the icon of the page before')
 
   await ui.run(`send('private_window')`)
   const secret = await until('private window', async () => {

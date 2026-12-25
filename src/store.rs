@@ -126,8 +126,8 @@ impl Store {
     }
 
     /// Only bookmarks have an icon.
-    pub fn set_icon(&self, url: &str, icon: &str) -> Result<()> {
-        self.0.execute("UPDATE page SET icon = ?2 WHERE url = ?1 AND bookmark", [url, icon])?;
+    pub fn set_icon(&self, url: &str, icon: Option<&str>) -> Result<()> {
+        self.0.execute("UPDATE page SET icon = ?2 WHERE url = ?1 AND bookmark", params![url, icon])?;
         Ok(())
     }
 
@@ -311,7 +311,7 @@ mod tests {
         store.toggle_bookmark("https://saved.hu/", "Saved").unwrap();
         store.set_title("https://saved.hu/", "Saved").unwrap();
         for url in ["https://saved.hu/", "https://often.hu/"] {
-            store.set_icon(url, "data:,x").unwrap();
+            store.set_icon(url, Some("data:,x")).unwrap();
         }
         let saved = Favourite {
             url: "https://saved.hu/".into(),

@@ -51,15 +51,17 @@ pub struct Tab {
     pub url: String,
     /// The site's icon as a `data:` address.
     pub icon: Option<Rc<str>>,
+    /// The page was bookmarked before it was known whether that icon is its own or from the page before.
+    pub icon_unsure: bool,
     /// Kept small at the start of the strip, whichever group is shown.
     pub pinned: bool,
     /// The name of its group, empty for the usual one. A group exists while it has a tab.
     pub group: String,
     pub playing: bool,
     pub muted: bool,
-    /// When its current page began.
     /// What the site calls its colour, or shows at its top; `None` if that is grey.
     pub colour: Option<[u8; 3]>,
+    /// When its current page began.
     pub arrived: Option<Instant>,
 }
 
@@ -105,6 +107,7 @@ impl Tabs {
                 typed: false,
                 url: String::new(),
                 icon: None,
+                icon_unsure: false,
                 pinned: false,
                 group: self.group.clone(),
                 playing: false,

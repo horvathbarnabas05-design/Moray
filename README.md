@@ -33,7 +33,7 @@ Könnyű böngésző Windowsra. A keret Rustban készült, az oldalakat a Window
 - **Privát ablak:** nem ment előzményt, a sütiket és a belépéseket bezáráskor elfelejti. A reklámszűrés ott is működik.
 - **Lapok visszaállítása** újraindítás vagy összeomlás után.
 - **Jelszavak:** belépés után felajánlja a mentést, kitöltés kattintásra, import és export a Chrome, az Edge és a Firefox CSV-formátumában.
-- **Alapértelmezett böngésző** lehet: a címsor listájának alján vehető fel a Windows böngészőlistájára. Visszavonás: `moray.exe --unregister`.
+- **Alapértelmezett böngésző** lehet: a beállítások Névjegy részében vehető fel a Windows böngészőlistájára. Visszavonás: `moray.exe --unregister`.
 - **Kezdőlap:** az új lapon a könyvjelzők és a legutóbbi oldalak várnak.
 - **Beállítások:** a „…” menüből teljes oldalon nyílnak, témákra osztva: megjelenés, kezdőlap, kereső (Google, DuckDuckGo, Bing, Brave), adatvédelem, letöltések helye, altatási idő, jelszavak.
 - **Felugró ablakok tiltása:** új ablak csak kattintásra nyílik.
@@ -91,7 +91,7 @@ cargo build
 node tests/smoke.mjs
 ```
 
-A `tests` mappa többi próbája (`sleep`, `history`, `hostile`, `import`, `private`, `links`, `install`, `settings`, `ads`, `tabs`, `memory`, `hide`, `reader`) ugyanígy indítható. A valódi böngészőt vezérlik, átmeneti profillal, és Node.js 22 vagy újabb kell hozzájuk.
+A `tests` mappa többi próbája ugyanígy indítható. A valódi böngészőt vezérlik, átmeneti profillal, és Node.js 22 vagy újabb kell hozzájuk.
 
 ## Hol vannak az adataid
 

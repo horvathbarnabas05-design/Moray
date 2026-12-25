@@ -29,7 +29,7 @@ try {
   step('the settings show the defaults and give way to the passwords')
 
   assert.equal(await ui.run(`$('site').textContent`), 'Beállítások')
-  assert.equal(await ui.run(`Math.abs($('settings').getBoundingClientRect().bottom - innerHeight) <= 1 && innerHeight > 400`), true)
+  await until('the whole window', () => ui.run(`Math.abs($('settings').getBoundingClientRect().bottom - innerHeight) <= 1 && innerHeight > 400`))
   for (const nth of await ui.run('topics.map((_, nth) => nth)')) {
     await ui.run(`$('topics').children[${nth}].click()`)
     assert.equal(await ui.run(`topics.filter(topic => !topic.hidden).map(topic => topic.querySelector('h2').textContent).join() === $('topics').children[${nth}].textContent`), true)

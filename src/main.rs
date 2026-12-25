@@ -203,8 +203,8 @@ enum UserEvent {
     /// Whether a page about to sleep holds typed text: "true" or "false".
     Typed(TabId, String),
     Asleep(TabId, bool),
-    /// The site's icon as a `data:` address.
-    Icon(TabId, Option<String>),
+    /// The icon of this page as a `data:` address.
+    Icon(TabId, String, Option<String>),
     Playing(TabId, bool),
     /// A picture of the page the user just left, as a `data:` address.
     Shot(TabId, Option<String>),
@@ -1178,11 +1178,12 @@ impl Browser {
                 self.send_background()?;
                 self.show_downloads()?;
             }
-            UserEvent::Icon(id, icon) => {
+            UserEvent::Icon(id, page, icon) => {
                 if let Some(tab) = self.tabs.get_mut(id) {
                     tab.icon = icon.map(Rc::from);
-                    if let (Some(icon), false) = (&tab.icon, self.common.private) {
-                        log(self.common.store.set_icon(&tab.url, icon));
+                    let unsure = std::mem::take(&mut tab.icon_unsure);
+                    if (tab.icon.is_some() || unsure) && !self.common.private {
+                        log(self.common.store.set_icon(&page, tab.icon.as_deref()));
                     }
                     self.send_icon(self.tabs.get(id).expect("found above"))?;
                 }
@@ -1204,6 +1205,7 @@ impl Browser {
                     }
                     tab.url = url;
                     if new_page {
+                        tab.icon_unsure = false;
                         tab.arrived = Some(Instant::now());
                     }
                     if !self.common.private {
@@ -1213,12 +1215,14 @@ impl Browser {
                 }
             }
             UserEvent::Ui(UiCommand::ToggleBookmark) | UserEvent::Shortcut(Shortcut::Bookmark) => {
-                if let Some(tab) = self.tabs.active()
+                let active = self.tabs.active().map(|tab| tab.id);
+                if let Some(tab) = active.and_then(|id| self.tabs.get_mut(id))
                     && tab.url != BLANK
                 {
                     self.common.store.toggle_bookmark(&tab.url, &tab.title)?;
                     if let Some(icon) = &tab.icon {
-                        self.common.store.set_icon(&tab.url, icon)?;
+                        self.common.store.set_icon(&tab.url, Some(icon))?;
+                        tab.icon_unsure = true;
                     }
                 }
             }
@@ -2688,20 +2692,23 @@ fn attach_icon_and_sound(view: &WebView, id: TabId, proxy: &Sender) -> Result<()
     let icon_changed = FaviconChangedEventHandler::create(Box::new(move |sender, _| {
         let Some(sender) = sender else { return Ok(()) };
         let sender = sender.cast::<ICoreWebView2_15>()?;
-        let mut address = PWSTR::null();
-        // SAFETY: the out-pointer is a valid local; `take_pwstr` frees the string once.
-        let address = unsafe {
+        let (mut address, mut page) = (PWSTR::null(), PWSTR::null());
+        // SAFETY: the out-pointers are valid locals; `take_pwstr` frees each string once.
+        let (address, page) = unsafe {
             sender.FaviconUri(&mut address)?;
-            take_pwstr(address)
+            let address = take_pwstr(address);
+            sender.Source(&mut page)?;
+            (address, take_pwstr(page))
         };
         if address.is_empty() {
             // The engine's own globe: between two pages, and where a site has no icon.
-            post(&icons, UserEvent::Icon(id, None));
+            post(&icons, UserEvent::Icon(id, page, None));
             return Ok(());
         }
         let icons = icons.clone();
         let read = GetFaviconCompletedHandler::create(Box::new(move |_, png| {
-            post(&icons, UserEvent::Icon(id, png.and_then(|png| data_address(&png, "png", MAX_ICON))));
+            let page = page.clone();
+            post(&icons, UserEvent::Icon(id, page, png.and_then(|png| data_address(&png, "png", MAX_ICON))));
             Ok(())
         }));
         // SAFETY: `sender` lives for this call.
