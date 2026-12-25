@@ -60,7 +60,7 @@ use report::{Report, Summary};
 use serde::{Deserialize, Serialize};
 use settings::{Layout, Settings, StartParts, Theme};
 use sites::{Sites, same_zoom};
-use store::{Favourite, Page, SavedTab, Store};
+use store::{Favourite, Page, Place, SavedTab, SavedWindow, Store};
 use tabs::{Rest, Step, Tab, TabId, Tabs};
 use tao::{
     dpi::LogicalSize,
@@ -447,6 +447,8 @@ enum UiCommand {
     Minimise,
     ToggleMaximised,
     CloseWindow,
+    /// Closes every window; they come back at the next start.
+    Quit,
     /// The upper edge of the window was grabbed; Windows handles the other three itself.
     ResizeTop,
 }
@@ -683,11 +685,12 @@ struct Common {
     closed: Rc<RefCell<Vec<String>>>,
 }
 
-// ponytail: one list, so after a restart all tabs are in one window; keep the windows apart if that is missed
 #[derive(Default)]
 struct Session {
-    windows: BTreeMap<u32, Vec<SavedTab>>,
-    saved: Vec<SavedTab>,
+    windows: BTreeMap<u32, SavedWindow>,
+    /// The window used last.
+    front: u32,
+    saved: Vec<SavedWindow>,
 }
 
 struct Browser {
@@ -714,6 +717,8 @@ struct Browser {
     /// Then no tab is shown, so the active one can sleep too.
     minimised: bool,
     maximised: bool,
+    /// The latest one that was neither maximised nor minimised.
+    place: Cell<Place>,
     /// The tab where `picker.js` waits for a click.
     picking: Option<TabId>,
     /// The login the bar asks about, and whether the user is known there.
@@ -737,7 +742,7 @@ impl Browser {
         proxy: EventLoopProxy<Posted>,
         private: bool,
         app: Option<&str>,
-    ) -> Result<Self> {
+    ) -> Result<(Self, Vec<SavedWindow>)> {
         let data = data_dir()?;
         let apps = Apps::load(&data);
         let host = app.and_then(block::host).unwrap_or_default();
@@ -751,7 +756,6 @@ impl Browser {
             unsafe { SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(apps::id(&host)))? };
         }
         let icon = app.and_then(|url| Icon::from_path(apps.icon(url)?, None).ok());
-        let window = window_builder(title, icon).build(target)?;
         let proxy = Sender { proxy, window: Arc::new(next_window().into()) };
         let anywhere = proxy.to(ANY_WINDOW);
 
@@ -760,6 +764,13 @@ impl Browser {
         let store = open_store(&data.join("pages.db"))?;
         let lock = || File::create(data.join("session.lock")).ok().filter(|file| file.try_lock().is_ok());
         let session_lock = if private || app.is_some() { None } else { lock() };
+        // The windows of the last run; the first one is the one used last.
+        let saved = if session_lock.is_some() { store.session() } else { Ok(Vec::new()) };
+        let saved = saved.inspect_err(|error| eprintln!("tabs of the last run: {error}")).unwrap_or_default();
+        let place = saved.first().and_then(|window| window.place);
+        let window = window_builder(title, icon);
+        let window =
+            if let Some(place) = place { put(window, target, place) } else { window }.build(target)?;
         let blocker = Rc::new(Blocker::new(data.join("allowed-sites.txt"), !private));
         let filters = anywhere.clone();
         if !private && app.is_none() {
@@ -805,25 +816,29 @@ impl Browser {
             .with_additional_browser_args(ENGINE_SWITCHES)
             // Costs nothing by itself, and has to be the same in every window of a profile.
             .with_browser_extensions_enabled(true);
-        Self::fill(window, builder, proxy, common)
+        Ok((Self::fill(window, builder, proxy, common, place)?, saved))
     }
 
     /// Another window of the same program, with no tab yet. It does not take the keyboard.
-    fn sibling(
-        &self,
-        target: &EventLoopWindowTarget<Posted>,
-        at: tao::dpi::PhysicalPosition<i32>,
-    ) -> Result<Self> {
+    fn sibling(&self, target: &EventLoopWindowTarget<Posted>, place: Option<Place>) -> Result<Self> {
         let title = if self.common.private { &private_title() } else { "Moray" };
-        let mut window = window_builder(title, None).with_position(at).with_focused(false);
-        if !self.maximised {
-            window = window.with_inner_size(self.window.inner_size());
+        let window = window_builder(title, None).with_focused(false);
+        let window =
+            if let Some(place) = place { put(window, target, place) } else { window }.build(target)?;
+        if place.is_some_and(|place| place.maximised) {
+            window.set_maximized(true); // tao undoes it when it shows a window without the focus
         }
         let builder = WebViewBuilder::new().with_environment(self.environment.clone());
-        Self::fill(window.build(target)?, builder, self.proxy.to(next_window()), self.common.clone())
+        Self::fill(window, builder, self.proxy.to(next_window()), self.common.clone(), place)
     }
 
-    fn fill(window: Window, builder: WebViewBuilder, proxy: Sender, common: Common) -> Result<Self> {
+    fn fill(
+        window: Window,
+        builder: WebViewBuilder,
+        proxy: Sender,
+        common: Common,
+        place: Option<Place>,
+    ) -> Result<Self> {
         let ipc = proxy.clone();
         let loaded = Rc::new(Cell::new(false));
         let ui_loaded = loaded.clone();
@@ -866,6 +881,7 @@ impl Browser {
             fullscreen: false,
             minimised: false,
             maximised: false,
+            place: Cell::new(place.unwrap_or_default()),
             picking: None,
             offer: None,
             suggested: None,
@@ -929,15 +945,27 @@ impl Browser {
         Ok(self.ui.focus()?)
     }
 
-    /// Brings back the tabs of the last run. They load when first shown.
-    fn restore_tabs(&mut self) -> Result<()> {
-        if self.common.session_lock.is_none() {
-            return Ok(());
+    /// Where it is now, or was before it was maximised or minimised.
+    fn place(&self) -> Place {
+        let maximised = self.window.is_maximized();
+        let mut place = self.place.get();
+        if !maximised
+            && !self.fullscreen
+            && !self.window.is_minimized()
+            && let Ok(corner) = self.window.outer_position()
+        {
+            let size = self.window.inner_size();
+            place = Place { x: corner.x, y: corner.y, width: size.width, height: size.height, maximised };
+            self.place.set(place);
         }
+        Place { maximised, ..place }
+    }
+
+    /// Brings back tabs of the last run. They load when first shown.
+    fn restore_tabs(&mut self, mut tabs: Vec<SavedTab>) {
         let mut active = None;
-        let mut session = self.common.store.session()?;
-        session.sort_by_key(|tab| !tab.pinned); // those of a second window come later
-        for saved in session {
+        tabs.sort_by_key(|tab| !tab.pinned); // version 0.2.0 put all windows into one list
+        for saved in tabs {
             let id = self.tabs.open();
             if let Some(tab) = self.tabs.get_mut(id) {
                 (tab.url, tab.title, tab.rest) = (saved.url, saved.title, Rest::Released);
@@ -948,10 +976,15 @@ impl Browser {
         if let Some(id) = active.or(self.tabs.active().map(|tab| tab.id)) {
             self.tabs.activate(id); // also shows its group
         }
-        Ok(())
+        self.note_session();
     }
 
     fn save_session(&self) -> Result<()> {
+        self.note_session();
+        self.write_session()
+    }
+
+    fn note_session(&self) {
         let active = self.tabs.active().map(|tab| tab.id);
         let open = self.tabs.iter().filter(|tab| tab.url != BLANK);
         let tabs: Vec<_> = open
@@ -964,16 +997,25 @@ impl Browser {
                 icon: tab.icon.clone(),
             })
             .collect();
-        self.common.session.borrow_mut().windows.insert(self.number(), tabs);
-        self.write_session()
+        let window = SavedWindow { place: Some(self.place()), tabs };
+        self.common.session.borrow_mut().windows.insert(self.number(), window);
     }
 
     fn write_session(&self) -> Result<()> {
         let mut session = self.common.session.borrow_mut();
-        let tabs: Vec<_> = session.windows.values().flatten().cloned().collect();
-        if self.common.session_lock.is_some() && tabs != session.saved {
-            self.common.store.save_session(&tabs)?;
-            session.saved = tabs;
+        let front = session.windows.get(&session.front);
+        let others =
+            session.windows.iter().filter(|(number, _)| **number != session.front).map(|(_, window)| window);
+        let mut windows: Vec<_> = front.into_iter().chain(others).cloned().collect();
+        // Without any tab, one stays for its place.
+        if windows.iter().any(|window| !window.tabs.is_empty()) {
+            windows.retain(|window| !window.tabs.is_empty());
+        } else {
+            windows.truncate(1);
+        }
+        if self.common.session_lock.is_some() && windows != session.saved {
+            self.common.store.save_session(&windows)?;
+            session.saved = windows;
         }
         Ok(())
     }
@@ -1094,8 +1136,12 @@ impl Browser {
     fn handle(&mut self, event: UserEvent) -> Result<bool> {
         match event {
             // `carry.rs` keeps these to itself: they need all windows.
-            UserEvent::Ui(UiCommand::CarryTab { .. } | UiCommand::PutTabDown | UiCommand::TabMenu { .. }) => {
-            }
+            UserEvent::Ui(
+                UiCommand::CarryTab { .. }
+                | UiCommand::PutTabDown
+                | UiCommand::Quit
+                | UiCommand::TabMenu { .. },
+            ) => {}
             // These need the tabs or the address bar.
             UserEvent::Shortcut(
                 Shortcut::NewTab
@@ -1949,6 +1995,8 @@ impl Browser {
                 bar(ExtraBar::Settings),
                 Some(UiCommand::ToggleSettings),
             ),
+            line(),
+            row(&tr!("K&ilépés (minden ablak)", "E&xit (all windows)"), MF_STRING, Some(UiCommand::Quit)),
         ];
         let mut at = POINT { x: self.scaled(right) as i32, y: self.scaled(bottom) as i32 };
         // SAFETY: the pointer is a valid local and the window is ours.
@@ -3235,6 +3283,19 @@ fn next_window() -> u32 {
     LAST.fetch_add(1, Ordering::Relaxed) + 1
 }
 
+/// Puts a new window where another one was, unless that screen is gone.
+fn put(window: WindowBuilder, target: &EventLoopWindowTarget<Posted>, place: Place) -> WindowBuilder {
+    let window =
+        window.with_inner_size(PhysicalSize::new(place.width, place.height)).with_maximized(place.maximised);
+    // The middle of its top, where the mouse can take it.
+    let (x, y) = (f64::from(place.x) + f64::from(place.width) / 2.0, f64::from(place.y) + 20.0);
+    if target.monitor_from_point(x, y).is_some() {
+        window.with_position(PhysicalPosition::new(place.x, place.y))
+    } else {
+        window
+    }
+}
+
 fn window_builder(title: &str, icon: Option<Icon>) -> WindowBuilder {
     WindowBuilder::new()
         .with_title(title)
@@ -3688,11 +3749,30 @@ fn run() -> Result<()> {
         }
     }
     let event_loop = EventLoopBuilder::<Posted>::with_user_event().build();
-    let mut browser = Browser::new(&event_loop, event_loop.create_proxy(), has(PRIVATE), app)?;
+    let (mut browser, saved) = Browser::new(&event_loop, event_loop.create_proxy(), has(PRIVATE), app)?;
     browser.layout()?;
     let start = app.map(str::to_owned);
     let start = start.or_else(|| address::resolve(urls.first()?, browser.common.settings.search));
-    log(browser.restore_tabs());
+    let mut saved = saved.into_iter();
+    browser.restore_tabs(saved.next().unwrap_or_default().tabs);
+    let mut others = Vec::new();
+    for window in saved {
+        match browser.sibling(&event_loop, window.place) {
+            Ok(mut other) => {
+                other.restore_tabs(window.tabs);
+                others.push(other);
+            }
+            Err(error) => {
+                eprintln!("a window of the last run: {error}");
+                browser.restore_tabs(window.tabs);
+            }
+        }
+    }
+    // Nothing is saved before all of them are back.
+    for other in &mut others {
+        other.layout()?;
+        other.sync()?;
+    }
     if browser.common.session_lock.is_some() {
         let proxy = browser.proxy.to(ANY_WINDOW);
         log(instance::receive(&data_dir()?, move |link| post(&proxy, UserEvent::OpenLink(link))));
@@ -3710,7 +3790,7 @@ fn run() -> Result<()> {
         let sleep = windows.settings().limits().sleep;
         Instant::now() + (sleep / 4).clamp(Duration::from_millis(500), Duration::from_secs(60))
     };
-    let mut windows = Windows::new(browser);
+    let mut windows = Windows::new(others, browser);
     let mut next_check = check_after(&windows);
     event_loop.run(move |event, target, flow| {
         if windows.is_empty() {

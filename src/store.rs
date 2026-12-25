@@ -1,6 +1,6 @@
 //! History, bookmarks and the open tabs, in one SQLite file.
 
-use std::{path::Path, rc::Rc};
+use std::{collections::BTreeMap, path::Path, rc::Rc};
 
 use rusqlite::{Connection, OptionalExtension, Result, Row, params, params_from_iter};
 use serde::Serialize;
@@ -24,6 +24,14 @@ const SCHEMA: &str = "
         position INTEGER PRIMARY KEY,
         url TEXT NOT NULL,
         active INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS session_window (
+        number INTEGER PRIMARY KEY,
+        x INTEGER NOT NULL,
+        y INTEGER NOT NULL,
+        width INTEGER NOT NULL,
+        height INTEGER NOT NULL,
+        maximised INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS blocked (
         day INTEGER NOT NULL,
@@ -104,6 +112,24 @@ pub struct SavedTab {
     pub icon: Option<Rc<str>>,
 }
 
+/// Where a window is on the screen, in pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Place {
+    pub x: i32,
+    pub y: i32,
+    /// Without the frame that Windows adds. Of a maximised window: what it goes back to.
+    pub width: u32,
+    pub height: u32,
+    pub maximised: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SavedWindow {
+    /// Unknown if version 0.2.0 or older saved it.
+    pub place: Option<Place>,
+    pub tabs: Vec<SavedTab>,
+}
+
 pub struct Store(Connection);
 
 impl Store {
@@ -124,6 +150,8 @@ impl Store {
             ("session", "pinned INTEGER NOT NULL DEFAULT 0"),
             ("session", "icon TEXT"),
             ("session", "tab_group TEXT NOT NULL DEFAULT ''"),
+            // Its number in `session_window`. An older version leaves this at 0, so its tabs share a window.
+            ("session", "in_window INTEGER NOT NULL DEFAULT 0"),
             ("page", "later REAL"),
             ("page", "icon TEXT"),
             // Of a bookmark: what the user calls it, unlike `title`, and where it stands.
@@ -460,32 +488,59 @@ impl Store {
         )
     }
 
-    pub fn session(&self) -> Result<Vec<SavedTab>> {
+    pub fn session(&self) -> Result<Vec<SavedWindow>> {
         let mut statement = self.0.prepare(
-            "SELECT url, coalesce(title, ''), active, pinned, session.icon, tab_group FROM session LEFT JOIN page USING (url) ORDER BY position",
+            "SELECT url, coalesce(title, ''), active, pinned, session.icon, tab_group, in_window FROM session LEFT JOIN page USING (url) ORDER BY position",
         )?;
-        let tabs = statement.query_map([], |row| {
-            Ok(SavedTab {
+        let mut windows = BTreeMap::<u32, SavedWindow>::new();
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            windows.entry(row.get(6)?).or_default().tabs.push(SavedTab {
                 url: row.get(0)?,
                 title: row.get(1)?,
                 active: row.get(2)?,
                 pinned: row.get(3)?,
                 icon: row.get(4)?,
                 group: row.get(5)?,
-            })
-        })?;
-        tabs.collect()
+            });
+        }
+        let mut statement =
+            self.0.prepare("SELECT number, x, y, width, height, maximised FROM session_window")?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let place = Place {
+                x: row.get(1)?,
+                y: row.get(2)?,
+                width: row.get(3)?,
+                height: row.get(4)?,
+                maximised: row.get(5)?,
+            };
+            // An older version saves its tabs and leaves the places of ours.
+            let number = row.get(0)?;
+            if number == 0 || windows.contains_key(&number) {
+                windows.entry(number).or_default().place = Some(place);
+            }
+        }
+        Ok(windows.into_values().collect())
     }
 
-    /// Replaces the saved tabs.
-    pub fn save_session(&self, tabs: &[SavedTab]) -> Result<()> {
+    /// Replaces the saved windows with their tabs.
+    pub fn save_session(&self, windows: &[SavedWindow]) -> Result<()> {
         let change = self.0.unchecked_transaction()?;
-        change.execute("DELETE FROM session", [])?;
-        for tab in tabs {
-            change.execute(
-                "INSERT INTO session (url, active, pinned, icon, tab_group) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![tab.url, tab.active, tab.pinned, tab.icon, tab.group],
-            )?;
+        change.execute_batch("DELETE FROM session; DELETE FROM session_window")?;
+        for (number, window) in (0u32..).zip(windows) {
+            if let Some(Place { x, y, width, height, maximised }) = window.place {
+                change.execute(
+                    "INSERT INTO session_window VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![number, x, y, width, height, maximised],
+                )?;
+            }
+            for tab in &window.tabs {
+                change.execute(
+                    "INSERT INTO session (url, active, pinned, icon, tab_group, in_window) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![tab.url, tab.active, tab.pinned, tab.icon, tab.group, number],
+                )?;
+            }
         }
         change.commit()
     }
@@ -688,6 +743,7 @@ mod tests {
         )
         .unwrap();
         let expected = SavedTab { url: "https://a.hu/".into(), active: true, ..SavedTab::default() };
+        let expected = SavedWindow { place: None, tabs: vec![expected] };
         assert_eq!(Store::prepare(old).unwrap().session().unwrap(), [expected]);
     }
 
@@ -705,21 +761,22 @@ mod tests {
             icon: active.then(|| "data:,x".into()),
         };
 
-        store.save_session(&[tab("https://z.hu/", "", false)]).unwrap();
+        let place = Place { x: -1900, y: 20, width: 800, height: 600, maximised: true };
+        let window = |place, tabs: &[SavedTab]| SavedWindow { place, tabs: tabs.to_vec() };
+        store.save_session(&[window(None, &[tab("https://z.hu/", "", false)])]).unwrap();
+        let first = [tab("https://b.hu/", "", false), tab("https://a.hu/", "", true)];
+        let second = window(Some(Place::default()), &[tab("https://b.hu/", "", true)]);
+        store.save_session(&[window(Some(place), &first), second.clone()]).unwrap();
+        let titled = [tab("https://b.hu/", "", false), tab("https://a.hu/", "A", true)];
+        assert_eq!(store.session().unwrap(), [window(Some(place), &titled), second]);
+
+        // As version 0.2.0 does it.
         store
-            .save_session(&[
-                tab("https://b.hu/", "", false),
-                tab("https://a.hu/", "", true),
-                tab("https://b.hu/", "", false),
-            ])
+            .0
+            .execute_batch(
+                "DELETE FROM session; INSERT INTO session (url, active) VALUES ('https://c.hu/', 0)",
+            )
             .unwrap();
-        assert_eq!(
-            store.session().unwrap(),
-            [
-                tab("https://b.hu/", "", false),
-                tab("https://a.hu/", "A", true),
-                tab("https://b.hu/", "", false)
-            ]
-        );
+        assert_eq!(store.session().unwrap(), [window(Some(place), &[tab("https://c.hu/", "", false)])]);
     }
 }

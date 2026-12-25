@@ -152,6 +152,10 @@ export const showWindow = (window, how) => execFileSync('powershell', ['-NoProfi
   Add-Type -Name W -Namespace T -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int s);'
   [void][T.W]::ShowWindow([IntPtr]${window}, ${how})`])
 
+export const moveWindow = (window, x, y, width, height) => execFileSync('powershell', ['-NoProfile', '-Command', `
+  Add-Type -Name V -Namespace T -MemberDefinition '[DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int t, bool draw);'
+  [void][T.V]::MoveWindow([IntPtr]${window}, ${x}, ${y}, ${width}, ${height}, $true)`])
+
 export async function serve(answer) {
   const hits = []
   const site = createServer((request, response) => {

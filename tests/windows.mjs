@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { choose, launch, serve, sleep, step, until } from './driver.mjs'
+import { choose, launch, moveWindow, serve, sleep, step, until, windowOf } from './driver.mjs'
 
 const { base, hits, close } = await serve((request, response) => response.end(
   `<title>${request.url.slice(1)}</title><input id="i"><a id="a" target="_blank" href="/linked">x</a>`))
@@ -129,14 +129,51 @@ try {
   await shows('three,two', 'one')
   step('the menu of a tab does the same without a mouse')
 
+  // Of each window: its tabs, the active one, and where it is.
+  const state = async () => (await Promise.all((await strips()).map(strip => strip.run(
+    `[[...document.querySelectorAll('.name')].map(name => name.textContent).join(), document.querySelector('.active .name').textContent, screenX, screenY, innerWidth, innerHeight, document.documentElement.classList.contains('maximised')]`)))).toSorted()
+  const start = async port => {
+    known.clear()
+    browser = await launch(null, { port, profile })
+  }
+  const same = async want => until('the same windows', async () => {
+    const got = await state()
+    if (JSON.stringify(got) === JSON.stringify(want)) return true
+    throw new Error(JSON.stringify(got) + ' instead of ' + JSON.stringify(want))
+  })
+  moveWindow(windowOf(browser.pid), 60, 50, 900, 600)
+  await until('narrower', async () => (await state()).some(window => window[4] < 950))
+  await ui.run(`$('new').click()`)
+  await until('start page', () => ui.run(`!$('start').hidden`))
+  await ui.run(`address.value = '${base}/four'; $('bar').requestSubmit()`)
+  await shows('three,two,four', 'one')
+  // A move is only saved with the next change, or within a minute.
+  for (const strip of await strips()) for (let i = 0; i < 2; i++) await strip.run(`send('toggle_settings')`)
   await sleep(500)
-  await browser.stop(true)
-  known.clear()
-  browser = await launch(null, { port: 9464, profile })
-  await shows('three,two,one')
-  step('the tabs of all windows come back')
+  let before = await state()
+  await browser.stop(true) // as if it crashed
+  await start(9464)
+  await same(before)
+  step('after a crash every window comes back with its tabs, in its place')
 
-  await menu((await strips())[0], 'one', 9)
+  const wide = (await strips())[0]
+  await wide.run(`send('toggle_maximised')`)
+  await until('maximised', async () => (await state()).some(window => window[6]))
+  before = await state()
+  await wide.run(`send('quit')`).catch(() => {})
+  await until('it ends', () => Promise.race([browser.exited.then(() => true), sleep(100)]))
+  await sleep(1000)
+  await start(9465)
+  await same(before)
+  for (const strip of await strips()) if (await strip.run(`document.documentElement.classList.contains('maximised')`)) await strip.run(`send('toggle_maximised')`)
+  await until('its size from before', async () => (await state()).every(window => !window[6]) && (await state()).filter(window => window[4] < 950).length === 1)
+  step('the exit command keeps them all, and a maximised one knows its size')
+
+  const four = await until('four', async () => { for (const strip of await strips()) if ((await names(strip)).includes('four')) return strip })
+  await four.run(`[...document.querySelectorAll('.tab')].find(tab => tab.textContent.includes('four')).querySelector('.close').click()`)
+  await until('closed', async () => (await all()).toSorted().join('|') === 'one|three,two')
+  known.clear()
+  for (const target of (await browser.targets()).filter(t => t.title === 'Moray UI')) { const strip = await browser.connect(target); if ((await names(strip)).includes('three')) known.set(target.id, strip) }
   await shows('three,two', 'one')
   await (await strips())[1].run(`send('close_window')`).catch(() => {})
   await shows('three,two')

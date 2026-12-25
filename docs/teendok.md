@@ -69,3 +69,4 @@ Nyitott: nincs digitális aláírás. Egy megnyitott helyi HTML-fájl képei és
 51. ~~Saját gyorsbillentyűk a beállításokban~~ ✔ (Ctrl + betű vagy F-billentyű; a másolásé, a beillesztésé, a keresésé és a frissítésé foglalt)
 52. ~~Osztott nézet: két lap egymás mellett, húzható elválasztóval~~ ✔ (ablakonként egy pár; újraindítás után nem áll vissza)
 53. ~~Bővítmények .zip vagy .crx fájlból: hozzáadás, kikapcsolás, frissítés, törlés~~ ✔ (saját próbabővítménnyel mérve; valódival, pl. Bitwarden vagy Dark Reader, még nem próbáltam. A panel lapon nyílik, és nem tudja, melyik oldalról jöttél. A „debugger” engedélyűt visszautasítja, mert az a mentett jelszavakhoz is hozzáférne)
+54. ~~Újraindítás után minden ablak a saját lapjaival, helyén és méretében jön vissza; „Kilépés (minden ablak)” a menüben~~ ✔ (egyenként bezárva csak az utolsó ablak jön vissza; az osztott nézet nem áll vissza)

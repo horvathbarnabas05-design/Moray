@@ -12,7 +12,7 @@ use windows::Win32::{
 
 use crate::{
     ANY_WINDOW, Browser, Posted, Result, TabAction, UiCommand, UserEvent, language::tr, settings::Settings,
-    tabs::TabId,
+    store::Place, tabs::TabId,
 };
 
 /// Where the mouse holds a window that is carried by its only tab, from the left.
@@ -32,8 +32,14 @@ pub struct Windows {
 }
 
 impl Windows {
-    pub fn new(first: Browser) -> Self {
-        Self { list: vec![first], carried: None }
+    /// `front` is the one to be used first.
+    pub fn new(mut others: Vec<Browser>, front: Browser) -> Self {
+        if !others.is_empty() {
+            front.window.set_focus(); // the others opened above it
+        }
+        front.common.session.borrow_mut().front = front.number();
+        others.push(front);
+        Self { list: others, carried: None }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -45,7 +51,9 @@ impl Windows {
     }
 
     pub fn rest_tabs(&mut self) -> Result<()> {
-        self.list.iter_mut().try_for_each(Browser::rest_tabs)
+        self.list.iter_mut().try_for_each(Browser::rest_tabs)?;
+        // A window may have been moved, which saves nothing by itself.
+        self.list.iter().try_for_each(Browser::save_session)
     }
 
     pub fn window_event(&mut self, id: WindowId, event: &WindowEvent) -> Result<()> {
@@ -56,6 +64,7 @@ impl Windows {
             WindowEvent::Moved(_) => self.list[at].notify_moved(),
             WindowEvent::Focused(true) => {
                 let browser = self.list.remove(at);
+                browser.common.session.borrow_mut().front = browser.number();
                 self.list.push(browser);
                 Ok(())
             }
@@ -74,6 +83,7 @@ impl Windows {
         let (background, blocking, keys) = match event {
             UserEvent::Ui(UiCommand::CarryTab { id, x, y }) => return self.carry(target, at, id, (x, y)),
             UserEvent::Ui(UiCommand::PutTabDown) => return self.put_down(),
+            UserEvent::Ui(UiCommand::Quit) => return self.quit(at),
             UserEvent::Ui(UiCommand::TabMenu { id }) => {
                 return self.list[at].tab_menu(id, self.list.len() > 1);
             }
@@ -135,20 +145,38 @@ impl Windows {
         self.list.iter().position(|browser| browser.number() == window)
     }
 
-    fn close(&mut self, at: usize) -> Result<()> {
-        let last = self.list.len() == 1 && self.list[at].common.downloads.borrow().is_running();
-        if last
-            && !self.list[at].confirm(&tr!(
+    /// Asks first if that would cut off a download.
+    fn may_quit(&self, at: usize) -> bool {
+        let running = self.list[at].common.downloads.borrow().is_running();
+        !running
+            || self.list[at].confirm(&tr!(
                 "Még fut egy letöltés. Ha kilépsz, félbeszakad.\n\nKilépsz?",
                 "A download is still running. If you quit, it will be cut off.\n\nQuit?"
             ))
-        {
+    }
+
+    /// Unlike closing them one by one, this keeps all windows for the next start.
+    fn quit(&mut self, at: usize) -> Result<()> {
+        if !self.may_quit(at) {
+            return Ok(());
+        }
+        let saved = self.list.iter().try_for_each(Browser::save_session);
+        self.list[at].save_report();
+        self.list.clear();
+        saved
+    }
+
+    fn close(&mut self, at: usize) -> Result<()> {
+        if self.list.len() == 1 && !self.may_quit(at) {
             // It may have been the last tab that was closed.
             let empty = self.list[at].tabs.active().is_none();
             return if empty { self.list[at].open_tab(crate::BLANK) } else { Ok(()) };
         }
         let mut browser = self.list.remove(at);
         browser.save_report();
+        if self.list.is_empty() && browser.tabs.active().is_some() {
+            browser.save_session()?; // it may have been moved
+        }
         if !self.list.is_empty() {
             for (id, view) in browser.views.drain() {
                 browser.common.downloads.borrow_mut().keep(id, view)?;
@@ -175,7 +203,8 @@ impl Windows {
         id: TabId,
         place: PhysicalPosition<i32>,
     ) -> Result<u32> {
-        let mut new = self.list[at].sibling(target, place)?;
+        let place = Place { x: place.x, y: place.y, maximised: false, ..self.list[at].place() };
+        let mut new = self.list[at].sibling(target, Some(place))?;
         let number = new.number();
         if let Some(tab) = self.list[at].give_away(id)? {
             new.take_in(tab)?;
