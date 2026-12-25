@@ -2,6 +2,7 @@
 
 use std::{
     rc::Rc,
+    sync::atomic::{AtomicU32, Ordering},
     time::{Duration, Instant},
 };
 
@@ -83,14 +84,14 @@ pub struct Tabs {
     active: Option<TabId>,
     /// The strip shows only this one and the pinned tabs.
     group: String,
-    next_id: u32,
 }
 
 impl Tabs {
     /// Adds a tab right after the active one and selects it.
     pub fn open(&mut self) -> TabId {
-        let id = TabId(self.next_id);
-        self.next_id += 1;
+        // A tab can move to another window, so the number has to be new in all of them.
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let id = TabId(NEXT.fetch_add(1, Ordering::Relaxed));
         let at = self.active_index().map_or(self.list.len(), |i| i + 1).max(self.pinned());
         self.list.insert(
             at,
@@ -117,8 +118,8 @@ impl Tabs {
     }
 
     /// Closing the active tab selects its right neighbour, else the left one, else one of another group.
-    pub fn close(&mut self, id: TabId) {
-        let Some(index) = self.index(id) else { return };
+    pub fn close(&mut self, id: TabId) -> Option<Tab> {
+        let index = self.index(id)?;
         if self.active == Some(id) {
             let mut shown = self.shown();
             let place = shown.iter().position(|tab| *tab == id).unwrap_or_default();
@@ -126,7 +127,20 @@ impl Tabs {
             let other = self.list.iter().rfind(|tab| tab.id != id).map(|tab| tab.id);
             self.active = shown.get(place).or(shown.last()).copied().or(other);
         }
-        self.list.remove(index);
+        let tab = self.list.remove(index);
+        self.settle();
+        Some(tab)
+    }
+
+    /// Adds a tab of another window at the end and selects it. It joins the group shown here,
+    /// but an empty window takes over the tab's own.
+    pub fn take_in(&mut self, mut tab: Tab) {
+        tab.pinned = false;
+        if !self.list.is_empty() {
+            tab.group.clone_from(&self.group);
+        }
+        self.active = Some(tab.id);
+        self.list.push(tab);
         self.settle();
     }
 
@@ -293,6 +307,24 @@ mod tests {
         let new = tabs.open();
         assert_eq!(tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [a, new, b, c]);
         assert_eq!(active(&tabs), Some(new));
+    }
+
+    #[test]
+    fn a_tab_moves_to_another_window() {
+        let (mut tabs, [a, b, c]) = three();
+        tabs.set_group(a, "Munka");
+        tabs.toggle_pin(b);
+        let (mut new, mut other) = (Tabs::default(), Tabs::default());
+        new.take_in(tabs.close(a).unwrap());
+        assert_eq!((active(&new), new.group()), (Some(a), "Munka"));
+        let here = other.open();
+        assert_ne!(here, a, "numbers are never shared");
+        for (tabs, id) in [(&mut new, a), (&mut tabs, b)] {
+            other.take_in(tabs.close(id).unwrap());
+        }
+        assert_eq!(other.shown(), [here, a, b]);
+        assert_eq!((active(&other), other.get(b).unwrap().pinned), (Some(b), false));
+        assert_eq!((active(&new), active(&tabs)), (None, Some(c)));
     }
 
     #[test]

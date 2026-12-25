@@ -1,0 +1,271 @@
+//! The windows of the program, and what goes on between them: a tab that is dragged out of its strip
+//! gets a window of its own, and joins another one when it is dropped on that strip.
+
+use tao::{
+    dpi::PhysicalPosition, event::WindowEvent, event_loop::EventLoopWindowTarget,
+    platform::windows::WindowExtWindows, window::WindowId,
+};
+use windows::Win32::{
+    Foundation::{HWND, POINT},
+    UI::WindowsAndMessaging::{GetCursorPos, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos},
+};
+
+use crate::{
+    ANY_WINDOW, Browser, Posted, Result, TabAction, UiCommand, UserEvent, settings::Settings, tabs::TabId,
+};
+
+/// Where the mouse holds a window that is carried by its only tab, from the left.
+const GRAB: f64 = 120.0;
+
+/// A window that follows the mouse with its only tab.
+struct Carried {
+    window: u32,
+    /// The window on whose strip the mouse is.
+    over: Option<u32>,
+}
+
+pub struct Windows {
+    /// The one used last comes last.
+    list: Vec<Browser>,
+    carried: Option<Carried>,
+}
+
+impl Windows {
+    pub fn new(first: Browser) -> Self {
+        Self { list: vec![first], carried: None }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.list[0].common.settings
+    }
+
+    pub fn rest_tabs(&mut self) -> Result<()> {
+        self.list.iter_mut().try_for_each(Browser::rest_tabs)
+    }
+
+    pub fn window_event(&mut self, id: WindowId, event: &WindowEvent) -> Result<()> {
+        let Some(at) = self.list.iter().position(|browser| browser.window.id() == id) else { return Ok(()) };
+        match event {
+            WindowEvent::CloseRequested => self.close(at),
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => self.list[at].resized(),
+            WindowEvent::Moved(_) => self.list[at].notify_moved(),
+            WindowEvent::Focused(true) => {
+                let browser = self.list.remove(at);
+                self.list.push(browser);
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub fn handle(
+        &mut self,
+        target: &EventLoopWindowTarget<Posted>,
+        window: u32,
+        event: UserEvent,
+    ) -> Result<()> {
+        let at = if window == ANY_WINDOW { Some(self.list.len() - 1) } else { self.find(window) };
+        let Some(at) = at else { return Ok(()) }; // closed in the meantime
+        let (background, blocking) = match event {
+            UserEvent::Ui(UiCommand::CarryTab { id, x, y }) => return self.carry(target, at, id, (x, y)),
+            UserEvent::Ui(UiCommand::PutTabDown) => return self.put_down(),
+            UserEvent::Ui(UiCommand::TabMenu { id }) => {
+                return self.list[at].tab_menu(id, self.list.len() > 1);
+            }
+            UserEvent::Tab(id, TabAction::NewWindow) => {
+                let corner = self.list[at].window.outer_position()?;
+                let number =
+                    self.tear(target, at, id, PhysicalPosition::new(corner.x + 40, corner.y + 40))?;
+                return self.come_forward(number);
+            }
+            UserEvent::Tab(id, TabAction::OtherWindow) => {
+                let Some(other) = self.list.iter().rfind(|browser| browser.number() != window) else {
+                    return Ok(());
+                };
+                let other = other.number();
+                self.join(window, id, other)?;
+                return self.come_forward(other);
+            }
+            UserEvent::Ui(UiCommand::Background { .. }) => (true, false),
+            UserEvent::Ui(UiCommand::ToggleBlocking) => (false, true),
+            _ => (false, false),
+        };
+        let before = self.settings_of(at);
+        let stays = self.list[at].handle(event)?;
+        let settings = self.settings_of(at);
+        for (_, other) in self.list.iter_mut().enumerate().filter(|(index, _)| *index != at) {
+            if settings != before {
+                other.common.settings = settings;
+                other.apply_theme()?;
+                other.layout()?;
+                other.sync()?;
+            }
+            if background {
+                other.send_background()?;
+            }
+            if blocking {
+                other.set_youtube_scripts()?;
+            }
+        }
+        if stays { Ok(()) } else { self.close(at) }
+    }
+
+    fn settings_of(&self, at: usize) -> Settings {
+        self.list[at].common.settings
+    }
+
+    fn find(&self, window: u32) -> Option<usize> {
+        self.list.iter().position(|browser| browser.number() == window)
+    }
+
+    fn close(&mut self, at: usize) -> Result<()> {
+        let browser = self.list.remove(at);
+        browser.save_report();
+        if self.carried.as_ref().is_some_and(|carried| carried.window == browser.number()) {
+            self.carried = None;
+        }
+        // The tabs of the last window come back at the next start.
+        if self.list.is_empty() { Ok(()) } else { browser.forget_session() }
+    }
+
+    fn come_forward(&self, window: u32) -> Result<()> {
+        let Some(at) = self.find(window) else { return Ok(()) };
+        self.list[at].window.set_focus();
+        self.list[at].focus_page()
+    }
+
+    /// Gives a tab a window of its own and returns the number of that.
+    fn tear(
+        &mut self,
+        target: &EventLoopWindowTarget<Posted>,
+        at: usize,
+        id: TabId,
+        place: PhysicalPosition<i32>,
+    ) -> Result<u32> {
+        let mut new = self.list[at].sibling(target, place)?;
+        let number = new.number();
+        if let Some(tab) = self.list[at].give_away(id)? {
+            new.take_in(tab)?;
+        }
+        self.list.push(new);
+        Ok(number)
+    }
+
+    /// Moves a tab to the end of another window. Its old window goes with its last tab.
+    fn join(&mut self, from: u32, id: TabId, to: u32) -> Result<()> {
+        let (Some(from), Some(to)) = (self.find(from), self.find(to)) else { return Ok(()) };
+        if let Some(tab) = self.list[from].give_away(id)? {
+            self.list[to].take_in(tab)?;
+        }
+        if self.list[from].tabs.active().is_none() { self.close(from) } else { Ok(()) }
+    }
+
+    /// The mouse moved with a tab that has left its strip.
+    fn carry(
+        &mut self,
+        target: &EventLoopWindowTarget<Posted>,
+        at: usize,
+        id: TabId,
+        mouse: (f64, f64),
+    ) -> Result<()> {
+        let source = &self.list[at];
+        let scale = source.window.scale_factor();
+        let mut point = POINT::default();
+        // SAFETY: the pointer is a valid local. Windows keeps the place of the mouse to itself on a
+        // desktop that is not in front; then what our view saw has to do.
+        if unsafe { GetCursorPos(&mut point) }.is_err() {
+            let corner = source.window.inner_position()?;
+            point = POINT { x: corner.x + (mouse.0 * scale) as i32, y: corner.y + (mouse.1 * scale) as i32 };
+        }
+        if self.carried.is_none() {
+            if source.tabs.get(id).is_none() {
+                return Ok(());
+            }
+            let window = if source.tabs.iter().count() > 1 {
+                let place = PhysicalPosition::new(point.x - (GRAB * scale) as i32, point.y);
+                self.tear(target, at, id, place)?
+            } else {
+                source.window.set_maximized(false);
+                source.number()
+            };
+            self.carried = Some(Carried { window, over: None });
+        }
+        let Some(carried) = &self.carried else { return Ok(()) };
+        let (window, before) = (carried.window, carried.over);
+        let Some(browser) = self.find(window).map(|at| &self.list[at]) else { return Ok(()) };
+
+        // By the middle of its strip. The frame that Windows adds is not part of the view.
+        let scale = browser.window.scale_factor();
+        let (outer, inner) = (browser.window.outer_position()?, browser.window.inner_position()?);
+        browser.window.set_outer_position(PhysicalPosition::new(
+            point.x - (GRAB * scale) as i32 - (inner.x - outer.x),
+            point.y - browser.strip_middle() - (inner.y - outer.y),
+        ));
+
+        // ponytail: only knows our own windows; one that another program covers takes the tab too
+        let under = self.list.iter().rev().find(|other| other.number() != window && other.covers(point));
+        let over = under.filter(|other| other.strip_covers(point));
+        let place = over.map_or(HWND_TOP, |other| HWND(other.window.hwnd() as *mut _));
+        // Behind the other window, so that its strip can show where the tab will go.
+        // SAFETY: both windows are ours.
+        unsafe {
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+            SetWindowPos(HWND(browser.window.hwnd() as *mut _), Some(place), 0, 0, 0, 0, flags)?;
+        }
+        if let Some(other) = over {
+            other.mark_place(point)?;
+        }
+        let over = over.map(Browser::number);
+        if let Some(left) = before.filter(|_| before != over).and_then(|left| self.find(left)) {
+            self.list[left].ui.evaluate_script("window.markPlace?.(null)")?;
+        }
+        if let Some(carried) = &mut self.carried {
+            carried.over = over;
+        }
+        Ok(())
+    }
+
+    fn put_down(&mut self) -> Result<()> {
+        let Some(Carried { window, over }) = self.carried.take() else { return Ok(()) };
+        let Some(other) = over else { return self.come_forward(window) };
+        let tab = self.find(window).and_then(|at| Some(self.list[at].tabs.active()?.id));
+        if let Some(id) = tab {
+            self.join(window, id, other)?;
+            if let Some(at) = self.find(other) {
+                let script = format!("window.dropTab?.({})", serde_json::to_string(&id)?);
+                self.list[at].ui.evaluate_script(&script)?;
+            }
+        }
+        self.come_forward(other)
+    }
+}
+
+impl Browser {
+    /// From the top of the window to the middle of the tabs.
+    fn strip_middle(&self) -> i32 {
+        self.scaled(self.bars_height() - 22.0) as i32
+    }
+
+    fn covers(&self, point: POINT) -> bool {
+        let (Ok(corner), size) = (self.window.inner_position(), self.window.inner_size()) else {
+            return false;
+        };
+        !self.minimised
+            && (0..size.width as i32).contains(&(point.x - corner.x))
+            && (0..size.height as i32).contains(&(point.y - corner.y))
+    }
+
+    fn strip_covers(&self, point: POINT) -> bool {
+        let bottom = self.scaled(self.bars_height()) as i32;
+        !self.fullscreen && self.window.inner_position().is_ok_and(|corner| point.y - corner.y < bottom)
+    }
+
+    fn mark_place(&self, point: POINT) -> Result<()> {
+        let x = f64::from(point.x - self.window.inner_position()?.x) / self.window.scale_factor();
+        Ok(self.ui.evaluate_script(&format!("window.markPlace?.({x})"))?)
+    }
+}

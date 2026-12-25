@@ -55,5 +55,6 @@ Safari-szerű kinézet és működés (a motor marad WebView2):
 39. ~~Stílus a logó színeiben: fekete, ezüst, lila; a privát ablak jégkék~~ ✔
 40. ~~Választható lapelrendezés: Külön és Tömör (a Safari Separate és Compact nézete nyomán)~~ ✔ (a Tömör nézetben nincs csillag, a Ctrl+D működik)
 41. ~~A menük áttűnés nélkül nyílnak (azzal sötét témában üres fehér dobozok maradtak), és saját szálon futnak; Tömör nézetben a keret az egész lapot fogja körül~~ ✔
+42. ~~Lapok kihúzása külön ablakba és visszahúzása (egérrel vagy a lap menüjéből), újratöltés nélkül~~ ✔ (újraindítás után minden lap egy ablakba kerül)
 
 Nyitott: nincs digitális aláírás. Egy megnyitott helyi HTML-fájl képei és keretei hálózati megosztásra mutathatnak, ezt nem vizsgáltuk.

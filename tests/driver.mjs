@@ -175,6 +175,7 @@ export async function connect(target) {
   const call = (method, params = {}) => new Promise((done, fail) => {
     waiting.set(++next, m => m.error ? fail(new Error(m.error.message)) : done(m.result))
     socket.send(JSON.stringify({ id: next, method, params }))
+    setTimeout(() => fail(new Error(`no answer from ${target.title}: ${method} ${JSON.stringify(params).slice(0, 200)}`)), 20000).unref()
   })
   const run = async expression => {
     const { result, exceptionDetails } = await call('Runtime.evaluate',

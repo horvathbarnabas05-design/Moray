@@ -47,7 +47,7 @@ pub struct Favourite {
     pub icon: Option<String>,
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SavedTab {
     pub url: String,
     /// Comes from the history; not saved again.
@@ -143,8 +143,8 @@ impl Store {
     }
 
     /// Adds (address, title) pairs and returns how many were not bookmarks before.
-    pub fn add_bookmarks(&mut self, pages: &[(String, String)]) -> Result<usize> {
-        let change = self.0.transaction()?;
+    pub fn add_bookmarks(&self, pages: &[(String, String)]) -> Result<usize> {
+        let change = self.0.unchecked_transaction()?;
         let mut added = 0;
         for (url, title) in pages {
             added += change.execute(
@@ -254,8 +254,8 @@ impl Store {
     }
 
     /// Replaces the saved tabs.
-    pub fn save_session(&mut self, tabs: &[SavedTab]) -> Result<()> {
-        let change = self.0.transaction()?;
+    pub fn save_session(&self, tabs: &[SavedTab]) -> Result<()> {
+        let change = self.0.unchecked_transaction()?;
         change.execute("DELETE FROM session", [])?;
         for tab in tabs {
             change.execute(
@@ -366,7 +366,7 @@ mod tests {
 
     #[test]
     fn imported_bookmarks_are_added_once_and_do_not_bury_the_history() {
-        let mut store = Store::in_memory().unwrap();
+        let store = Store::in_memory().unwrap();
         store.visit("https://seen.hu/").unwrap();
         store.visit("https://both.hu/").unwrap();
         let pages =
@@ -391,7 +391,7 @@ mod tests {
 
     #[test]
     fn session_keeps_order_titles_and_the_active_tab() {
-        let mut store = Store::in_memory().unwrap();
+        let store = Store::in_memory().unwrap();
         store.visit("https://a.hu/").unwrap();
         store.set_title("https://a.hu/", "A").unwrap();
         let tab = |url: &str, title: &str, active| SavedTab {

@@ -9,6 +9,7 @@
 mod address;
 mod apps;
 mod block;
+mod carry;
 mod chrome;
 mod cookies;
 mod default_browser;
@@ -26,12 +27,16 @@ mod update;
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     error::Error,
     fs::File,
     os::windows::ffi::OsStringExt,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -39,6 +44,7 @@ use adblock::Engine;
 use apps::Apps;
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use block::Blocker;
+use carry::Windows;
 use hide::Hidden;
 use passwords::Login;
 use report::{Report, Summary};
@@ -50,8 +56,8 @@ use store::{Favourite, Page, SavedTab, Store};
 use tabs::{Rest, Step, Tab, TabId, Tabs};
 use tao::{
     dpi::LogicalSize,
-    event::{Event, StartCause, WindowEvent},
-    event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy},
+    event::{Event, StartCause},
+    event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget},
     platform::windows::{IconExtWindows, WindowExtWindows},
     window::{Fullscreen, Icon, ResizeDirection, Window, WindowBuilder},
 };
@@ -138,6 +144,7 @@ const MAX_BACKGROUND: usize = 8 * 1024 * 1024;
 const ENGINE_SWITCHES: &str = "--disable-features=msWebOOUI,msPdfOOUI";
 /// Command line switch of a private window.
 const PRIVATE: &str = "--private";
+const PRIVATE_TITLE: &str = "Moray – privát";
 /// Command line switches that add Moray to Windows' list of browsers and remove it.
 const REGISTER: &str = "--register";
 const UNREGISTER: &str = "--unregister";
@@ -151,7 +158,29 @@ const MAX_PICTURE: &str = "16384";
 
 type Downloads = Rc<RefCell<Vec<(TabId, ICoreWebView2DownloadOperation)>>>;
 
+/// On its way to another window; a released tab has no page.
+type MovingTab = (Tab, Option<(WebView, Sender)>);
+
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+/// An event, and the number of the window it is for. A page takes its number along to another window,
+/// so nothing it said on the way gets lost.
+type Posted = (Arc<AtomicU32>, UserEvent);
+
+/// Stands for the window used last.
+const ANY_WINDOW: u32 = 0;
+
+#[derive(Clone)]
+struct Sender {
+    proxy: EventLoopProxy<Posted>,
+    window: Arc<AtomicU32>,
+}
+
+impl Sender {
+    fn to(&self, window: u32) -> Self {
+        Self { proxy: self.proxy.clone(), window: Arc::new(window.into()) }
+    }
+}
 
 // No `Debug`: `LoginRead` carries a password.
 enum UserEvent {
@@ -208,6 +237,8 @@ enum TabAction {
     CloseOthers { only_right: bool },
     NewGroup,
     MoveTo(String),
+    NewWindow,
+    OtherWindow,
 }
 
 /// The text, how it looks, and what happens when it is chosen.
@@ -236,6 +267,13 @@ enum UiCommand {
         id: TabId,
         index: usize,
     },
+    /// The tab is dragged outside of the strip; the mouse is at `x` and `y` of our view.
+    CarryTab {
+        id: TabId,
+        x: f64,
+        y: f64,
+    },
+    PutTabDown,
     ToggleMute {
         id: TabId,
     },
@@ -466,24 +504,14 @@ struct UiTab<'a> {
     muted: bool,
 }
 
-struct Browser {
-    // Fields drop in order: the webviews must go before their parent window.
-    views: HashMap<TabId, WebView>,
-    ui: WebView,
-    window: Window,
-    environment: ICoreWebView2Environment,
-    proxy: EventLoopProxy<UserEvent>,
-    tabs: Tabs,
-    shown: Option<TabId>,
-    fullscreen: bool,
-    /// Then no tab is shown, so the active one can sleep too.
-    minimised: bool,
-    maximised: bool,
+/// What all windows of the program share. Settings are copies, which `carry.rs` keeps the same.
+#[derive(Clone)]
+struct Common {
     /// Leaves no trace: the engine keeps nothing on disk, and we store nothing
     /// unless the user asks for it, such as a bookmark or a password.
     private: bool,
     app: bool,
-    apps: Apps,
+    apps: Rc<RefCell<Apps>>,
     settings: Settings,
     settings_file: PathBuf,
     background_file: PathBuf,
@@ -492,22 +520,47 @@ struct Browser {
     youtube_scripts: Rc<RefCell<HashMap<TabId, String>>>,
     blocker: Rc<Blocker>,
     report: Rc<RefCell<Report>>,
-    hidden: Hidden,
-    /// The tab where `picker.js` waits for a click.
-    picking: Option<TabId>,
+    hidden: Rc<RefCell<Hidden>>,
     update: Option<String>,
     password_file: PathBuf,
+    sites: Rc<RefCell<Sites>>,
+    store: Rc<Store>,
+    /// Held by the first process only: that one restores and saves the open tabs.
+    session_lock: Rc<Option<File>>,
+    session: Rc<RefCell<Session>>,
+    /// Addresses of closed tabs, the latest last. Forgotten on exit.
+    closed: Rc<RefCell<Vec<String>>>,
+}
+
+// ponytail: one list, so after a restart all tabs are in one window; keep the windows apart if that is missed
+#[derive(Default)]
+struct Session {
+    windows: BTreeMap<u32, Vec<SavedTab>>,
+    saved: Vec<SavedTab>,
+}
+
+struct Browser {
+    // Fields drop in order: the webviews must go before their parent window.
+    views: HashMap<TabId, WebView>,
+    ui: WebView,
+    window: Window,
+    environment: ICoreWebView2Environment,
+    proxy: Sender,
+    /// Of each page in `views`.
+    senders: HashMap<TabId, Sender>,
+    common: Common,
+    tabs: Tabs,
+    shown: Option<TabId>,
+    fullscreen: bool,
+    /// Then no tab is shown, so the active one can sleep too.
+    minimised: bool,
+    maximised: bool,
+    /// The tab where `picker.js` waits for a click.
+    picking: Option<TabId>,
     /// The login the bar asks about, and whether the user is known there.
     offer: Option<(Login, bool)>,
-    sites: Sites,
     extra_bar: Option<ExtraBar>,
     notice: String,
-    store: Store,
-    /// Held by the first window only: that one restores and saves the open tabs.
-    session_lock: Option<File>,
-    saved_session: Vec<SavedTab>,
-    /// Addresses of closed tabs, the latest last. Forgotten on exit.
-    closed: Vec<String>,
     /// Lines shown under the address bar.
     rows: usize,
     /// The active tab is empty, so our own view covers it with the start page.
@@ -518,13 +571,18 @@ struct Browser {
 
 impl Browser {
     /// `app` is the address of the only site that the window is for.
-    fn new(event_loop: &EventLoop<UserEvent>, private: bool, app: Option<&str>) -> Result<Self> {
+    fn new(
+        target: &EventLoopWindowTarget<Posted>,
+        proxy: EventLoopProxy<Posted>,
+        private: bool,
+        app: Option<&str>,
+    ) -> Result<Self> {
         let data = data_dir()?;
         let apps = Apps::load(&data);
         let host = app.and_then(block::host).unwrap_or_default();
         let title = match app {
             Some(url) => apps.name(url).unwrap_or(&host),
-            None if private => "Moray – privát",
+            None if private => PRIVATE_TITLE,
             None => "Moray",
         };
         if app.is_some() {
@@ -532,15 +590,9 @@ impl Browser {
             unsafe { SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(apps::id(&host)))? };
         }
         let icon = app.and_then(|url| Icon::from_path(apps.icon(url)?, None).ok());
-        let window = WindowBuilder::new()
-            .with_title(title)
-            // The first icon that build.rs puts into the program.
-            .with_window_icon(icon.or(Icon::from_resource(1, None).ok()))
-            .with_inner_size(LogicalSize::new(1280.0, 860.0))
-            .with_min_inner_size(LogicalSize::new(480.0, 320.0))
-            .with_decorations(false) // the tab strip is the title bar
-            .build(event_loop)?;
-        let proxy = event_loop.create_proxy();
+        let window = window_builder(title, icon).build(target)?;
+        let proxy = Sender { proxy, window: Arc::new(next_window().into()) };
+        let anywhere = proxy.to(ANY_WINDOW);
 
         let password_file = data.join("passwords.bin");
         std::fs::create_dir_all(&data)?;
@@ -548,10 +600,10 @@ impl Browser {
         let lock = || File::create(data.join("session.lock")).ok().filter(|file| file.try_lock().is_ok());
         let session_lock = if private || app.is_some() { None } else { lock() };
         let blocker = Rc::new(Blocker::new(data.join("allowed-sites.txt"), !private));
-        let filters = proxy.clone();
+        let filters = anywhere.clone();
         block::keep_updated(data.join("filters"), move |engine| post(&filters, UserEvent::Filters(engine)));
         if !private && app.is_none() {
-            let news = proxy.clone();
+            let news = anywhere;
             update::watch(data.join("release.json"), move |version| post(&news, UserEvent::Update(version)));
         }
         let hidden = Hidden::load(&data.join("hidden.json"), !private);
@@ -563,13 +615,53 @@ impl Browser {
         if let Err(error) = cookies::set(&data, settings.block_cookies, &blocker.allowed()) {
             eprintln!("cookies of other sites: {error}");
         }
+        let common = Common {
+            private,
+            app: app.is_some(),
+            apps: Rc::new(RefCell::new(apps)),
+            settings,
+            settings_file,
+            background_file,
+            downloads: Downloads::default(),
+            youtube_scripts: Rc::default(),
+            blocker,
+            report: Rc::default(),
+            hidden: Rc::new(RefCell::new(hidden)),
+            update: None,
+            password_file,
+            sites: Rc::new(RefCell::new(sites)),
+            store: Rc::new(store),
+            session_lock: Rc::new(session_lock),
+            session: Rc::default(),
+            closed: Rc::default(),
+        };
         let mut context = WebContext::new(Some(data));
+        let builder =
+            WebViewBuilder::new_with_web_context(&mut context).with_additional_browser_args(ENGINE_SWITCHES);
+        Self::fill(window, builder, proxy, common)
+    }
+
+    /// Another window of the same program, with no tab yet. It does not take the keyboard.
+    fn sibling(
+        &self,
+        target: &EventLoopWindowTarget<Posted>,
+        at: tao::dpi::PhysicalPosition<i32>,
+    ) -> Result<Self> {
+        let title = if self.common.private { PRIVATE_TITLE } else { "Moray" };
+        let mut window = window_builder(title, None).with_position(at).with_focused(false);
+        if !self.maximised {
+            window = window.with_inner_size(self.window.inner_size());
+        }
+        let builder = WebViewBuilder::new().with_environment(self.environment.clone());
+        Self::fill(window.build(target)?, builder, self.proxy.to(next_window()), self.common.clone())
+    }
+
+    fn fill(window: Window, builder: WebViewBuilder, proxy: Sender, common: Common) -> Result<Self> {
         let ipc = proxy.clone();
         let loaded = Cell::new(false);
-        let ui = WebViewBuilder::new_with_web_context(&mut context)
-            .with_additional_browser_args(ENGINE_SWITCHES)
+        let ui = builder
             // Keeps the private session alive even while every tab is released.
-            .with_incognito(private)
+            .with_incognito(common.private)
             .with_html(include_str!("../ui/index.html"))
             .with_ipc_handler(move |request| match serde_json::from_str(request.body()) {
                 Ok(command) => post(&ipc, UserEvent::Ui(command)),
@@ -579,6 +671,7 @@ impl Browser {
             // not even something dropped on it.
             .with_navigation_handler(move |_| !loaded.replace(true))
             .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+            .with_focused(false) // the page or the address gets the keyboard
             .with_browser_accelerator_keys(false)
             .with_default_context_menus(cfg!(debug_assertions))
             .with_bounds(Rect {
@@ -594,33 +687,17 @@ impl Browser {
             ui,
             window,
             proxy,
+            senders: HashMap::new(),
+            common,
             tabs: Tabs::default(),
             shown: None,
             fullscreen: false,
             minimised: false,
             maximised: false,
-            private,
-            app: app.is_some(),
-            apps,
-            settings,
-            settings_file,
-            background_file,
-            downloads: Downloads::default(),
-            youtube_scripts: Rc::default(),
-            blocker,
-            report: Rc::default(),
-            hidden,
             picking: None,
-            update: None,
-            password_file,
             offer: None,
-            sites,
             extra_bar: None,
             notice: String::new(),
-            store,
-            session_lock,
-            saved_session: Vec::new(),
-            closed: Vec::new(),
             rows: 0,
             start: false,
             overview: false,
@@ -631,7 +708,7 @@ impl Browser {
 
     /// Colours the tab strip and, through the shared profile, every page.
     fn apply_theme(&self) -> Result<()> {
-        let (window, pages) = match self.settings.theme {
+        let (window, pages) = match self.common.settings.theme {
             Theme::Auto => (None, wry::Theme::Auto),
             Theme::Light => (Some(tao::window::Theme::Light), wry::Theme::Light),
             Theme::Dark => (Some(tao::window::Theme::Dark), wry::Theme::Dark),
@@ -639,7 +716,7 @@ impl Browser {
         self.window.set_theme(window);
         // `--face` of `ui/index.html`: what shows below the strip until a list that opens there is drawn.
         let face = match self.window.theme() {
-            _ if self.private => (0x0c, 0x1f, 0x2b, 255),
+            _ if self.common.private => (0x0c, 0x1f, 0x2b, 255),
             tao::window::Theme::Light => (0xee, 0xed, 0xf2, 255),
             _ => (0x0c, 0x0b, 0x11, 255),
         };
@@ -656,11 +733,13 @@ impl Browser {
 
     /// Brings back the tabs of the last run. They load when first shown.
     fn restore_tabs(&mut self) -> Result<()> {
-        if self.session_lock.is_none() {
+        if self.common.session_lock.is_none() {
             return Ok(());
         }
         let mut active = None;
-        for saved in self.store.session()? {
+        let mut session = self.common.store.session()?;
+        session.sort_by_key(|tab| !tab.pinned); // those of a second window come later
+        for saved in session {
             let id = self.tabs.open();
             if let Some(tab) = self.tabs.get_mut(id) {
                 (tab.url, tab.title, tab.rest) = (saved.url, saved.title, Rest::Released);
@@ -674,10 +753,10 @@ impl Browser {
         Ok(())
     }
 
-    fn save_session(&mut self) -> Result<()> {
+    fn save_session(&self) -> Result<()> {
         let active = self.tabs.active().map(|tab| tab.id);
         let open = self.tabs.iter().filter(|tab| tab.url != BLANK);
-        let session: Vec<_> = open
+        let tabs: Vec<_> = open
             .map(|tab| SavedTab {
                 url: tab.url.clone(),
                 title: String::new(),
@@ -687,11 +766,61 @@ impl Browser {
                 icon: tab.icon.clone(),
             })
             .collect();
-        if self.session_lock.is_some() && session != self.saved_session {
-            self.store.save_session(&session)?;
-            self.saved_session = session;
+        self.common.session.borrow_mut().windows.insert(self.number(), tabs);
+        self.write_session()
+    }
+
+    fn write_session(&self) -> Result<()> {
+        let mut session = self.common.session.borrow_mut();
+        let tabs: Vec<_> = session.windows.values().flatten().cloned().collect();
+        if self.common.session_lock.is_some() && tabs != session.saved {
+            self.common.store.save_session(&tabs)?;
+            session.saved = tabs;
         }
         Ok(())
+    }
+
+    /// A window that is closed while others stay takes its tabs along, as if they were closed one by one.
+    fn forget_session(&self) -> Result<()> {
+        let tabs = self.tabs.iter().filter(|tab| tab.url != BLANK).map(|tab| tab.url.clone());
+        self.common.closed.borrow_mut().extend(tabs);
+        self.common.session.borrow_mut().windows.remove(&self.number());
+        self.write_session()
+    }
+
+    fn number(&self) -> u32 {
+        self.proxy.window.load(Ordering::Relaxed)
+    }
+
+    /// Takes a tab out with its page, which goes on as if nothing had happened.
+    fn give_away(&mut self, id: TabId) -> Result<Option<MovingTab>> {
+        if self.picking == Some(id) {
+            self.stop_picking()?;
+        }
+        let page = self.views.remove(&id).zip(self.senders.remove(&id));
+        let tab = self.tabs.close(id);
+        if self.shown == Some(id) {
+            self.shown = None;
+        }
+        self.sync()?;
+        Ok(tab.map(|tab| (tab, page)))
+    }
+
+    fn take_in(&mut self, (mut tab, page): MovingTab) -> Result<()> {
+        let id = tab.id;
+        tab.hidden_since = Some(Instant::now()); // until it is shown below
+        if let Some((view, sender)) = page {
+            view.reparent(self.window.hwnd())?;
+            sender.window.store(self.number(), Ordering::Relaxed);
+            self.views.insert(id, view);
+            self.senders.insert(id, sender);
+        }
+        self.tabs.take_in(tab);
+        self.send_icon(self.tabs.get(id).expect("just added"))?;
+        self.set_overview(false)?;
+        self.layout()?;
+        self.sync()?;
+        self.notify_moved()
     }
 
     fn open_tab(&mut self, url: &str) -> Result<()> {
@@ -712,12 +841,13 @@ impl Browser {
         if url == BLANK { self.focus_address() } else { self.focus_page() }
     }
 
-    fn build_view(&self, id: TabId, url: &str) -> Result<WebView> {
-        let (title, load) = (self.proxy.clone(), self.proxy.clone());
+    fn build_view(&mut self, id: TabId, url: &str) -> Result<WebView> {
+        let sender = self.proxy.to(self.number());
+        let (title, load) = (sender.clone(), sender.clone());
         let main_url = Rc::new(RefCell::new(String::new()));
         let navigating = main_url.clone();
         // Nothing is offered in a private window.
-        let offer_script = if self.private {
+        let offer_script = if self.common.private {
             String::new()
         } else {
             include_str!("../ui/offer.js").replace("LOGIN", include_str!("../ui/login.js").trim_end())
@@ -731,7 +861,7 @@ impl Browser {
                 allowed
             })
             .with_environment(self.environment.clone())
-            .with_incognito(self.private)
+            .with_incognito(self.common.private)
             .with_initialization_script(include_str!("../ui/typed.js"))
             .with_initialization_script(include_str!("../ui/names.js"))
             .with_initialization_script(offer_script)
@@ -744,32 +874,36 @@ impl Browser {
                 post(&load, UserEvent::Loading(id, matches!(event, PageLoadEvent::Started)));
             })
             .build_as_child(&self.window)?;
-        attach_shortcuts(&view, &self.proxy)?;
-        attach_page_events(&view, id, &self.proxy)?;
-        attach_page_names(&view, id, &self.proxy)?;
-        attach_zoom(&view, id, &self.proxy)?;
-        attach_icon_and_sound(&view, id, &self.proxy)?;
+        attach_shortcuts(&view, &sender)?;
+        attach_page_events(&view, id, &sender)?;
+        attach_page_names(&view, id, &sender)?;
+        attach_zoom(&view, id, &sender)?;
+        attach_icon_and_sound(&view, id, &sender)?;
         if self.tabs.get(id).is_some_and(|tab| tab.muted) {
             set_muted(&view, true)?;
         }
-        attach_new_windows(&view, &self.proxy)?;
-        attach_downloads(&view, id, self.downloads.clone())?;
-        attach_blocker(&view, id, self.blocker.clone(), self.report.clone(), main_url)?;
-        self.youtube_scripts.borrow_mut().remove(&id); // of an earlier view of this tab
+        attach_new_windows(&view, &sender)?;
+        attach_downloads(&view, id, self.common.downloads.clone())?;
+        attach_blocker(&view, id, self.common.blocker.clone(), self.common.report.clone(), main_url)?;
+        self.common.youtube_scripts.borrow_mut().remove(&id); // of an earlier view of this tab
         self.set_youtube_script(id, &view)?;
         self.apply_zoom(&view, url)?;
         view.load_url(url)?; // last, so the blocker sees the very first request
+        self.senders.insert(id, sender);
         Ok(view)
     }
 
     /// Returns `false` once the last tab is gone and the browser should exit.
     fn handle(&mut self, event: UserEvent) -> Result<bool> {
         match event {
+            // `carry.rs` keeps these to itself: they need all windows.
+            UserEvent::Ui(UiCommand::CarryTab { .. } | UiCommand::PutTabDown | UiCommand::TabMenu { .. }) => {
+            }
             // These need the tabs or the address bar.
             UserEvent::Shortcut(
                 Shortcut::NewTab | Shortcut::ReopenTab | Shortcut::Overview | Shortcut::FocusAddress,
-            ) if self.app => return Ok(true),
-            UserEvent::OpenTab(url) if self.app => {
+            ) if self.common.app => return Ok(true),
+            UserEvent::OpenTab(url) if self.common.app => {
                 if store::is_web(&url) {
                     std::process::Command::new(std::env::current_exe()?).arg(url).spawn()?;
                 }
@@ -778,14 +912,14 @@ impl Browser {
             UserEvent::OpenLink(link) => {
                 self.window.set_minimized(false);
                 self.window.set_focus();
-                if let Some(url) = address::resolve(&link, self.settings.search) {
+                if let Some(url) = address::resolve(&link, self.common.settings.search) {
                     self.open_tab(&url)?;
                 }
             }
             UserEvent::Title(id, title) => {
                 if let Some(tab) = self.tabs.get_mut(id) {
-                    if !self.private {
-                        log(self.store.set_title(&tab.url, &title));
+                    if !self.common.private {
+                        log(self.common.store.set_title(&tab.url, &title));
                     }
                     tab.title = title;
                 }
@@ -813,7 +947,7 @@ impl Browser {
             UserEvent::LoginRead(url, found) => {
                 self.notice = self.save_login(url, &found).unwrap_or_else(|error| format!("Hiba: {error}"));
             }
-            UserEvent::Filters(engine) => self.blocker.set_engine(engine),
+            UserEvent::Filters(engine) => self.common.blocker.set_engine(engine),
             UserEvent::Typed(_, typed) if typed == WATCHING => {}
             UserEvent::Typed(id, typed) => self.suspend(id, typed != "false")?,
             UserEvent::Asleep(id, asleep) => {
@@ -862,7 +996,7 @@ impl Browser {
                     take_whole_page(view, move |picture| post(&proxy, UserEvent::WholePage(title, picture)))?;
                 }
             }
-            UserEvent::Update(version) => self.update = Some(version),
+            UserEvent::Update(version) => self.common.update = Some(version),
             UserEvent::Ui(UiCommand::ShowUpdate) => self.open_tab(update::PAGE)?,
             UserEvent::Ui(UiCommand::ToggleMemory) => {
                 self.toggle_bar(ExtraBar::Memory)?;
@@ -883,7 +1017,7 @@ impl Browser {
             UserEvent::Ui(UiCommand::RestoreHidden { all }) => {
                 if let Some(view) = self.active_view() {
                     let page = view.url()?;
-                    self.hidden.restore(&page, all)?;
+                    self.common.hidden.borrow_mut().restore(&page, all)?;
                     self.apply_hidden(&page)?;
                 }
             }
@@ -906,14 +1040,14 @@ impl Browser {
             UserEvent::Zoomed(id, page, zoom) => {
                 if let (Some(tab), Some(view)) = (self.tabs.get(id), self.views.get(&id))
                     && tab.url == page
-                    && !same_zoom(self.sites.zoom(&page), zoom)
+                    && !same_zoom(self.common.sites.borrow().zoom(&page), zoom)
                 {
                     // On a new page the engine goes back to the last size that we changed, and
                     // reports it like a choice of the user. Nobody zooms that soon.
                     if tab.arrived.is_some_and(|at| at.elapsed() < Duration::from_millis(100)) {
                         self.apply_zoom(view, &page)?;
                     } else if same_zoom(zoom_of(view)?, zoom) {
-                        self.sites.set_zoom(&page, zoom)?;
+                        self.common.sites.borrow_mut().set_zoom(&page, zoom)?;
                         for (other, view) in &self.views {
                             if *other != id {
                                 self.apply_zoom(view, &view.url()?)?;
@@ -926,7 +1060,7 @@ impl Browser {
                 self.picking = None;
                 if let Some(view) = self.views.get(&id) {
                     let page = view.url()?;
-                    self.hidden.add(&page, serde_json::from_str(&text)?)?;
+                    self.common.hidden.borrow_mut().add(&page, serde_json::from_str(&text)?)?;
                     self.apply_hidden(&page)?;
                 }
             }
@@ -942,15 +1076,13 @@ impl Browser {
                 if let (Some(view), Ok((classes, ids))) =
                     (self.views.get(&id), serde_json::from_str::<(Vec<String>, Vec<String>)>(&names))
                 {
-                    add_css(view, &self.blocker.names_css(&view.url()?, &classes, &ids))?;
+                    add_css(view, &self.common.blocker.names_css(&view.url()?, &classes, &ids))?;
                 }
             }
             UserEvent::Ui(UiCommand::ToggleBlocking) => {
                 if let Some(view) = self.active_view() {
-                    self.blocker.toggle(&view.url()?)?;
-                    for (id, view) in &self.views {
-                        self.set_youtube_script(*id, view)?;
-                    }
+                    self.common.blocker.toggle(&view.url()?)?;
+                    self.set_youtube_scripts()?;
                     view.reload()?;
                 }
             }
@@ -965,8 +1097,8 @@ impl Browser {
             UserEvent::Icon(id, icon) => {
                 if let Some(tab) = self.tabs.get_mut(id) {
                     tab.icon = icon.map(Rc::from);
-                    if let (Some(icon), false) = (&tab.icon, self.private) {
-                        log(self.store.set_icon(&tab.url, icon));
+                    if let (Some(icon), false) = (&tab.icon, self.common.private) {
+                        log(self.common.store.set_icon(&tab.url, icon));
                     }
                     self.send_icon(self.tabs.get(id).expect("found above"))?;
                 }
@@ -978,7 +1110,6 @@ impl Browser {
             }
             UserEvent::Ui(UiCommand::MoveTab { id, index }) => self.tabs.move_to(id, index),
             UserEvent::Ui(UiCommand::ToggleMute { id }) => self.toggle_mute(id)?,
-            UserEvent::Ui(UiCommand::TabMenu { id }) => self.tab_menu(id)?,
             UserEvent::Tab(id, action) => self.act_on_tab(id, action)?,
             UserEvent::MenuClosed => self.ui.focus()?,
             UserEvent::SourceChanged(id, new_page) => {
@@ -991,8 +1122,8 @@ impl Browser {
                     if new_page {
                         tab.arrived = Some(Instant::now());
                     }
-                    if !self.private {
-                        log(self.store.visit(&tab.url));
+                    if !self.common.private {
+                        log(self.common.store.visit(&tab.url));
                     }
                     self.apply_zoom(view, &view.url()?)?;
                 }
@@ -1001,9 +1132,9 @@ impl Browser {
                 if let Some(tab) = self.tabs.active()
                     && tab.url != BLANK
                 {
-                    self.store.toggle_bookmark(&tab.url, &tab.title)?;
+                    self.common.store.toggle_bookmark(&tab.url, &tab.title)?;
                     if let Some(icon) = &tab.icon {
-                        self.store.set_icon(&tab.url, icon)?;
+                        self.common.store.set_icon(&tab.url, icon)?;
                     }
                 }
             }
@@ -1045,9 +1176,9 @@ impl Browser {
                 return Ok(true);
             }
             UserEvent::Ui(UiCommand::SaveLater { id }) => self.save_later(id)?,
-            UserEvent::Ui(UiCommand::RemoveLater { url }) => self.store.remove_later(&url)?,
+            UserEvent::Ui(UiCommand::RemoveLater { url }) => self.common.store.remove_later(&url)?,
             UserEvent::Ui(UiCommand::Forget { url, text }) => {
-                self.store.forget(&url)?;
+                self.common.store.forget(&url)?;
                 self.suggest(&text)?;
             }
             UserEvent::Ui(UiCommand::ImportBookmarks) => {
@@ -1067,10 +1198,10 @@ impl Browser {
             UserEvent::Ui(UiCommand::ToggleSettings) => self.toggle_bar(ExtraBar::Settings)?,
             // Other open windows take the change over when they next start.
             UserEvent::Ui(UiCommand::Settings(settings)) => {
-                self.change_settings(Settings { start: self.settings.start, ..settings })?;
+                self.change_settings(Settings { start: self.common.settings.start, ..settings })?;
             }
             UserEvent::Ui(UiCommand::StartParts(start)) => {
-                self.change_settings(Settings { start, ..self.settings })?;
+                self.change_settings(Settings { start, ..self.common.settings })?;
             }
             UserEvent::Ui(UiCommand::Background { picture }) => {
                 if let Err(error) = self.set_background(picture) {
@@ -1081,16 +1212,17 @@ impl Browser {
             UserEvent::Ui(UiCommand::ClearHistory) => {
                 let question = "Törlöd az összes előzményt?\n\nA könyvjelzők, az olvasólista és a bejelentkezéseid megmaradnak.";
                 if self.confirm(question) {
-                    self.report.borrow_mut().take_unsaved();
-                    self.store.clear_history()?;
-                    self.closed.clear();
+                    self.common.report.borrow_mut().take_unsaved();
+                    self.common.store.clear_history()?;
+                    self.common.closed.borrow_mut().clear();
                 }
             }
             UserEvent::Ui(UiCommand::NewTab) | UserEvent::Shortcut(Shortcut::NewTab) => {
                 self.open_tab(BLANK)?;
             }
             UserEvent::Ui(UiCommand::ReopenTab) | UserEvent::Shortcut(Shortcut::ReopenTab) => {
-                if let Some(url) = self.closed.pop() {
+                let last = self.common.closed.borrow_mut().pop();
+                if let Some(url) = last {
                     self.open_tab(&url)?;
                 }
             }
@@ -1122,7 +1254,7 @@ impl Browser {
             UserEvent::Ui(UiCommand::Go { text }) => {
                 self.set_overview(false)?;
                 if let (Some(url), Some(view)) =
-                    (address::resolve(&text, self.settings.search), self.active_view())
+                    (address::resolve(&text, self.common.settings.search), self.active_view())
                 {
                     view.load_url(&url)?;
                     view.focus()?;
@@ -1149,9 +1281,9 @@ impl Browser {
     }
 
     fn change_settings(&mut self, settings: Settings) -> Result<()> {
-        self.settings = settings;
+        self.common.settings = settings;
         self.apply_theme()?;
-        if let Err(error) = settings.save(&self.settings_file) {
+        if let Err(error) = settings.save(&self.common.settings_file) {
             self.inform(&format!(
                 "A beállításokat nem tudtam elmenteni, csak kilépésig érvényesek.\n\n{error}"
             ));
@@ -1160,17 +1292,17 @@ impl Browser {
     }
 
     fn set_background(&self, picture: Option<String>) -> Result<()> {
-        let Some(picture) = picture else { return Ok(std::fs::remove_file(&self.background_file)?) };
+        let Some(picture) = picture else { return Ok(std::fs::remove_file(&self.common.background_file)?) };
         let bytes = BASE64_STANDARD.decode(picture)?;
         if bytes.len() > MAX_BACKGROUND {
             return Err("túl nagy".into());
         }
-        Ok(std::fs::write(&self.background_file, bytes)?)
+        Ok(std::fs::write(&self.common.background_file, bytes)?)
     }
 
     /// Travels once, not with every change of the state. A private window keeps its own look.
     fn send_background(&self) -> Result<()> {
-        let picture = std::fs::read(&self.background_file).ok().filter(|_| !self.private);
+        let picture = std::fs::read(&self.common.background_file).ok().filter(|_| !self.common.private);
         let picture = picture.map(|bytes| BASE64_STANDARD.encode(bytes));
         let script = format!("window.setBackground?.({})", serde_json::to_string(&picture)?);
         Ok(self.ui.evaluate_script(&script)?)
@@ -1201,7 +1333,7 @@ impl Browser {
         });
     }
 
-    fn tab_menu(&self, id: TabId) -> Result<()> {
+    fn tab_menu(&self, id: TabId, other_window: bool) -> Result<()> {
         let enabled = |any| if any { MF_STRING } else { MF_GRAYED };
         let Some(tab) = self.tabs.get(id) else { return Ok(()) };
         let row = |text: &str, flags, action| (text.into(), flags, Some(UserEvent::Tab(id, action)));
@@ -1229,6 +1361,13 @@ impl Browser {
                 let shown = if name.is_empty() { "Lapok".into() } else { name.replace('&', "&&") };
                 row(&format!("Áthelyezés ide: {shown}"), MF_STRING, TabAction::MoveTo(name.to_owned()))
             }));
+        }
+        rows.extend([
+            line(),
+            row("Áthelyezés új a&blakba", enabled(self.tabs.iter().count() > 1), TabAction::NewWindow),
+        ]);
+        if other_window {
+            rows.push(row("Áthelyezés a más&ik ablakba", MF_STRING, TabAction::OtherWindow));
         }
         let mut at = POINT::default();
         // SAFETY: the pointers are valid locals and the window is ours. Windows keeps the place of
@@ -1264,6 +1403,7 @@ impl Browser {
                 self.ui.evaluate_script(&script)?;
             }
             TabAction::MoveTo(name) => self.tabs.set_group(id, &name),
+            TabAction::NewWindow | TabAction::OtherWindow => {} // in `carry.rs`
         }
         Ok(())
     }
@@ -1289,12 +1429,12 @@ impl Browser {
             row("Kép a kép&ben", on_page, Some(UiCommand::PictureInPicture)),
             row("Képernyőkép az &egész oldalról…", on_page, Some(UiCommand::SaveWholePage)),
             row(
-                if later.is_some_and(|tab| self.apps.name(&tab.url).is_some()) {
+                if later.is_some_and(|tab| self.common.apps.borrow().name(&tab.url).is_some()) {
                     "&Alkalmazás törlése…"
                 } else {
                     "Webhely &alkalmazásként…"
                 },
-                if later.is_some() && !self.private { MF_STRING } else { MF_GRAYED },
+                if later.is_some() && !self.common.private { MF_STRING } else { MF_GRAYED },
                 Some(UiCommand::ToggleApp),
             ),
             line(),
@@ -1312,12 +1452,13 @@ impl Browser {
     fn toggle_app(&mut self) -> Result<()> {
         let (Some(view), Some(tab)) = (self.active_view(), self.tabs.active()) else { return Ok(()) };
         let page = tab.url.clone();
-        if let Some(name) = self.apps.name(&page) {
+        let name = self.common.apps.borrow().name(&page).map(str::to_owned);
+        if let Some(name) = name {
             let question = format!(
                 "Törlöd a(z) „{name}” alkalmazást?\n\nCsak a külön ablaka és a Start menüs ikonja tűnik el. A bejelentkezésed megmarad."
             );
             if self.confirm(&question)
-                && let Err(error) = self.apps.remove(&page)
+                && let Err(error) = self.common.apps.borrow_mut().remove(&page)
             {
                 self.inform(&format!("Nem tudtam törölni.\n\n{error}"));
             }
@@ -1355,8 +1496,10 @@ impl Browser {
         if !self.confirm(&question) {
             return;
         }
-        let added =
-            BASE64_STANDARD.decode(icon).map_err(Into::into).and_then(|png| self.apps.add(url, name, &png));
+        let added = BASE64_STANDARD
+            .decode(icon)
+            .map_err(Into::into)
+            .and_then(|png| self.common.apps.borrow_mut().add(url, name, &png));
         self.inform(&match added {
             Ok(()) => format!("Kész. A Start menüben a „Moray alkalmazások” mappában találod: {name}"),
             Err(error) => format!("Nem tudtam létrehozni.\n\n{error}"),
@@ -1424,6 +1567,7 @@ impl Browser {
         if let Some(tab) = self.tabs.get_mut(id) {
             (tab.rest, tab.playing) = (Rest::Released, false);
             self.views.remove(&id);
+            self.senders.remove(&id);
         }
     }
 
@@ -1447,7 +1591,7 @@ impl Browser {
     fn apply_hidden(&self, page: &str) -> Result<()> {
         for view in self.views.values() {
             if block::host(&view.url()?) == block::host(page) {
-                set_hidden(view, &self.hidden.css(page))?;
+                set_hidden(view, &self.common.hidden.borrow().css(page))?;
             }
         }
         Ok(())
@@ -1468,7 +1612,7 @@ impl Browser {
     }
 
     fn suggest(&mut self, text: &str) -> Result<()> {
-        let pages = self.store.find(text)?;
+        let pages = self.common.store.find(text)?;
         // `ui/index.html` shows its last line, the commands, by the same rule.
         let any = !pages.is_empty() || text.is_empty();
         self.rows = if any { (pages.len() + 1).min(MAX_ROWS) } else { 0 };
@@ -1491,13 +1635,13 @@ impl Browser {
         if !self.confirm(&question) {
             return Ok(None);
         }
-        let added = self.store.add_bookmarks(&pages)?;
+        let added = self.common.store.add_bookmarks(&pages)?;
         Ok(Some(format!("{added} új könyvjelző. A címsorba gépelve keresheted őket.")))
     }
 
     fn save_later(&mut self, id: TabId) -> Result<()> {
         let Some(tab) = self.tabs.get(id).filter(|tab| store::is_web(&tab.url)) else { return Ok(()) };
-        self.store.save_later(&tab.url, &tab.title)?;
+        self.common.store.save_later(&tab.url, &tab.title)?;
         if self.tabs.iter().count() == 1 {
             self.open_tab(BLANK)?; // closing the last tab would close the window
         }
@@ -1509,13 +1653,14 @@ impl Browser {
             if let Some(tab) = self.tabs.get(id)
                 && tab.url != BLANK
             {
-                self.closed.push(tab.url.clone());
+                self.common.closed.borrow_mut().push(tab.url.clone());
             }
-            self.report.borrow_mut().new_page(id);
+            self.common.report.borrow_mut().new_page(id);
             self.tabs.close(id);
         }
         self.sync()?; // show the neighbour before the old page disappears
         self.views.retain(|id, _| !ids.contains(id));
+        self.senders.retain(|id, _| !ids.contains(id));
         if self.overview { Ok(()) } else { self.focus_page() }
     }
 
@@ -1560,24 +1705,28 @@ impl Browser {
     }
 
     fn apply_zoom(&self, view: &WebView, page: &str) -> Result<()> {
-        Ok(view.zoom(self.sites.zoom(page))?)
+        Ok(view.zoom(self.common.sites.borrow().zoom(page))?)
     }
 
     /// Hides what the lists name for this site. General rules follow as `names.js` reports.
     fn hide_ads(&self, id: TabId) -> Result<()> {
         let Some(view) = self.views.get(&id) else { return Ok(()) };
         let page = view.url()?;
-        if self.hidden.count(&page) > 0 {
-            set_hidden(view, &self.hidden.css(&page))?;
+        if self.common.hidden.borrow().count(&page) > 0 {
+            set_hidden(view, &self.common.hidden.borrow().css(&page))?;
         }
-        add_css(view, &self.blocker.site_css(&page))
+        add_css(view, &self.common.blocker.site_css(&page))
+    }
+
+    fn set_youtube_scripts(&self) -> Result<()> {
+        self.views.iter().try_for_each(|(id, view)| self.set_youtube_script(*id, view))
     }
 
     /// Puts `youtube.js` into every page that `view` loads from now on, in place of the last one.
     fn set_youtube_script(&self, id: TabId, view: &WebView) -> Result<()> {
         let webview = view.webview();
-        let old = self.youtube_scripts.borrow_mut().remove(&id);
-        let scripts = self.youtube_scripts.clone();
+        let old = self.common.youtube_scripts.borrow_mut().remove(&id);
+        let scripts = self.common.youtube_scripts.clone();
         let added =
             AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |result, script| {
                 result?;
@@ -1589,15 +1738,17 @@ impl Browser {
             if let Some(old) = old {
                 webview.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(old))?;
             }
-            webview
-                .AddScriptToExecuteOnDocumentCreated(&HSTRING::from(self.blocker.youtube_script()), &added)?;
+            webview.AddScriptToExecuteOnDocumentCreated(
+                &HSTRING::from(self.common.blocker.youtube_script()),
+                &added,
+            )?;
         }
         Ok(())
     }
 
     /// Returns the notice to show in the password bar.
     fn password_command(&mut self, command: PasswordCommand) -> Result<String> {
-        let file = &self.password_file;
+        let file = &self.common.password_file;
         let page = self.active_view().map(WebView::url).transpose()?.unwrap_or_default();
         let site = passwords::site(&page);
         Ok(match command {
@@ -1659,13 +1810,13 @@ impl Browser {
         };
         let site = passwords::site(page);
         let shown = self.tabs.active().is_some_and(|tab| tab.id == id);
-        if self.private || !shown || password.is_empty() || username.len() + password.len() > 2000 {
+        if self.common.private || !shown || password.is_empty() || username.len() + password.len() > 2000 {
             return Ok(());
         }
-        if !page.starts_with("http") || !self.sites.may_offer(&site) {
+        if !page.starts_with("http") || !self.common.sites.borrow().may_offer(&site) {
             return Ok(());
         }
-        let logins = passwords::load(&self.password_file)?;
+        let logins = passwords::load(&self.common.password_file)?;
         let here: Vec<_> = logins.iter().filter(|login| passwords::site(&login.url) == site).collect();
         // Some sites ask for the name on a page of its own.
         if let ([only], true) = (here.as_slice(), username.is_empty()) {
@@ -1688,12 +1839,12 @@ impl Browser {
         self.layout()?;
         match answer {
             OfferAnswer::Save => {
-                if let Err(error) = passwords::save(&self.password_file, login) {
+                if let Err(error) = passwords::save(&self.common.password_file, login) {
                     self.inform(&format!("A jelszót nem tudtam elmenteni.\n\n{error}"));
                 }
             }
             OfferAnswer::NotNow => {}
-            OfferAnswer::Never => self.sites.never_offer(login.url)?,
+            OfferAnswer::Never => self.common.sites.borrow_mut().never_offer(login.url)?,
         }
         Ok(())
     }
@@ -1702,7 +1853,7 @@ impl Browser {
         let Some((username, password)) = serde_json::from_str::<Option<(String, String)>>(found)? else {
             return Ok("Nem találtam kitöltött jelszómezőt ezen az oldalon.".into());
         };
-        passwords::save(&self.password_file, new_login(&url, username, password)?)?;
+        passwords::save(&self.common.password_file, new_login(&url, username, password)?)?;
         Ok("Jelszó mentve.".into())
     }
 
@@ -1757,7 +1908,7 @@ impl Browser {
     fn rest_tabs(&mut self) -> Result<()> {
         self.save_report();
         let now = Instant::now();
-        let limits = self.settings.limits();
+        let limits = self.common.settings.limits();
         let steps: Vec<_> = self.tabs.iter().map(|tab| (tab.id, tab.next_step(now, limits))).collect();
         let active = self.tabs.active().map(|tab| tab.id);
         for (id, step) in steps {
@@ -1793,7 +1944,7 @@ impl Browser {
         let mut playing = BOOL::default();
         // SAFETY: the out-pointer is a valid local and `view` is alive.
         unsafe { view.webview().cast::<ICoreWebView2_8>()?.IsDocumentPlayingAudio(&mut playing)? };
-        let mut downloads = self.downloads.borrow_mut();
+        let mut downloads = self.common.downloads.borrow_mut();
         downloads.retain(|(_, download)| {
             let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
             // SAFETY: the out-pointer is a valid local; `download` holds a reference.
@@ -1845,7 +1996,8 @@ impl Browser {
                 (tab.rest, tab.hidden_since, tab.typed) = (Rest::Awake, None, false);
                 let (id, url) = (tab.id, tab.url.clone());
                 if !self.views.contains_key(&id) {
-                    self.views.insert(id, self.build_view(id, &url)?);
+                    let view = self.build_view(id, &url)?;
+                    self.views.insert(id, view);
                 }
             }
             if let Some(view) = self.active_view() {
@@ -1884,12 +2036,12 @@ impl Browser {
         let passwords = (self.extra_bar == Some(ExtraBar::Passwords)).then(|| {
             let site = passwords::site(&url);
             // A damaged file already reports its error on every action.
-            let logins = passwords::load(&self.password_file).unwrap_or_default();
+            let logins = passwords::load(&self.common.password_file).unwrap_or_default();
             let here = logins.into_iter().filter(|login| passwords::site(&login.url) == site);
             PasswordBar { usernames: here.map(|login| login.username).collect(), notice: &self.notice }
         });
         let state = UiState {
-            layout: self.settings.layout,
+            layout: self.common.settings.layout,
             start: if self.start { Some(self.start_page()?) } else { None },
             overview: self.overview,
             passwords,
@@ -1898,17 +2050,19 @@ impl Browser {
                 username: &login.username,
                 known: *known,
             }),
-            settings: (self.extra_bar == Some(ExtraBar::Settings)).then_some(self.settings),
+            settings: (self.extra_bar == Some(ExtraBar::Settings)).then_some(self.common.settings),
             memory: self.extra_bar == Some(ExtraBar::Memory),
             shield: (self.extra_bar == Some(ExtraBar::Shield)).then(|| self.stopped_here()),
-            hiding: (self.extra_bar == Some(ExtraBar::Hiding))
-                .then(|| HidingBar { count: self.hidden.count(&url), picking: self.picking.is_some() }),
-            update: self.update.as_deref(),
-            blocking: self.blocker.is_on(&url),
-            private: self.private,
-            app: self.app,
+            hiding: (self.extra_bar == Some(ExtraBar::Hiding)).then(|| HidingBar {
+                count: self.common.hidden.borrow().count(&url),
+                picking: self.picking.is_some(),
+            }),
+            update: self.common.update.as_deref(),
+            blocking: self.common.blocker.is_on(&url),
+            private: self.common.private,
+            app: self.common.app,
             maximised: self.maximised,
-            bookmarked: self.store.is_bookmarked(&url)?,
+            bookmarked: self.common.store.is_bookmarked(&url)?,
             tabs: self
                 .tabs
                 .iter()
@@ -1930,7 +2084,9 @@ impl Browser {
             colour: self
                 .tabs
                 .active()
-                .filter(|_| self.settings.tint && !self.private && !self.start && !self.overview)
+                .filter(|_| {
+                    self.common.settings.tint && !self.common.private && !self.start && !self.overview
+                })
                 .and_then(|tab| tab.colour),
             url: if url == BLANK { String::new() } else { url },
             can_back: view.map(WebView::can_go_back).transpose()?.unwrap_or(false),
@@ -1942,25 +2098,31 @@ impl Browser {
     }
 
     fn start_page(&self) -> Result<StartPage> {
-        let mut recent = self.store.find("")?;
+        let mut recent = self.common.store.find("")?;
         recent.retain(|page| !page.bookmark);
         recent.truncate(START_ROWS);
-        let favourites = self.store.favourites(START_FAVOURITES)?;
+        let favourites = self.common.store.favourites(START_FAVOURITES)?;
         self.save_report();
-        let mut report = report::summary(&self.store.blocked()?);
+        let mut report = report::summary(&self.common.store.blocked()?);
         report.owners.truncate(START_REPORT_ROWS);
-        Ok(StartPage { parts: self.settings.start, favourites, later: self.store.later()?, recent, report })
+        Ok(StartPage {
+            parts: self.common.settings.start,
+            favourites,
+            later: self.common.store.later()?,
+            recent,
+            report,
+        })
     }
 
     fn stopped_here(&self) -> Summary {
-        self.tabs.active().map(|tab| self.report.borrow().page(tab.id)).unwrap_or_default()
+        self.tabs.active().map(|tab| self.common.report.borrow().page(tab.id)).unwrap_or_default()
     }
 
     /// A private window forgets its numbers.
     fn save_report(&self) {
-        let counts = self.report.borrow_mut().take_unsaved();
-        if !self.private && !counts.is_empty() {
-            log(self.store.add_blocked(&counts));
+        let counts = self.common.report.borrow_mut().take_unsaved();
+        if !self.common.private && !counts.is_empty() {
+            log(self.common.store.add_blocked(&counts));
         }
     }
 
@@ -2012,12 +2174,15 @@ impl Browser {
             Some(ExtraBar::Settings) => SETTINGS_HEIGHT,
             Some(_) => EXTRA_BAR_HEIGHT,
         };
-        let bars = match self.settings.layout {
-            _ if self.app => STRIP_HEIGHT,
+        self.scaled(self.bars_height() + extra)
+    }
+
+    fn bars_height(&self) -> f64 {
+        match self.common.settings.layout {
+            _ if self.common.app => STRIP_HEIGHT,
             Layout::Separate => UI_HEIGHT,
             Layout::Compact => COMPACT_HEIGHT,
-        };
-        self.scaled(bars + extra)
+        }
     }
 
     fn scaled(&self, height: f64) -> u32 {
@@ -2226,13 +2391,29 @@ fn show_menu(
     }
 }
 
-fn post(proxy: &EventLoopProxy<UserEvent>, event: UserEvent) {
+fn post(sender: &Sender, event: UserEvent) {
     // Fails only when the event loop has ended, and then nobody needs the event.
-    let _ = proxy.send_event(event);
+    let _ = sender.proxy.send_event((sender.window.clone(), event));
+}
+
+/// Windows count from 1 and never share a number.
+fn next_window() -> u32 {
+    static LAST: AtomicU32 = AtomicU32::new(ANY_WINDOW);
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+fn window_builder(title: &str, icon: Option<Icon>) -> WindowBuilder {
+    WindowBuilder::new()
+        .with_title(title)
+        // The first icon that build.rs puts into the program.
+        .with_window_icon(icon.or(Icon::from_resource(1, None).ok()))
+        .with_inner_size(LogicalSize::new(1280.0, 860.0))
+        .with_min_inner_size(LogicalSize::new(480.0, 320.0))
+        .with_decorations(false) // the tab strip is the title bar
 }
 
 /// Keys pressed inside a webview never reach the window, so listen in each one.
-fn attach_shortcuts(view: &WebView, proxy: &EventLoopProxy<UserEvent>) -> Result<()> {
+fn attach_shortcuts(view: &WebView, proxy: &Sender) -> Result<()> {
     let proxy = proxy.clone();
     let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
         let Some(args) = args else { return Ok(()) };
@@ -2282,7 +2463,7 @@ fn shortcut_with_ctrl(key: u32, shift: bool) -> Option<Shortcut> {
     }
 }
 
-fn attach_page_events(view: &WebView, id: TabId, proxy: &EventLoopProxy<UserEvent>) -> Result<()> {
+fn attach_page_events(view: &WebView, id: TabId, proxy: &Sender) -> Result<()> {
     let webview = view.webview();
     let source = proxy.clone();
     // Also fires when a page changes its address without loading, as YouTube does.
@@ -2317,7 +2498,7 @@ fn attach_page_events(view: &WebView, id: TabId, proxy: &EventLoopProxy<UserEven
 /// wry's own hook does not tell whether the user clicked.
 // ponytail: a sized window.open is a real popup because sign-in flows need
 // window.opener; an unsized one becomes a tab and loses its opener.
-fn attach_new_windows(view: &WebView, proxy: &EventLoopProxy<UserEvent>) -> Result<()> {
+fn attach_new_windows(view: &WebView, proxy: &Sender) -> Result<()> {
     let proxy = proxy.clone();
     let handler = NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
         let Some(args) = args else { return Ok(()) };
@@ -2344,7 +2525,7 @@ fn attach_new_windows(view: &WebView, proxy: &EventLoopProxy<UserEvent>) -> Resu
 }
 
 /// Tells when the user zooms, with the page it happened on.
-fn attach_zoom(view: &WebView, id: TabId, proxy: &EventLoopProxy<UserEvent>) -> Result<()> {
+fn attach_zoom(view: &WebView, id: TabId, proxy: &Sender) -> Result<()> {
     let proxy = proxy.clone();
     let handler = ZoomFactorChangedEventHandler::create(Box::new(move |sender, _| {
         let Some(sender) = sender else { return Ok(()) };
@@ -2364,7 +2545,7 @@ fn attach_zoom(view: &WebView, id: TabId, proxy: &EventLoopProxy<UserEvent>) -> 
 }
 
 /// Listens to `names.js` and `offer.js`. This is not the command channel of our own tab strip.
-fn attach_page_names(view: &WebView, id: TabId, proxy: &EventLoopProxy<UserEvent>) -> Result<()> {
+fn attach_page_names(view: &WebView, id: TabId, proxy: &Sender) -> Result<()> {
     let proxy = proxy.clone();
     let handler = WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
         let Some(args) = args else { return Ok(()) };
@@ -2383,7 +2564,7 @@ fn attach_page_names(view: &WebView, id: TabId, proxy: &EventLoopProxy<UserEvent
     Ok(())
 }
 
-fn attach_icon_and_sound(view: &WebView, id: TabId, proxy: &EventLoopProxy<UserEvent>) -> Result<()> {
+fn attach_icon_and_sound(view: &WebView, id: TabId, proxy: &Sender) -> Result<()> {
     let icons = proxy.clone();
     let icon_changed = FaviconChangedEventHandler::create(Box::new(move |sender, _| {
         let Some(sender) = sender else { return Ok(()) };
@@ -2647,14 +2828,14 @@ fn run() -> Result<()> {
             return Ok(());
         }
     }
-    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
-    let mut browser = Browser::new(&event_loop, has(PRIVATE), app)?;
+    let event_loop = EventLoopBuilder::<Posted>::with_user_event().build();
+    let mut browser = Browser::new(&event_loop, event_loop.create_proxy(), has(PRIVATE), app)?;
     browser.layout()?;
     let start = app.map(str::to_owned);
-    let start = start.or_else(|| address::resolve(urls.first()?, browser.settings.search));
+    let start = start.or_else(|| address::resolve(urls.first()?, browser.common.settings.search));
     log(browser.restore_tabs());
-    if browser.session_lock.is_some() {
-        let proxy = browser.proxy.clone();
+    if browser.common.session_lock.is_some() {
+        let proxy = browser.proxy.to(ANY_WINDOW);
         log(instance::receive(&data_dir()?, move |link| post(&proxy, UserEvent::OpenLink(link))));
     }
     match start {
@@ -2666,41 +2847,33 @@ fn run() -> Result<()> {
         None => browser.open_tab(BLANK)?,
     }
 
-    let check_after = |browser: &Browser| {
-        let sleep = browser.settings.limits().sleep;
+    let check_after = |windows: &Windows| {
+        let sleep = windows.settings().limits().sleep;
         Instant::now() + (sleep / 4).clamp(Duration::from_millis(500), Duration::from_secs(60))
     };
-    let mut next_check = check_after(&browser);
-    let mut browser = Some(browser);
-    event_loop.run(move |event, _, flow| {
-        let Some(live) = &mut browser else { return };
+    let mut windows = Windows::new(browser);
+    let mut next_check = check_after(&windows);
+    event_loop.run(move |event, target, flow| {
+        if windows.is_empty() {
+            return;
+        }
         let result = match event {
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
-                next_check = check_after(live);
-                live.rest_tabs().map(|()| true)
+                next_check = check_after(&windows);
+                windows.rest_tabs()
             }
-            Event::UserEvent(event) => live.handle(event),
-            Event::WindowEvent { window_id, event, .. } if window_id == live.window.id() => match event {
-                WindowEvent::CloseRequested => Ok(false),
-                WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-                    live.resized().map(|()| true)
-                }
-                WindowEvent::Moved(_) => live.notify_moved().map(|()| true),
-                _ => Ok(true),
-            },
-            _ => Ok(true),
+            Event::UserEvent((window, event)) => {
+                windows.handle(target, window.load(Ordering::Relaxed), event)
+            }
+            Event::WindowEvent { window_id, event, .. } => windows.window_event(window_id, &event),
+            _ => Ok(()),
         };
-        *flow = ControlFlow::WaitUntil(next_check);
-        match result {
-            Ok(true) => {}
-            Ok(false) => {
-                live.save_report();
-                browser = None; // the process exits without dropping, so close pages here
-                *flow = ControlFlow::Exit;
-            }
-            // One failed page call must not take the other tabs down.
-            Err(error) => eprintln!("error: {error}"),
+        // One failed page call must not take the other tabs down.
+        if let Err(error) = result {
+            eprintln!("error: {error}");
         }
+        // The process exits without dropping, but closing a window has dropped its pages.
+        *flow = if windows.is_empty() { ControlFlow::Exit } else { ControlFlow::WaitUntil(next_check) };
     })
 }
 

@@ -80,6 +80,7 @@
   .pinned .sound { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px }
   .pinned .sound svg { width: 12px; height: 12px }
   .dragged { z-index: 1; opacity: .9 }
+  #mark { position: fixed; z-index: 2; width: 3px; margin-left: -2px; border-radius: 2px; background: var(--accent); pointer-events: none } /* where a tab of another window will go */
   .close svg { width: 12px; height: 12px; stroke-width: 2.2 }
   /* The window of one site: the strip is all there is. */
   .app #group, .app #tabs, .app #new, .app #bar { display: none }
@@ -298,6 +299,7 @@
   <symbol id="i-restore" viewBox="0 0 12 12"><rect x="1.500" y="3.500" width="7" height="7" rx="1"/><path d="M3.500 1.500h6a1 1 0 0 1 1 1v6"/></symbol>
   <symbol id="i-off" viewBox="0 0 20 20"><path d="M10 2.500 16 4.700v4.500c0 3.900-2.500 6.800-6 8.300-3.500-1.500-6-4.400-6-8.300V4.700zM3 17 17 3"/></symbol>
 </svg>
+<div id="mark" hidden></div>
 <form id="bar">
   <div>
     <button type="button" id="back" title="Vissza (Alt+←)" aria-label="Vissza"><svg aria-hidden="true"><use href="#i-back"/></svg></button>
@@ -555,36 +557,68 @@
 
   onresize = () => $('tabs').querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 
-  // Dragging a tab: the others make room, and Rust gets the new place at the end.
-  let drag = null
+  // Dragging a tab: the others make room, and Rust gets the new place at the end. Pulled out of the strip,
+  // it goes on in a window of its own: Rust moves that, but the mouse stays ours until it is let go.
+  let drag = null, carried = null
+  const carry = event => send('carry_tab', { id: carried, x: event.clientX, y: event.clientY })
+  const isOutside = ({ clientX: x, clientY: y }) => {
+    const strip = $('tabs').getBoundingClientRect()
+    return y < strip.top - 24 || y > strip.bottom + 24 || x < -24 || x > innerWidth + 24
+  }
+  // A tab of another window is held over the strip at `x`, or gone again.
+  let marked = 0
+  window.markPlace = x => {
+    $('mark').hidden = x === null
+    if (x === null) return
+    const boxes = [...$('tabs').children].map(box => box.getBoundingClientRect()), strip = $('tabs').getBoundingClientRect()
+    marked = boxes.filter(({ left, width }) => left + width / 2 < x).length
+    const edge = marked ? boxes[marked - 1].right : strip.left
+    Object.assign($('mark').style, { left: Math.min(Math.max(edge, strip.left), strip.right) + 'px', top: strip.top + 'px', height: strip.height + 'px' })
+  }
+  window.dropTab = id => {
+    send('move_tab', { id, index: marked })
+    markPlace(null)
+  }
   $('tabs').onpointerdown = event => {
     const box = event.target.closest('.tab')
-    if (box && event.button === 0 && !event.target.closest('.close, .sound')) drag = { box, x: event.clientX }
+    if (box && event.button === 0 && !event.target.closest('.close, .sound')) drag = { box, x: event.clientX, alone }
   }
   onpointermove = event => { // of the whole window: beside the open tab the address may be under the mouse
+    if (carried !== null) return carry(event)
     if (!drag) return
     const dx = event.clientX - drag.x
     if (!drag.moved) {
-      if (Math.abs(dx) < 6) return
-      if (!drag.box.isConnected || !event.buttons) return drag = null
+      if (Math.abs(dx) < 6 && !isOutside(event)) return
+      drag.box = $('tabs').querySelector(`[data-id="${drag.box.dataset.id}"]`) // the strip may have been drawn anew since
+      if (!drag.box || !event.buttons) return drag = null
       const boxes = [...$('tabs').children]
-      Object.assign(drag, { moved: true, boxes, from: boxes.indexOf(drag.box), places: boxes.map(box => box.getBoundingClientRect()) })
+      Object.assign(drag, { moved: true, boxes, from: boxes.indexOf(drag.box), rects: boxes.map(box => box.getBoundingClientRect()) })
       drag.box.classList.add('dragged')
       $('tabs').setPointerCapture(event.pointerId)
     }
-    const { box, boxes, from, places } = drag
-    const middle = index => places[index].left + places[index].width / 2
+    if (drag.alone || isOutside(event)) {
+      carried = Number(drag.box.dataset.id)
+      drag.boxes.forEach(box => box.style.transform = '')
+      drag.box.classList.remove('dragged')
+      drag = null
+      drawn = ''
+      return carry(event)
+    }
+    const { box, boxes, from, rects } = drag
+    const middle = index => rects[index].left + rects[index].width / 2
     const same = index => boxes[index].classList.contains('pinned') === box.classList.contains('pinned')
     drag.to = from
     while (drag.to > 0 && same(drag.to - 1) && middle(from) + dx < middle(drag.to - 1)) drag.to--
     while (drag.to < boxes.length - 1 && same(drag.to + 1) && middle(from) + dx > middle(drag.to + 1)) drag.to++
     boxes.forEach((other, index) => {
       const left = index > from && index <= drag.to, right = index < from && index >= drag.to
-      const shift = other === box ? dx : (right - left) * (places[from].width + 2)
+      const shift = other === box ? dx : (right - left) * (rects[from].width + 2)
       other.style.transform = shift ? `translateX(${shift}px)` : ''
     })
   }
   onpointerup = onpointercancel = () => {
+    if (carried !== null) send('put_tab_down')
+    carried = null
     if (drag?.moved) {
       drawn = '' // the answer has to redraw the strip even if nothing changed
       send('move_tab', { id: Number(drag.box.dataset.id), index: drag.to })
@@ -622,7 +656,7 @@
     const values = [face, text, river, text, mix(text, 85, face), face, mix(text, 60, face), river, text, text]
     NAMES.forEach((name, index) => style.setProperty(name, values[index]))
   }
-  let painted = 'null'
+  let painted = 'null', alone = false
 
   // Anybody on the way can read what goes to these.
   const isOpen = url => /^http:\/\/(?!localhost[:/]|127\.|\[::1\])/.test(url)
@@ -654,6 +688,7 @@
     $('maximise').setAttribute('aria-label', $('maximise').title)
     $('maximise').querySelector('use').setAttribute('href', state.maximised ? '#i-restore' : '#i-maximise')
     const shown = state.tabs.filter(tab => tab.pinned || tab.group === state.group)
+    alone = state.tabs.length === 1 && !state.app
     $('group').hidden = !state.group
     $('group').textContent = state.group
     const strip = JSON.stringify([shown, state.active])
