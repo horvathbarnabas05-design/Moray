@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, path::Path, rc::Rc};
 
 use rusqlite::{Connection, OptionalExtension, Result, Row, params, params_from_iter};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::report::Counts;
 
@@ -43,7 +43,18 @@ const SCHEMA: &str = "
         id INTEGER PRIMARY KEY,
         parent INTEGER NOT NULL,
         name TEXT NOT NULL
-    );";
+    );
+    CREATE TABLE IF NOT EXISTS mark (
+        id INTEGER PRIMARY KEY,
+        url TEXT NOT NULL,
+        title TEXT NOT NULL,
+        quote TEXT NOT NULL,
+        exact TEXT NOT NULL,
+        before TEXT NOT NULL,
+        after TEXT NOT NULL,
+        note TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS mark_url ON mark (url);";
 
 /// The folders inside of the folder `?1`, and itself. A folder of the bookmarks has a number from 1;
 /// 0 stands for the bookmarks outside of any.
@@ -76,6 +87,27 @@ pub struct Visit {
     /// Year, month and day, here and not in Greenwich.
     pub day: String,
     pub time: String,
+}
+
+/// A highlighted passage as `marks.js` finds it again: without white space, and with what stands around it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Passage {
+    /// As the user saw it.
+    #[serde(skip_serializing)]
+    pub quote: String,
+    pub exact: String,
+    pub before: String,
+    pub after: String,
+}
+
+/// The same for the list.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Mark {
+    pub id: i64,
+    pub url: String,
+    pub title: String,
+    pub quote: String,
+    pub note: String,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -448,6 +480,54 @@ impl Store {
         statement.query_map([], read_page)?.collect()
     }
 
+    /// Returns its number.
+    pub fn mark(&self, url: &str, title: &str, passage: &Passage) -> Result<i64> {
+        let Passage { quote, exact, before, after } = passage;
+        self.0.execute(
+            "INSERT INTO mark (url, title, quote, exact, before, after) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            [without_fragment(url), title, quote, exact, before, after],
+        )?;
+        Ok(self.0.last_insert_rowid())
+    }
+
+    /// The highlighted passages of a page.
+    pub fn passages(&self, url: &str) -> Result<Vec<Passage>> {
+        let mut statement =
+            self.0.prepare("SELECT quote, exact, before, after FROM mark WHERE url = ?1 ORDER BY id")?;
+        let passages = statement.query_map([without_fragment(url)], |row| {
+            Ok(Passage { quote: row.get(0)?, exact: row.get(1)?, before: row.get(2)?, after: row.get(3)? })
+        })?;
+        passages.collect()
+    }
+
+    /// All of them, the page with the newest one first.
+    pub fn marks(&self) -> Result<Vec<Mark>> {
+        let mut statement = self.0.prepare(
+            "SELECT id, url, title, quote, note FROM mark
+             ORDER BY max(id) OVER (PARTITION BY url) DESC, id",
+        )?;
+        let marks = statement.query_map([], |row| {
+            Ok(Mark {
+                id: row.get(0)?,
+                url: row.get(1)?,
+                title: row.get(2)?,
+                quote: row.get(3)?,
+                note: row.get(4)?,
+            })
+        })?;
+        marks.collect()
+    }
+
+    pub fn set_note(&self, id: i64, note: &str) -> Result<()> {
+        self.0.execute("UPDATE mark SET note = ?2 WHERE id = ?1", params![id, note])?;
+        Ok(())
+    }
+
+    /// Returns the page it was on.
+    pub fn unmark(&self, id: i64) -> Result<Option<String>> {
+        self.0.query_row("DELETE FROM mark WHERE id = ?1 RETURNING url", [id], |row| row.get(0)).optional()
+    }
+
     /// Removes a page from both history and bookmarks.
     pub fn forget(&self, url: &str) -> Result<()> {
         self.remove_bookmark(url)?;
@@ -554,6 +634,11 @@ pub fn is_web(url: &str) -> bool {
     url.starts_with("http://") || url.starts_with("https://")
 }
 
+/// The place within the page.
+fn without_fragment(url: &str) -> &str {
+    url.split('#').next().unwrap_or(url)
+}
+
 fn searchable(title: &str, url: &str) -> String {
     format!("{title} {url}").to_lowercase()
 }
@@ -579,6 +664,34 @@ mod tests {
         assert_eq!(urls(&store, "%"), ["https://a.hu/x"], "no wildcards");
         assert_eq!(urls(&store, "árvíz b.hu"), [""; 0]);
         assert_eq!(urls(&store, " ").len(), 2, "about:blank is not history");
+    }
+
+    #[test]
+    fn highlights_belong_to_the_page_wherever_it_was_scrolled() {
+        let store = Store::in_memory().unwrap();
+        let passage = |exact: &str| Passage {
+            quote: exact.into(),
+            exact: exact.into(),
+            before: String::new(),
+            after: "x".into(),
+        };
+        let first = store.mark("https://a.hu/#top", "A", &passage("one")).unwrap();
+        store.mark("https://b.hu/", "B", &passage("two")).unwrap();
+        let third = store.mark("https://a.hu/", "A", &passage("three")).unwrap();
+        store.set_note(third, "note").unwrap();
+
+        assert_eq!(store.passages("https://a.hu/#end").unwrap(), [passage("one"), passage("three")]);
+        let list = |store: &Store| -> Vec<_> {
+            store.marks().unwrap().into_iter().map(|mark| mark.quote + ":" + &mark.note).collect()
+        };
+        assert_eq!(list(&store), ["one:", "three:note", "two:"]);
+        store.clear_history().unwrap();
+        assert_eq!(store.unmark(first).unwrap().as_deref(), Some("https://a.hu/"));
+        assert_eq!(store.unmark(first).unwrap(), None);
+        assert_eq!(
+            list(&store),
+            ["two:", "three:note"].map(String::from).into_iter().rev().collect::<Vec<_>>()
+        );
     }
 
     #[test]

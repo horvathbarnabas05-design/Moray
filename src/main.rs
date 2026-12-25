@@ -74,21 +74,22 @@ use tao::{
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
     CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler,
-    ContainsFullScreenElementChangedEventHandler, FaviconChangedEventHandler, FindStartCompletedHandler,
+    ContainsFullScreenElementChangedEventHandler, ContextMenuRequestedEventHandler,
+    CustomItemSelectedEventHandler, FaviconChangedEventHandler, FindStartCompletedHandler,
     FocusChangedEventHandler, GetFaviconCompletedHandler, IsDocumentPlayingAudioChangedEventHandler,
     Microsoft::Web::WebView2::Win32::{
-        COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG, COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG,
-        COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
-        COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT,
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA,
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET,
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
-        COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, ICoreWebView2, ICoreWebView2_3, ICoreWebView2_8,
-        ICoreWebView2_15, ICoreWebView2_20, ICoreWebView2_22, ICoreWebView2_28, ICoreWebView2Environment,
-        ICoreWebView2Environment15,
+        COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
+        COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, COREWEBVIEW2_KEY_EVENT_KIND,
+        COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
+        COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, ICoreWebView2, ICoreWebView2_2, ICoreWebView2_3,
+        ICoreWebView2_8, ICoreWebView2_11, ICoreWebView2_15, ICoreWebView2_20, ICoreWebView2_22,
+        ICoreWebView2_28, ICoreWebView2Environment, ICoreWebView2Environment9, ICoreWebView2Environment15,
     },
     NewWindowRequestedEventHandler, SourceChangedEventHandler, TrySuspendCompletedHandler,
     WebMessageReceivedEventHandler, WebResourceRequestedEventHandler, ZoomFactorChangedEventHandler,
@@ -144,6 +145,8 @@ const EDGE: f64 = 2.0;
 /// How round the quick search is.
 const CORNER: f64 = 14.0;
 const PALETTE_PAGES: usize = 8;
+/// In bytes; whole pages are for the bookmarks.
+const LONGEST_MARK: usize = 20_000;
 /// The upper edge of a floating page, with its title.
 const QUICK_HEAD: f64 = 40.0;
 /// Where the rows about the site end in the main menu.
@@ -218,6 +221,10 @@ enum UserEvent {
     OpenTab(String),
     /// The user clicked a link with Shift.
     OpenQuick(String),
+    /// The user chose this in the menu of a page; and whether a note comes with it.
+    Mark(TabId, bool),
+    /// What `marks.js` found selected on this page.
+    Marked(TabId, String, bool, store::Passage),
     /// Escape was pressed in this page.
     Escape(TabId),
     /// Another program opened a link while this window was running.
@@ -408,6 +415,20 @@ enum UiCommand {
         url: String,
     },
     ToggleBookmarks,
+    /// Highlight what is selected; and show the list to add a note.
+    Mark {
+        note: bool,
+    },
+    ToggleMarks,
+    /// Show the highlighted passages.
+    Marks,
+    Note {
+        id: i64,
+        text: String,
+    },
+    Unmark {
+        id: i64,
+    },
     Bookmarks(BookmarkCommand),
     Extensions(ExtensionCommand),
     /// Show what sites may use.
@@ -559,12 +580,13 @@ enum ExtraBar {
     Media,
     History,
     Bookmarks,
+    Marks,
 }
 
 impl ExtraBar {
     /// These are no lines: they fill the window.
     fn is_page(self) -> bool {
-        matches!(self, Self::Settings | Self::History | Self::Bookmarks)
+        matches!(self, Self::Settings | Self::History | Self::Bookmarks | Self::Marks)
     }
 }
 
@@ -669,6 +691,7 @@ struct UiState<'a> {
     start: Option<StartPage>,
     overview: bool,
     history: bool,
+    marks: bool,
     bookmarks: bool,
     blocking: bool,
     bookmarked: bool,
@@ -1231,6 +1254,9 @@ impl Browser {
             set_muted(&view, true)?;
         }
         attach_new_windows(&view, &sender)?;
+        if !self.common.private && !self.common.app {
+            attach_marks(&view, id, &sender)?;
+        }
         let ask = self.common.ask_where.clone();
         downloads::attach(&view, id, self.common.downloads.clone(), sender.clone(), move || ask.get())?;
         attach_blocker(&view, id, self.common.blocker.clone(), self.common.report.clone(), main_url)?;
@@ -1298,6 +1324,8 @@ impl Browser {
                         self.picking = None; // `picker.js` went with the old page
                     }
                     self.hide_ads(id)?;
+                } else {
+                    self.draw_marks(id, false)?;
                 }
             }
             UserEvent::Fullscreen(id, fullscreen) => {
@@ -1685,6 +1713,9 @@ impl Browser {
                         self.darken(view, &view.url()?)?;
                     }
                 }
+                if !new_page {
+                    self.draw_marks(id, false)?;
+                }
             }
             UserEvent::Ui(UiCommand::ToggleBookmark) | UserEvent::Shortcut(Shortcut::Bookmark) => {
                 let active = self.tabs.active().map(|tab| tab.id);
@@ -1775,6 +1806,43 @@ impl Browser {
             }
             UserEvent::Ui(UiCommand::ToggleBookmarks) | UserEvent::Shortcut(Shortcut::Bookmarks) => {
                 self.toggle_page(ExtraBar::Bookmarks)?;
+            }
+            UserEvent::Ui(UiCommand::Mark { note }) => {
+                if let Some(id) = self.tabs.active().map(|tab| tab.id) {
+                    self.mark(id, note)?;
+                }
+            }
+            UserEvent::Mark(id, note) => self.mark(id, note)?,
+            UserEvent::Marked(id, url, note, passage) => {
+                let quick = self.quick.as_ref().filter(|tab| tab.id == id);
+                let title = quick.or(self.tabs.get(id)).map_or("", |tab| &tab.title);
+                let number = self.common.store.mark(&url, title, &passage)?;
+                self.draw_marks(id, false)?;
+                if note {
+                    self.toggle_page(ExtraBar::Marks)?;
+                    self.sync()?;
+                    self.ui.evaluate_script(&format!("window.editNote?.({number})"))?;
+                }
+            }
+            UserEvent::Ui(UiCommand::ToggleMarks) => self.toggle_page(ExtraBar::Marks)?,
+            UserEvent::Ui(UiCommand::Marks) => {
+                let list = serde_json::to_string(&self.common.store.marks()?)?;
+                self.ui.evaluate_script(&format!("window.showMarks?.({list})"))?;
+                return Ok(true);
+            }
+            UserEvent::Ui(UiCommand::Note { id, text }) => {
+                self.common.store.set_note(id, &text)?;
+                return Ok(true);
+            }
+            UserEvent::Ui(UiCommand::Unmark { id }) => {
+                if let Some(page) = self.common.store.unmark(id)? {
+                    for (id, view) in &self.views {
+                        if view.url()?.split('#').next() == Some(&page) {
+                            self.draw_marks(*id, true)?;
+                        }
+                    }
+                }
+                return Ok(true);
             }
             UserEvent::Ui(UiCommand::History { text, limit }) => {
                 let list = serde_json::to_string(&self.common.store.history(&text, limit)?)?;
@@ -2027,6 +2095,33 @@ impl Browser {
         tab.muted = !tab.muted;
         // A released tab has no view; its next one starts muted.
         self.views.get(&id).map_or(Ok(()), |view| set_muted(view, tab.muted))
+    }
+
+    /// Keeps what is selected on this page. A private window keeps nothing.
+    fn mark(&self, id: TabId, note: bool) -> Result<()> {
+        let Some(view) = self.views.get(&id).filter(|_| !self.common.private) else { return Ok(()) };
+        let (url, proxy) = (view.url()?, self.proxy.clone());
+        if !store::is_web(&url) {
+            return Ok(());
+        }
+        let script = concat!("(", include_str!("../ui/marks.js"), ")()");
+        Ok(ask_page(&view.webview(), script, move |found| {
+            let passage = found.and_then(|found| serde_json::from_value::<store::Passage>(found).ok());
+            if let Some(passage) = passage.filter(|passage| passage.quote.len() < LONGEST_MARK) {
+                post(&proxy, UserEvent::Marked(id, url, note, passage));
+            }
+        })?)
+    }
+
+    /// Colours the highlighted passages of a page; `even_none` also takes away the last one.
+    fn draw_marks(&self, id: TabId, even_none: bool) -> Result<()> {
+        let Some(view) = self.views.get(&id).filter(|_| !self.common.private) else { return Ok(()) };
+        let passages = self.common.store.passages(&view.url()?)?;
+        if passages.is_empty() && !even_none {
+            return Ok(());
+        }
+        let passages = serde_json::to_string(&passages)?;
+        Ok(view.evaluate_script(&format!("({})({passages})", include_str!("../ui/marks.js")))?)
     }
 
     /// Floats a page over the one shown, with everything that a tab does for a page.
@@ -2374,6 +2469,11 @@ impl Browser {
                 &with_key(tr!("Kön&yvjelzők", "&Bookmarks"), Shortcut::Bookmarks),
                 bar(ExtraBar::Bookmarks),
                 Some(UiCommand::ToggleBookmarks),
+            ),
+            row(
+                &tr!("Kiemelések és je&gyzetek", "Highli&ghts and notes"),
+                bar(ExtraBar::Marks),
+                Some(UiCommand::ToggleMarks),
             ),
             row(
                 &tr!("&Jelszavak", "Pass&words"),
@@ -3254,6 +3354,7 @@ impl Browser {
             overview: self.overview,
             history: self.extra_bar == Some(ExtraBar::History),
             bookmarks: self.extra_bar == Some(ExtraBar::Bookmarks),
+            marks: self.extra_bar == Some(ExtraBar::Marks),
             passwords,
             offer: self.offer.as_ref().map(|(login, known)| UiOffer {
                 site: &login.name,
@@ -3881,6 +3982,46 @@ fn attach_page_events(view: &WebView, id: TabId, proxy: &Sender) -> Result<()> {
         webview.add_SourceChanged(&source_changed, &mut 0)?;
         webview.add_ContainsFullScreenElementChanged(&fullscreen_changed, &mut 0)?;
     }
+    Ok(())
+}
+
+/// Offers to highlight what is selected, at the top of the engine's own menu.
+fn attach_marks(view: &WebView, id: TabId, proxy: &Sender) -> Result<()> {
+    let proxy = proxy.clone();
+    let handler = ContextMenuRequestedEventHandler::create(Box::new(move |view, args| {
+        let (Some(view), Some(args)) = (view, args) else { return Ok(()) };
+        let mut selected = BOOL::default();
+        let (mut page, mut frame) = (PWSTR::null(), PWSTR::null());
+        // SAFETY: the out-pointers are valid locals; `take_pwstr` frees each string once; `view` and
+        // `args` live for this call.
+        unsafe {
+            let target = args.ContextMenuTarget()?;
+            target.HasSelection(&mut selected)?;
+            target.PageUri(&mut page)?;
+            target.FrameUri(&mut frame)?;
+            // `marks.js` only sees the page itself. `IsRequestedForMainFrame` says no even there.
+            if take_pwstr(page) != take_pwstr(frame) || !selected.as_bool() {
+                return Ok(());
+            }
+            let environment = view.cast::<ICoreWebView2_2>()?.Environment()?;
+            let environment = environment.cast::<ICoreWebView2Environment9>()?;
+            let texts = [tr!("Kiemelés", "Highlight"), tr!("Kiemelés jegyzettel…", "Highlight with a note…")];
+            for (at, text) in (0..).zip(texts) {
+                let kind = COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND;
+                let item = environment.CreateContextMenuItem(&HSTRING::from(text), None, kind)?;
+                let proxy = proxy.clone();
+                let chosen = CustomItemSelectedEventHandler::create(Box::new(move |_, _| {
+                    post(&proxy, UserEvent::Mark(id, at == 1));
+                    Ok(())
+                }));
+                item.add_CustomItemSelected(&chosen, &mut 0)?;
+                args.MenuItems()?.InsertValueAtIndex(at, &item)?;
+            }
+        }
+        Ok(())
+    }));
+    // SAFETY: the webview is live and we are on its thread.
+    unsafe { view.webview().cast::<ICoreWebView2_11>()?.add_ContextMenuRequested(&handler, &mut 0)? };
     Ok(())
 }
 

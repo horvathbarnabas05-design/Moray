@@ -70,3 +70,11 @@ Nyitott: nincs digitális aláírás. Egy megnyitott helyi HTML-fájl képei és
 52. ~~Osztott nézet: két lap egymás mellett, húzható elválasztóval~~ ✔ (ablakonként egy pár; újraindítás után nem áll vissza)
 53. ~~Bővítmények .zip vagy .crx fájlból: hozzáadás, kikapcsolás, frissítés, törlés~~ ✔ (saját próbabővítménnyel mérve; valódival, pl. Bitwarden vagy Dark Reader, még nem próbáltam. A panel lapon nyílik, és nem tudja, melyik oldalról jöttél. A „debugger” engedélyűt visszautasítja, mert az a mentett jelszavakhoz is hozzáférne)
 54. ~~Újraindítás után minden ablak a saját lapjaival, helyén és méretében jön vissza; „Kilépés (minden ablak)” a menüben~~ ✔ (egyenként bezárva csak az utolsó ablak jön vissza; az osztott nézet nem áll vissza)
+55. ~~Okos altatás: akkumulátorról, vagy ha a memória 85%-a foglalt, ötször hamarabb alszanak a háttérlapok~~ ✔ (kikapcsolható)
+56. ~~Zavartalan nézet (F11): csak az oldal látszik, a sáv felül előjön~~ ✔
+57. ~~Médiavezérlő: szünet, léptetés, némítás bármelyik lapra~~ ✔ (ablakonként a saját lapjait mutatja; valódi zeneoldalon még nem próbáltam)
+58. ~~Sötét mód minden oldalra, webhelyenkénti kivétellel~~ ✔ (a motor saját megoldása; alapból ki van kapcsolva)
+59. ~~Webhelyek engedélyei a beállításokban, visszavonással~~ ✔
+60. ~~Gyorskeresés kettős Ctrl-ra: lapok, könyvjelzők, előzmények, parancsok~~ ✔ (kikapcsolható; saját billentyű is adható neki)
+61. ~~Gyorsnézet: Shift+kattintásra lebegő oldal~~ ✔ (egyszerre egy; lapváltáskor bezárul)
+62. ~~Kiemelés és jegyzet~~ ✔ (a szavai alapján találja meg; beágyazott keretben nem megy, privát ablakban szándékosan nincs)

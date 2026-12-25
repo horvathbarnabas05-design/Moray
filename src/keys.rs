@@ -86,7 +86,7 @@ impl Taps {
             (true, false) => {
                 let tapped = within(self.down, 300);
                 let twice = tapped && within(self.last, 500);
-                *self = Self { last: Some(now).filter(|_| tapped && !twice), ..Self::default() };
+                *self = Self { last: (tapped && !twice).then_some(now), ..Self::default() };
                 return twice;
             }
             (false, true) => (self.down, self.last) = (None, None),

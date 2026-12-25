@@ -188,6 +188,33 @@ export const press = (window, code, ...held) => execFileSync('powershell', ['-No
 '@
   if (-not [K]::Press([IntPtr]${window}, @(${code}), @(${held}))) { exit 1 }`])
 
+// Clicks into the menu that the engine opened over a page, at a point of it.
+export const clickPageMenu = (pid, x, y) => execFileSync('powershell', ['-NoProfile', '-Command', `
+  Add-Type @'
+  using System; using System.Runtime.InteropServices;
+  public static class M {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    public static bool Click(int[] pids, int x, int y) {
+      IntPtr h = IntPtr.Zero, at = (IntPtr)(y << 16 | x);
+      while ((h = FindWindowEx(IntPtr.Zero, h, "Chrome_WidgetWin_1", null)) != IntPtr.Zero) {
+        uint p; GetWindowThreadProcessId(h, out p);
+        if (!IsWindowVisible(h) || Array.IndexOf(pids, (int)p) < 0) continue;
+        PostMessage(h, 0x200, IntPtr.Zero, at); System.Threading.Thread.Sleep(120);
+        PostMessage(h, 0x201, (IntPtr)1, at); System.Threading.Thread.Sleep(120);
+        PostMessage(h, 0x202, IntPtr.Zero, at);
+        return true;
+      }
+      return false;
+    }
+  }
+'@
+  $pids = @(${pid}) + @(Get-CimInstance Win32_Process -Filter "ParentProcessId=${pid}" | ForEach-Object { [int]$_.ProcessId })
+  foreach ($try in 1..20) { if ([M]::Click($pids, ${x}, ${y})) { exit 0 }; Start-Sleep -Milliseconds 200 }
+  exit 1`])
+
 export const moveWindow = (window, x, y, width, height) => execFileSync('powershell', ['-NoProfile', '-Command', `
   Add-Type -Name V -Namespace T -MemberDefinition '[DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int t, bool draw);'
   [void][T.V]::MoveWindow([IntPtr]${window}, ${x}, ${y}, ${width}, ${height}, $true)`])

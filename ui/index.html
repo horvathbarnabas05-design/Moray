@@ -209,7 +209,7 @@
   #layout :focus-visible + svg { box-shadow: 0 0 0 2px var(--accent), 0 0 0 4px var(--face), 0 0 0 6px var(--accent) }
   /* History and bookmarks. */
   .shelf { height: 100%; overflow-y: auto; background: var(--face) }
-  #visited, #library > div { padding: 28px 40px 40px }
+  #visited, #marks, #library > div { padding: 28px 40px 40px }
   #library { display: grid; grid-template-columns: 240px minmax(0, 1fr); overflow: hidden }
   #library > * { position: relative; overflow-y: auto }
   .shelf .inner { max-width: 900px; margin: 0 auto }
@@ -243,11 +243,16 @@
   .entry .remove svg { width: 11px; height: 11px }
   .entry.above { box-shadow: 0 -2px var(--accent) }
   .entry.below { box-shadow: 0 2px var(--accent) }
+  #marks .passage { display: flex; align-items: flex-start; gap: 8px; margin: 8px 12px 18px }
+  #marks .passage > div { flex: 1; min-width: 0 }
+  #marks .quote { display: block; width: 100%; padding: 2px 0 2px 12px; border: 0; border-left: 3px solid #ffd75e; background: none; color: inherit; font: inherit; font-size: 14px; line-height: 1.5; text-align: left; white-space: pre-line; overflow-wrap: anywhere }
+  #marks .quote span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden }
+  #marks textarea { display: block; box-sizing: border-box; width: 100%; min-height: 38px; margin-top: 8px; padding: 8px 12px; field-sizing: content; resize: none; background: var(--field); border: 1px solid var(--edge); border-radius: 8px; color: inherit; font: inherit }
   #older { display: block; margin: 20px auto 0 }
   @media (max-width: 720px) {
     #library { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) }
     #folders { max-height: 150px; padding: 8px 12px; border-right: 0; border-bottom: 1px solid color-mix(in srgb, var(--text) 10%, transparent) }
-    #visited, #library > div { padding: 20px 16px 32px }
+    #visited, #marks, #library > div { padding: 20px 16px 32px }
   }
   .extra { flex: none; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 12px; overflow-x: auto;
     white-space: nowrap; background: var(--face); border-top: 1px solid color-mix(in srgb, var(--text) 12%, transparent) }
@@ -614,6 +619,12 @@
       <button id="older">Régebbiek</button>
     </div>
   </div>
+  <div id="marks" class="shelf" role="region" aria-label="Kiemelések és jegyzetek" hidden>
+    <div class="inner">
+      <div class="head"><div><h2>Kiemelések és jegyzetek</h2><input type="search" id="find-mark" placeholder="Keresés a jegyzetek között" aria-label="Keresés a jegyzetek között"></div></div>
+      <div id="passages"></div>
+    </div>
+  </div>
   <div id="library" class="shelf" role="region" aria-label="Könyvjelzők" hidden>
     <nav id="folders" aria-label="Mappák"></nav>
     <div><div class="inner">
@@ -976,7 +987,7 @@
     active = state.active
     url = state.url
     if (!editing && address.value !== url) address.value = url
-    away = state.settings ? t`Beállítások` : state.history ? t`Előzmények` : state.bookmarks ? t`Könyvjelzők` : ''
+    away = state.settings ? t`Beállítások` : state.history ? t`Előzmények` : state.bookmarks ? t`Könyvjelzők` : state.marks ? t`Kiemelések és jegyzetek` : ''
     showSite()
     $('insecure').hidden = !isOpen(url)
     $('back').disabled = !state.canBack
@@ -1063,6 +1074,12 @@
       limit = 200
       state.history ? askHistory() : $('visits').replaceChildren()
       if (state.history) $('find-visit').focus()
+    }
+    if ($('marks').hidden === state.marks) {
+      $('marks').hidden = !state.marks
+      $('find-mark').value = ''
+      state.marks ? send('marks') : $('passages').replaceChildren()
+      if (state.marks) $('find-mark').focus()
     }
     if ($('library').hidden === state.bookmarks) {
       $('library').hidden = !state.bookmarks
@@ -1792,7 +1809,45 @@
   $('new-folder').onclick = () => edit({ name: '', parent: folder })
   $('import-bookmarks').onclick = () => send('import_bookmarks')
   $('find-bookmark').oninput = showFolder
-  for (const [id, command] of [['visited', 'toggle_history'], ['library', 'toggle_bookmarks']]) {
+  let passages = [], noted
+  window.showMarks = list => { passages = list; showPassages() }
+  window.editNote = id => { noted = id; showPassages() }
+  const showPassages = () => {
+    if ($('marks').hidden) return
+    const words = $('find-mark').value.toLowerCase().split(/\s+/).filter(Boolean), rows = []
+    let last
+    for (const mark of passages) {
+      const all = [mark.title, mark.url, mark.quote, mark.note].join(' ').toLowerCase()
+      if (!words.every(word => all.includes(word))) continue
+      if (mark.url !== last) rows.push(entry(last = mark.url, mark.title))
+      const row = part('div', 'passage', ''), body = part('div', '', ''), quote = part('button', 'quote', ''), note = document.createElement('textarea')
+      quote.append(part('span', '', mark.quote))
+      quote.title = t`Ugrás ide az oldalon`
+      // The engine scrolls to these words by itself.
+      quote.onclick = () => go(mark.url + '#:~:text=' + encodeURIComponent(mark.quote.split('\n')[0].trim().slice(0, 200)).replace(/-/g, '%2D'))
+      note.value = mark.note
+      note.rows = 1
+      note.placeholder = note.ariaLabel = t`Jegyzet`
+      note.oninput = () => send('note', { id: mark.id, text: mark.note = note.value })
+      note.dataset.id = mark.id
+      body.append(quote, note)
+      row.append(body, tool('close', t`Kiemelés törlése`, () => {
+        send('unmark', { id: mark.id })
+        passages = passages.filter(other => other !== mark)
+        showPassages()
+      }))
+      rows.push(row)
+    }
+    $('passages').replaceChildren(...rows.length ? rows : [part('p', '', words.length ? t`Nincs ilyen jegyzet.` : t`Jelölj ki egy szöveget egy oldalon, és a jobb gomb menüjében válaszd a Kiemelést. Csak ezen a gépen tároljuk.`)])
+    const field = noted && $('passages').querySelector(`[data-id="${noted}"]`)
+    if (field) {
+      field.scrollIntoView({ block: 'center' })
+      field.focus()
+      noted = null
+    }
+  }
+  $('find-mark').oninput = showPassages
+  for (const [id, command] of [['marks', 'toggle_marks'], ['visited', 'toggle_history'], ['library', 'toggle_bookmarks']]) {
     $(id).querySelector('.head > div').append(shut(command))
     $(id).onkeydown = event => {
       if (event.key !== 'Escape') return
@@ -1858,7 +1913,8 @@
       [t`Zavartalan nézet`, 'toggle_bare', , 'bare'], [onPage && t`Kép a képben`, 'picture_in_picture'],
       [onPage && t`Képernyőkép az egész oldalról`, 'save_whole_page'], [onPage && t`Zavaró elem elrejtése`, 'toggle_hiding'],
       [onPage && t`Mentés későbbre`, 'save_later', { id: wares.active }],
-      [t`Előzmények`, 'toggle_history', , 'history'], [t`Könyvjelzők`, 'toggle_bookmarks', , 'bookmarks'], [t`Letöltések`, 'toggle_downloads', , 'downloads'],
+      [onPage && !wares.private && t`Kijelölt szöveg kiemelése`, 'mark', { note: false }],
+      [t`Előzmények`, 'toggle_history', , 'history'], [t`Könyvjelzők`, 'toggle_bookmarks', , 'bookmarks'], [t`Kiemelések és jegyzetek`, 'toggle_marks'], [t`Letöltések`, 'toggle_downloads', , 'downloads'],
       [t`Jelszavak`, 'passwords', { action: 'toggle' }], [t`Memóriahasználat`, 'toggle_memory'], [t`Beállítások`, 'toggle_settings', , 'settings'],
       [t`Kilépés (minden ablak)`, 'quit'],
     ].filter(([text]) => text)

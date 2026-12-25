@@ -10,12 +10,15 @@ The interface speaks English and Hungarian. It follows the language of Windows, 
 
 **Tabs and windows**
 
-- **Sleeping tabs:** a background tab falls asleep after 5 minutes (adjustable). After 30 minutes it gives its memory back, and reloads when you click it. Tabs that play sound, run a download or hold typed text are left alone. Minimise the window and the visible tab sleeps too.
+- **Sleeping tabs:** a background tab falls asleep after 5 minutes (adjustable). After 30 minutes it gives its memory back, and reloads when you click it. Tabs that play sound, run a download or hold typed text are left alone. Minimise the window and the visible tab sleeps too. On battery, or when the computer runs short of memory, tabs fall asleep sooner; a switch in the settings turns that off.
 - **Two layouts:** *Separate* keeps the tabs in a row of their own under the address. *Compact* puts everything in one row, where the active tab is the address bar.
 - **Several windows:** drag a tab out of the strip to give it its own window, or onto the strip of another window to move it there. The page does not reload.
 - **Windows come back:** after a restart each window has its tabs, place and size again. To close them all at once, choose Exit in the … menu; if you close them one by one, only the last one returns.
 - **Tab groups:** named groups, such as Work and School. The strip shows one group at a time.
 - **Split view:** two tabs side by side, with a line between them that you can drag. Right-click a tab, or use the menu.
+- **Quick view:** Shift+click opens a link in a page that floats over the one you are reading. Esc closes it, and a button turns it into a tab.
+- **Quick search:** press Ctrl twice to find a tab, a bookmark, a visited page or a command, such as “mute all tabs”.
+- **Page only:** F11 hides the bar. It comes back while the mouse is at the top.
 - **Tab overview:** every tab as a small picture, with search (Ctrl+Shift+A).
 - **Tab tools:** pin, duplicate, mute, reorder, and close the others or those to the right.
 - **Memory list:** shows how much memory each tab uses, and puts one to sleep with a click.
@@ -30,6 +33,7 @@ The interface speaks English and Hungarian. It follows the language of Windows, 
 - **Privacy report:** what was stopped on this page and which company it belonged to, with a 30-day summary on the start page.
 - **Private window:** keeps no history, and forgets cookies and logins when closed. Ad blocking works there too.
 - **Element hiding:** click an annoying box and it stays away from that site. You can bring it back at any time.
+- **Site permissions:** the settings list which sites may use the camera, the microphone, your location or notifications, and take it back with a click.
 - **No pop-ups:** a new window opens only after a click.
 
 **Everyday use**
@@ -37,11 +41,14 @@ The interface speaks English and Hungarian. It follows the language of Windows, 
 - **Passwords:** offers to save a login, and offers it again on the site's login page. It fills in only when you click. All logins can be viewed, searched and deleted in the settings. Imports and exports the CSV format of Chrome, Edge and Firefox.
 - **Downloads:** a button with the progress, and a list to pause, resume, stop, open or show a file. Downloads go on after their tab is closed.
 - **Bookmarks and history:** searched from the address bar, each with a page of its own. Bookmarks go into folders, in the order and with the names you like. Chrome's bookmarks can be brought over with one click. History is kept for 90 days.
+- **Highlights and notes:** select text on a page, right-click and choose Highlight. The colour is there again when you return, and a page of its own lists every passage with your notes. They are stored on your computer only.
+- **Media control:** a button lists the tabs that play something, to pause, skip or mute them from anywhere.
 - **Reading list, reader view, picture in picture,** and **full-page screenshots.**
 - **Start page** with your own background, bookmarks and recent pages. You choose which parts are shown.
 - **Extensions:** add one from a .zip or .crx file in the settings. See the limits below.
 - **Search engines:** Google, DuckDuckGo, Bing or Brave.
 - **Shortcuts of your own:** change them in the settings.
+- **Dark mode for every page:** turns light sites dark too. It is off by default, and a site can be left out from the menu.
 - **Light and dark theme,** and a top bar that can take on the colour of the site.
 
 | Shortcut | |
@@ -59,6 +66,9 @@ The interface speaks English and Hungarian. It follows the language of Windows, 
 | Ctrl+J | downloads |
 | Ctrl+Shift+O | bookmarks |
 | Ctrl+F | find in page |
+| Ctrl twice | quick search |
+| Shift+click | quick view |
+| F11 | page only |
 
 ### Extensions
 
@@ -126,8 +136,10 @@ Passwords are encrypted by Windows for your user account (DPAPI). Anyone who can
 
 ## Limits
 
-- There are no extensions, sync or automatic updates. When a new version is out, a button in the tab strip leads to the download page.
+- There is no sync, and no automatic updates. When a new version is out, a button in the tab strip leads to the download page.
 - Reader view finds the article by its paragraphs, so it may miss parts of an unusual page.
+- The media list shows the tabs of its own window. Previous and next work where the site supports them.
+- A highlight is found by its words, so it goes missing if the site rewrites that passage. Text inside embedded frames cannot be highlighted.
 - A hidden element can come back if the site renames its parts on every visit.
 - When YouTube changes its ads, the filter has to follow. Paid content that looks like an article is not always hidden.
 - Blocking the cookies of embedded sites relies on an undocumented WebView2 setting. If an engine update changes it, `node tests/privacy.mjs` will tell.
