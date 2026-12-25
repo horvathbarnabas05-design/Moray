@@ -59,13 +59,34 @@ pub struct Tab {
     pub group: String,
     pub playing: bool,
     pub muted: bool,
+    /// The user paused or resumed it from our bar: whether it stands now.
+    pub held: Option<bool>,
+    pub media: Media,
     /// What the site calls its colour, or shows at its top; `None` if that is grey.
     pub colour: Option<[u8; 3]>,
     /// When its current page began.
     pub arrived: Option<Instant>,
 }
 
+/// What the page says about what it plays.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Media {
+    pub title: String,
+    pub next: bool,
+    pub previous: bool,
+}
+
 impl Tab {
+    /// Whether our bar offers to control its sound.
+    pub fn has_media(&self) -> bool {
+        self.playing || self.held.is_some()
+    }
+
+    pub fn set_playing(&mut self, playing: bool) {
+        self.playing = playing;
+        self.held = self.held.map(|_| !playing);
+    }
+
     pub fn next_step(&self, now: Instant, limits: Limits) -> Step {
         let Some(since) = self.hidden_since else { return Step::Wait };
         let hidden = now.saturating_duration_since(since);
@@ -112,6 +133,8 @@ impl Tabs {
                 group: self.group.clone(),
                 playing: false,
                 muted: false,
+                held: None,
+                media: Media::default(),
                 colour: None,
                 arrived: None,
             },

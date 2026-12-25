@@ -62,7 +62,7 @@ use serde::{Deserialize, Serialize};
 use settings::{Layout, Settings, StartParts, Theme};
 use sites::{Sites, same_zoom};
 use store::{Favourite, Page, Place, SavedTab, SavedWindow, Store};
-use tabs::{Rest, Step, Tab, TabId, Tabs};
+use tabs::{Media, Rest, Step, Tab, TabId, Tabs};
 use tao::{
     dpi::LogicalSize,
     event::{Event, StartCause},
@@ -222,6 +222,8 @@ enum UserEvent {
     /// The icon of this page as a `data:` address.
     Icon(TabId, String, Option<String>),
     Playing(TabId, bool),
+    /// What `media.js` says about it, as JSON.
+    Media(TabId, String),
     /// An extension that the user chose, ready to be added; or what is wrong with it.
     Unpacked(std::result::Result<extensions::Package, String>),
     ExtensionAdded(windows::core::Result<()>),
@@ -400,6 +402,11 @@ enum UiCommand {
     FreeTab {
         id: TabId,
     },
+    ToggleMedia,
+    Media {
+        id: TabId,
+        action: MediaAction,
+    },
     ToggleDownloads,
     /// Something is running, and the bar wants fresh numbers.
     RefreshDownloads,
@@ -505,6 +512,7 @@ enum ExtraBar {
     Offer,
     Shield,
     Downloads,
+    Media,
     History,
     Bookmarks,
 }
@@ -538,6 +546,15 @@ enum PasswordCommand {
     },
     Export,
     Import,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum MediaAction {
+    Play,
+    Pause,
+    Next,
+    Previous,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -590,6 +607,8 @@ struct UiState<'a> {
     settings: Option<Settings>,
     about: Option<About<'a>>,
     memory: bool,
+    /// The list of what plays is open.
+    media: bool,
     downloads: bool,
     shield: Option<Summary>,
     hiding: Option<HidingBar>,
@@ -661,6 +680,8 @@ struct UiTab<'a> {
     group: &'a str,
     playing: bool,
     muted: bool,
+    /// Only if there is something to control, and whether it stands.
+    media: Option<(bool, &'a Media)>,
 }
 
 /// What all windows of the program share. Settings are copies, which `carry.rs` keeps the same.
@@ -1122,6 +1143,7 @@ impl Browser {
             .with_incognito(self.common.private)
             .with_initialization_script(include_str!("../ui/typed.js"))
             .with_initialization_script(include_str!("../ui/names.js"))
+            .with_initialization_script(include_str!("../ui/media.js"))
             .with_initialization_script(offer_script)
             .with_visible(false)
             .with_focused(false)
@@ -1462,8 +1484,42 @@ impl Browser {
             }
             UserEvent::Playing(id, playing) => {
                 if let Some(tab) = self.tabs.get_mut(id) {
-                    tab.playing = playing;
+                    tab.set_playing(playing);
                 }
+                if self.extra_bar == Some(ExtraBar::Media) {
+                    self.ask_media(id, "")?;
+                    self.layout()?;
+                }
+            }
+            UserEvent::Media(id, said) => {
+                // From the page, so it is only shown, never trusted.
+                if let (Some(tab), Ok(media)) = (self.tabs.get_mut(id), serde_json::from_str(&said)) {
+                    tab.media = media;
+                }
+            }
+            UserEvent::Ui(UiCommand::ToggleMedia) => {
+                let playing: Vec<_> =
+                    self.tabs.iter().filter(|tab| tab.has_media()).map(|tab| tab.id).collect();
+                for id in playing {
+                    self.ask_media(id, "")?;
+                }
+                self.toggle_bar(ExtraBar::Media)?;
+            }
+            UserEvent::Ui(UiCommand::Media { id, action }) => {
+                let Some(tab) = self.tabs.get_mut(id) else { return Ok(true) };
+                let what = match action {
+                    MediaAction::Play => "play",
+                    MediaAction::Pause => "pause",
+                    MediaAction::Next => "nexttrack",
+                    MediaAction::Previous => "previoustrack",
+                };
+                tab.held = Some(matches!(action, MediaAction::Pause));
+                if let (Rest::Asleep, Some(view)) = (tab.rest, self.views.get(&id)) {
+                    // SAFETY: `view` is alive and we are on its thread.
+                    unsafe { view.webview().cast::<ICoreWebView2_3>()?.Resume()? };
+                    (tab.rest, tab.hidden_since) = (Rest::Awake, Some(Instant::now()));
+                }
+                self.ask_media(id, what)?;
             }
             UserEvent::Ui(UiCommand::MoveTab { id, index }) => self.tabs.move_to(id, index),
             UserEvent::Ui(UiCommand::ToggleMute { id }) => self.toggle_mute(id)?,
@@ -1481,6 +1537,8 @@ impl Browser {
                     tab.url = url;
                     if new_page {
                         tab.icon_unsure = false;
+                        tab.held = None;
+                        tab.media = Media::default();
                         tab.arrived = Some(Instant::now());
                     }
                     if !self.common.private {
@@ -1792,6 +1850,15 @@ impl Browser {
         tab.muted = !tab.muted;
         // A released tab has no view; its next one starts muted.
         self.views.get(&id).map_or(Ok(()), |view| set_muted(view, tab.muted))
+    }
+
+    /// Tells the page to do `what`, if anything, and asks what it plays.
+    fn ask_media(&self, id: TabId, what: &str) -> Result<()> {
+        let Some(view) = self.views.get(&id) else { return Ok(()) };
+        let proxy = self.proxy.clone();
+        Ok(view.evaluate_script_with_callback(&format!("window.__morayMedia?.('{what}')"), move |said| {
+            post(&proxy, UserEvent::Media(id, said));
+        })?)
     }
 
     /// Windows' own menu, because our strip is too low to hold one. Rows without a text are lines.
@@ -2166,7 +2233,7 @@ impl Browser {
 
     fn release(&mut self, id: TabId) {
         if let Some(tab) = self.tabs.get_mut(id) {
-            (tab.rest, tab.playing) = (Rest::Released, false);
+            (tab.rest, tab.playing, tab.held) = (Rest::Released, false, None);
             self.views.remove(&id);
             self.senders.remove(&id);
         }
@@ -2900,6 +2967,7 @@ impl Browser {
                 notice: &self.notice,
             }),
             memory: self.extra_bar == Some(ExtraBar::Memory),
+            media: self.extra_bar == Some(ExtraBar::Media),
             downloads: self.extra_bar == Some(ExtraBar::Downloads),
             shield: (self.extra_bar == Some(ExtraBar::Shield)).then(|| self.stopped_here()),
             hiding: (self.extra_bar == Some(ExtraBar::Hiding)).then(|| HidingBar {
@@ -2926,6 +2994,7 @@ impl Browser {
                     group: &tab.group,
                     playing: tab.playing,
                     muted: tab.muted,
+                    media: tab.has_media().then(|| (tab.held.unwrap_or(!tab.playing), &tab.media)),
                 })
                 .collect(),
             active: self.tabs.active().map(|tab| tab.id),
@@ -3046,6 +3115,10 @@ impl Browser {
             Some(ExtraBar::Memory) => (self.tabs.iter().count().min(MEMORY_ROWS) + 1) as f64 * ROW_HEIGHT,
             Some(ExtraBar::Shield) => {
                 (self.stopped_here().owners.len().min(SHIELD_ROWS) + 1) as f64 * ROW_HEIGHT
+            }
+            Some(ExtraBar::Media) => {
+                let count = self.tabs.iter().filter(|tab| tab.has_media()).count();
+                (count.min(MEMORY_ROWS) + 1) as f64 * ROW_HEIGHT
             }
             Some(ExtraBar::Downloads) => {
                 (self.common.downloads.borrow().len().min(DOWNLOAD_ROWS) + 1) as f64 * ROW_HEIGHT
