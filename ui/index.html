@@ -463,6 +463,7 @@
       <section id="topic-privacy" hidden>
         <h2>Adatvédelem</h2>
         <label class="row"><span>Más webhelyek sütijeinek tiltása<small>A következő indításkor lép életbe. Ha egy oldalon emiatt nem megy a belépés, ott elég a pajzsot kikapcsolni.</small></span><input type="checkbox" id="block_cookies"></label>
+        <label class="row"><span>Sütiablakok elrejtése<small>Nem fogad el semmit, csak eltünteti a kérdést. Ha egy oldal emiatt nem működik, ott elég a pajzsot kikapcsolni.</small></span><input type="checkbox" id="hide_notices"></label>
         <div class="row"><span>Előzmények<small>A könyvjelzők, az olvasólista és a bejelentkezéseid megmaradnak.</small></span><button id="clear-history">Összes törlése…</button></div>
       </section>
       <section id="topic-downloads" hidden>
@@ -1343,7 +1344,7 @@
   }
   $('settings').onchange = event => {
     if (event.target.id === 'picture') return
-    const names = ['language', 'search', 'theme', 'layout', 'block_cookies', 'tint', 'ask_where']
+    const names = ['language', 'search', 'theme', 'layout', 'block_cookies', 'hide_notices', 'tint', 'ask_where']
     const chosen = { ...Object.fromEntries(names.map(name => [name, choice(name)])), sleep: Number(choice('sleep')) }
     const id = event.target.id || event.target.name // a radio button has only the name
     wanted.set(id, chosen[id])

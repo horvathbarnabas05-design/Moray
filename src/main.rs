@@ -38,6 +38,7 @@ use std::{
     sync::{
         Arc, OnceLock,
         atomic::{AtomicU32, Ordering},
+        mpsc,
     },
     time::{Duration, Instant},
 };
@@ -564,6 +565,8 @@ struct Common {
     apps: Rc<RefCell<Apps>>,
     settings: Settings,
     settings_file: PathBuf,
+    /// Tells the lists when the setting of that name changes.
+    hide_notices: mpsc::Sender<bool>,
     /// The setting of that name, for the pages that are open already.
     ask_where: Rc<Cell<bool>>,
     background_file: PathBuf,
@@ -659,7 +662,6 @@ impl Browser {
         let session_lock = if private || app.is_some() { None } else { lock() };
         let blocker = Rc::new(Blocker::new(data.join("allowed-sites.txt"), !private));
         let filters = anywhere.clone();
-        block::keep_updated(data.join("filters"), move |engine| post(&filters, UserEvent::Filters(engine)));
         if !private && app.is_none() {
             let news = anywhere;
             update::watch(data.join("release.json"), move |version| post(&news, UserEvent::Update(version)));
@@ -669,6 +671,9 @@ impl Browser {
         let background_file = data.join("background.jpg");
         let settings_file = data.join("settings.json");
         let settings = Settings::load(&settings_file);
+        let hide_notices = block::keep_updated(data.join("filters"), settings.hide_notices, move |engine| {
+            post(&filters, UserEvent::Filters(engine))
+        });
         // Browsing goes on without it; the tests notice if the engine changes its settings file.
         if let Err(error) = cookies::set(&data, settings.block_cookies, &blocker.allowed()) {
             eprintln!("cookies of other sites: {error}");
@@ -679,6 +684,7 @@ impl Browser {
             apps: Rc::new(RefCell::new(apps)),
             settings,
             settings_file,
+            hide_notices,
             background_file,
             downloads: Rc::default(),
             ask_where: Rc::new(Cell::new(settings.ask_where)),
@@ -1458,6 +1464,9 @@ impl Browser {
 
     fn change_settings(&mut self, settings: Settings) -> Result<()> {
         self.common.ask_where.set(settings.ask_where);
+        if settings.hide_notices != self.common.settings.hide_notices {
+            self.common.hide_notices.send(settings.hide_notices)?;
+        }
         self.common.settings = settings;
         self.apply_language()?;
         self.apply_theme()?;

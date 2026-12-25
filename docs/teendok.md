@@ -63,3 +63,4 @@ Safari-szerű kinézet és működés (a motor marad WebView2):
 47. ~~Angol felület a magyar mellett, a Windows nyelve vagy a beállítás szerint~~ ✔ (új nyelvhez egy szótárfájl és a `tr!` szövegei kellenek; a weboldalak jobb gombos menüjét a motor adja, az a Windows nyelvén marad)
 
 Nyitott: nincs digitális aláírás. Egy megnyitott helyi HTML-fájl képei és keretei hálózati megosztásra mutathatnak, ezt nem vizsgáltuk.
+48. ~~Sütiablakok elrejtése külön szűrőlistával, kapcsolóval~~ ✔ (nem fogad el semmit; az „elfogadod vagy fizetsz” falak, például a Guardian és a heise oldalán, megmaradnak)

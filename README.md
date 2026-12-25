@@ -23,6 +23,7 @@ The interface speaks English and Hungarian. It follows the language of Windows, 
 **Privacy**
 
 - **Ad blocking:** Brave's filter engine with EasyList, EasyPrivacy and the Hungarian hufilter list. It also removes YouTube's video ads. The shield switches it off for a site.
+- **No cookie questions:** the windows that ask about cookies are hidden with the EasyList Cookie list; nothing is accepted. A switch in the settings brings them back. Sites that only let you in if you accept or pay still ask.
 - **Tracking protection:** other sites embedded in a page neither get nor leave cookies, and tracking codes (`utm_…`, `fbclid`, `gclid` and the like) are cut from links.
 - **Privacy report:** what was stopped on this page and which company it belonged to, with a 30-day summary on the start page.
 - **Private window:** keeps no history, and forgets cookies and logins when closed. Ad blocking works there too.

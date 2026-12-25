@@ -76,6 +76,8 @@ pub struct Settings {
     pub sleep: u32,
     /// Other sites' cookies are kept away; see `cookies.rs`.
     pub block_cookies: bool,
+    /// The windows that ask about cookies stay out of sight.
+    pub hide_notices: bool,
     /// The bar takes the colour of the site.
     pub tint: bool,
     /// Ask for the place of every download.
@@ -92,6 +94,7 @@ impl Default for Settings {
             layout: Layout::default(),
             sleep: 5,
             block_cookies: true,
+            hide_notices: true,
             tint: true,
             ask_where: false,
             start: StartParts::default(),
@@ -144,6 +147,7 @@ mod tests {
             layout: Layout::Compact,
             sleep: 0,
             block_cookies: false,
+            hide_notices: false,
             tint: false,
             ask_where: true,
             start: StartParts { recent: false, ..StartParts::default() },

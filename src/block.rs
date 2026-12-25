@@ -6,6 +6,7 @@ use std::{
     error::Error,
     fs,
     path::{Path, PathBuf},
+    sync::mpsc::{RecvTimeoutError, Sender, channel},
     thread,
     time::Duration,
 };
@@ -19,6 +20,8 @@ const LISTS: [(&str, &str); 3] = [
     ("easyprivacy.txt", "https://easylist.to/easylist/easyprivacy.txt"),
     ("hufilter.txt", "https://cdn.jsdelivr.net/gh/hufilter/hufilter@gh-pages/hufilter.txt"),
 ];
+/// Hides the windows that ask about cookies. The answer stays unsaid.
+const COOKIE_LIST: (&str, &str) = ("cookies.txt", "https://secure.fanboy.co.nz/fanboy-cookiemonster_ubo.txt");
 const MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const CHECK_EVERY: Duration = Duration::from_secs(10 * 60);
 
@@ -88,7 +91,10 @@ impl Blocker {
     pub fn site_css(&self, page: &str) -> String {
         let engine = self.engine.borrow();
         let (Some(engine), true) = (&*engine, self.is_on(page)) else { return String::new() };
-        css(engine.url_cosmetic_resources(page).hide_selectors)
+        let site = engine.url_cosmetic_resources(page);
+        let mut css = css(site.hide_selectors);
+        css.extend(site.procedural_actions.iter().filter_map(|rule| style(rule)));
+        css
     }
 
     /// CSS for the general rules that match the classes and ids on this page.
@@ -103,6 +109,21 @@ impl Blocker {
     }
 }
 
+/// Rules that restyle instead of hiding, such as one that lets a page scroll again.
+/// Those that need more than CSS are left out.
+fn style(rule: &str) -> Option<String> {
+    let rule: serde_json::Value = serde_json::from_str(rule).ok()?;
+    let [selector] = rule["selector"].as_array()?.as_slice() else { return None };
+    let is = |part: &serde_json::Value, kind| part["type"].as_str() == Some(kind);
+    if !is(selector, "css-selector") || !is(&rule["action"], "style") {
+        return None;
+    }
+    let (selector, style) = (selector["arg"].as_str()?, rule["action"]["arg"].as_str()?);
+    // A list may restyle, not load anything.
+    let harmless = !style.contains(['{', '}', '\\']) && !style.to_lowercase().contains("url(");
+    harmless.then(|| format!("{selector}{{{style}}}"))
+}
+
 /// One rule per selector: a browser drops a whole rule if any selector in it is bad.
 pub fn css(selectors: impl IntoIterator<Item = String>) -> String {
     selectors.into_iter().map(|selector| selector + "{display:none!important}").collect()
@@ -113,17 +134,23 @@ pub fn host(page: &str) -> Option<String> {
 }
 
 /// Calls `ready` with an engine from the stored lists, then again after each update.
-pub fn keep_updated(dir: PathBuf, ready: impl Fn(Engine) + Send + 'static) {
+/// `hide_notices` adds the list against cookie notices; what is sent to the result changes that.
+pub fn keep_updated(
+    dir: PathBuf,
+    mut hide_notices: bool,
+    ready: impl Fn(Engine) + Send + 'static,
+) -> Sender<bool> {
+    let (sender, changes) = channel();
     thread::spawn(move || {
         if let Err(error) = fs::create_dir_all(&dir) {
             eprintln!("filter folder: {error}");
         }
-        if let Some(engine) = build(&dir) {
+        if let Some(engine) = build(&dir, hide_notices) {
             ready(engine);
         }
         loop {
             let mut changed = false;
-            for (name, url) in LISTS {
+            for (name, url) in lists(hide_notices) {
                 let file = dir.join(name);
                 if is_fresh(&file) {
                     continue;
@@ -133,12 +160,26 @@ pub fn keep_updated(dir: PathBuf, ready: impl Fn(Engine) + Send + 'static) {
                     Err(error) => eprintln!("{name}: {error}"), // keep the old list, retry later
                 }
             }
-            if changed && let Some(engine) = build(&dir) {
+            if changed && let Some(engine) = build(&dir, hide_notices) {
                 ready(engine);
             }
-            thread::sleep(CHECK_EVERY);
+            match changes.recv_timeout(CHECK_EVERY) {
+                Ok(choice) => {
+                    hide_notices = choice;
+                    if let Some(engine) = build(&dir, hide_notices) {
+                        ready(engine);
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
         }
     });
+    sender
+}
+
+fn lists(hide_notices: bool) -> impl Iterator<Item = (&'static str, &'static str)> {
+    LISTS.into_iter().chain(hide_notices.then_some(COOKIE_LIST))
 }
 
 /// Downloaded within a day.
@@ -163,10 +204,10 @@ pub fn download(url: &str, file: &Path, valid: impl Fn(&[u8]) -> bool) -> Result
     Ok(fs::rename(&temporary, file)?)
 }
 
-fn build(dir: &Path) -> Option<Engine> {
+fn build(dir: &Path, hide_notices: bool) -> Option<Engine> {
     let mut filters = FilterSet::new(false);
     let mut found = false;
-    for (name, _) in LISTS {
+    for (name, _) in lists(hide_notices) {
         if let Ok(text) = fs::read_to_string(dir.join(name)) {
             filters.add_filter_list(text, ParseOptions::default());
             found = true;
@@ -191,7 +232,7 @@ mod tests {
         let (page, ad) = ("https://news.test/a", "https://cdn.ads.test/x.js");
         let blocker = Blocker::new(dir.join("allowed.txt"), true);
         assert!(!blocker.blocks(ad, page, "script"), "nothing is blocked before the lists load");
-        blocker.set_engine(build(&dir).ok_or("no engine")?);
+        blocker.set_engine(build(&dir, false).ok_or("no engine")?);
 
         assert!(blocker.blocks(ad, page, "script"));
         assert!(!blocker.blocks("https://ads.test/ok.js", page, "script"), "exception rule");
@@ -205,6 +246,18 @@ mod tests {
         assert_eq!(blocker.site_css(page), ".promo{display:none!important}");
         assert_eq!(blocker.names_css(page, &names, &[]), ".banner{display:none!important}");
         assert_eq!(blocker.names_css("https://quiet.test/", &names, &[]), "");
+
+        fs::write(
+            dir.join("cookies.txt"),
+            "[Adblock Plus 2.0]\nnews.test##.consent\nnews.test##body:style(overflow: auto !important)\n\
+             news.test##p:style(background: url(https://spy.test/) !important)\n",
+        )?;
+        blocker.set_engine(build(&dir, true).ok_or("no engine")?);
+        let css = blocker.site_css(page);
+        assert!(css.contains(".consent{display:none!important}"));
+        assert!(css.contains("body{overflow: auto !important}") && !css.contains("spy"), "{css}");
+        blocker.set_engine(build(&dir, false).ok_or("no engine")?);
+        assert!(!blocker.site_css(page).contains("consent"));
 
         blocker.toggle("https://www.youtube.com/watch?v=1")?;
         assert!(blocker.youtube_script().contains(r#"!["www.youtube.com"].includes"#));

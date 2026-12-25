@@ -71,6 +71,8 @@
   "Ezt kérdezi a böngésző, ha nem webcímet írsz a címsorba.": "Asked when you type something other than a web address.",
   "Más webhelyek sütijeinek tiltása": "Block cookies of other sites",
   "A következő indításkor lép életbe. Ha egy oldalon emiatt nem megy a belépés, ott elég a pajzsot kikapcsolni.": "Takes effect at the next start. If you cannot log in to a site because of it, turn off the shield there.",
+  "Sütiablakok elrejtése": "Hide cookie notices",
+  "Nem fogad el semmit, csak eltünteti a kérdést. Ha egy oldal emiatt nem működik, ott elég a pajzsot kikapcsolni.": "Accepts nothing, only puts the question out of sight. If a site does not work because of it, turn off the shield there.",
   "Előzmények": "History",
   "A könyvjelzők, az olvasólista és a bejelentkezéseid megmaradnak.": "Your bookmarks, reading list and logins stay.",
   "Összes törlése…": "Delete all…",
