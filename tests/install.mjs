@@ -1,6 +1,6 @@
 // Installs from the setup file and removes it again, clicking the real dialogs.
 // Folders are temporary, but the registry is the real one, so an installed Moray stops the test.
-// Usage: node tests/install.mjs [path to moray.exe]
+// Usage: node tests/install.mjs [path to moray.exe]; with MORAY_LANGUAGE=en it expects the English texts
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
@@ -8,6 +8,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { answer, sleep, step, until } from './driver.mjs'
 
+const texts = process.env.MORAY_LANGUAGE === 'en' ? [/^Install Moray \d/, /^Remove Moray\?/, /^Moray has been removed/]
+  : [/^Telepíted a Moray/, /^Eltávolítod/, /^A Moray böngészőt eltávolítottam/]
 const LISTING = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Moray'
 const CLIENT = 'HKCU\\Software\\Clients\\StartMenuInternet\\Moray'
 const known = key => { try { return execFileSync('reg', ['query', key, '/s'], { stdio: 'pipe' }).toString() } catch { return '' } }
@@ -30,7 +32,7 @@ const stopInstalled = () => powershell('Get-Process moray -ErrorAction SilentlyC
 const running = async () => (await (await fetch('http://127.0.0.1:9346/json')).json()).some(t => t.title === 'Moray UI')
 
 try {
-  assert.match(await answer(start(setup).pid), /^Telepíted a Moray/)
+  assert.match(await answer(start(setup).pid), texts[0])
   await until('installed browser', running)
   assert.equal(powershell('(New-Object -ComObject WScript.Shell).CreateShortcut($env:LNK).TargetPath').toLowerCase(), exe.toLowerCase())
   assert.ok(known(LISTING).includes(`"${exe}" --uninstall`))
@@ -38,7 +40,7 @@ try {
   step('setup installs, adds the shortcut and starts the browser')
 
   const remover = start(exe, '--uninstall')
-  assert.match(await answer(remover.pid), /^Eltávolítod/)
+  assert.match(await answer(remover.pid), texts[1])
   await sleep(300)
   assert.ok(known(LISTING) && existsSync(shortcut))
   stopInstalled() // both the browser and the waiting remover
@@ -54,7 +56,7 @@ try {
   await sleep(1000)
   const last = start(exe, '--uninstall')
   await answer(last.pid)
-  assert.match(await answer(last.pid), /^A Moray böngészőt eltávolítottam/)
+  assert.match(await answer(last.pid), texts[2])
   await until('files gone', () => !existsSync(join(home, 'Programs', 'Moray')))
   assert.ok(!existsSync(shortcut) && !known(LISTING) && !known(CLIENT))
   assert.ok(existsSync(join(data, 'pages.db')))

@@ -36,7 +36,7 @@ try {
     if (process.argv[3]) writeFileSync(join(process.argv[3], `settings-${nth}.png`), Buffer.from((await ui.call('Page.captureScreenshot')).data, 'base64'))
   }
   assert.match(await ui.run(`$('folder-path').textContent`), /^[A-Z]:\\/)
-  assert.equal(await ui.run(`$('version').textContent`), '0.1.0')
+  assert.equal(await ui.run(`$('version').textContent`), '0.2.0')
   step('every topic opens, and the page fills the window')
 
   const open = () => ui.run(`!$('settings').hidden`)
