@@ -39,7 +39,8 @@
   #strip { flex: none; display: flex; align-items: center; height: 38px; padding: 0 8px 6px; gap: 3px; overflow: hidden; app-region: drag; background: var(--face);
     box-shadow: inset 0 -1px color-mix(in srgb, var(--text) 10%, transparent) }
   .app #strip { height: 40px; padding: 0 138px 0 0 }
-  #strip button, #bar button, #field, .tab, #top-edge, #window { app-region: no-drag }
+  /* The row of tabs is one piece: with one for each tab and its buttons the engine slowed down, and once hung. */
+  #strip > button, #app button, #bar > button, #bar > div > button, #field, #tabs, #top-edge, #window { app-region: no-drag }
   #top-edge { position: absolute; z-index: 2; inset: 0 0 auto; height: 4px; cursor: ns-resize }
   .maximised #top-edge { display: none }
   #window { position: absolute; z-index: 1; top: 0; right: 0; display: flex; height: 46px }
@@ -96,7 +97,7 @@
     align-items: center; gap: 12px; height: 46px; padding: 0 0 0 8px; background: var(--face); app-region: drag }
   #bar > div { display: flex; align-items: center; gap: 2px }
   #bar > :last-child { justify-content: flex-end; padding-right: 146px }
-  #bar button { width: 34px; height: 32px; padding: 0 }
+  #bar > div > button { width: 34px; height: 32px; padding: 0 }
   #bar #field { position: relative; gap: 0; height: 32px; border-radius: 10px; background: var(--field); overflow: hidden }
   #field:hover { background: color-mix(in srgb, var(--text) 5%, var(--field)) }
   #field:focus-within:has(#address:focus) { outline: 2px solid var(--accent); outline-offset: -2px }
@@ -108,6 +109,40 @@
   #place { flex: 1; min-width: 0; height: 100%; position: relative }
   #address { width: 100%; height: 100%; padding: 0 12px; border: 0; outline: 0; background: none; color: inherit; font: inherit; font-size: 14px }
   #address:not(:focus)::placeholder { text-align: center }
+  /* One row: the tabs stand in the bar, and the address lies on the open one. It never moves into the tab,
+     because the tabs are drawn anew all the time and would take a half typed address with them. */
+  .compact #bar { display: flex; gap: 8px; position: relative }
+  .compact #strip { display: contents }
+  .compact #star { display: none }
+  .compact #bar #tabs { flex: 0 1 auto; align-items: stretch; gap: 3px; margin: 0 auto }
+  .compact #bar > :last-child { margin-left: 16px } /* a place to grab, however many tabs there are */
+  .compact .tab { flex: 0 1 auto; width: 200px; padding: 0 10px }
+  .compact .tab.pinned { flex: none; width: 40px; padding: 0 }
+  .compact .name { text-align: left }
+  .compact #site { line-height: 32px }
+  /* On a small tab the cross would leave no place to click, and beside the icon no letter fits. */
+  .compact .tab:not(.active, .pinned) { container-type: inline-size }
+  @container (min-width: 64px) { .tab:is(:hover, :focus-within) .name { padding-right: 20px } }
+  @container (max-width: 63.9px) { .close { display: none } .favicon:not(:empty) + .name { flex: 0 1 0; padding: 0 } }
+  .compact .tab.active { flex: 0 1 auto; width: 560px; min-width: 220px; justify-content: flex-start; padding: 0 30px 0 10px; anchor-name: --open }
+  .compact .tab.active .name { flex: 1 }
+  .compact .tab.active:not(.dragged) .name { color: transparent }
+  .compact .tab.pinned.active .favicon { position: static }
+  .compact .tab.pinned.active .sound { position: relative; width: 24px; height: 24px }
+  .compact .tab.pinned.active .close { display: block }
+  .compact #bar #field { position: absolute; position-anchor: --open; top: anchor(top); bottom: anchor(bottom); left: calc(anchor(left) + 30px); right: calc(anchor(right) + 28px); z-index: 1; background: none }
+  .compact #bar:has(.active .sound) #field { right: calc(anchor(right) + 56px) }
+  .compact #bar:has(.dragged) #field { visibility: hidden }
+  .compact:has(#insecure:not([hidden])) .tab.active { min-width: 330px } /* the warning must not push the name out */
+  @media (max-width: 700px) {
+    .compact .tab.active, .compact:has(#insecure:not([hidden])) .tab.active { min-width: 200px }
+    .compact #insecure { font-size: 0 }
+    .compact #insecure::before { content: "!"; font-size: 14px; font-weight: 700 }
+  }
+  @media (max-width: 560px) {
+    .compact .tab.active, .compact:has(#insecure:not([hidden])) .tab.active { min-width: 126px }
+    .compact #forward, .compact #reload { display: none }
+  }
   /* While nobody types, only the site's name shows. If it is too long, its end stays: that part says whose site it is. */
   #site { display: none; position: absolute; inset: 0; padding: 0 12px; pointer-events: none; line-height: 30px; font-size: 14px;
     text-align: center; direction: rtl; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
@@ -123,6 +158,18 @@
   #shield[aria-pressed=true]:enabled { color: var(--accent) }
   #shield[aria-pressed=true] .off, #shield[aria-pressed=false] .on { display: none }
 
+  #settings { height: 84px }
+  #choices { display: grid; grid-template-rows: 32px 32px; grid-auto-flow: column; gap: 6px 20px }
+  #choices label { display: flex; align-items: center; justify-content: space-between; gap: 8px }
+  #choices select { margin: 0 }
+  #layout { flex: none; display: flex; align-items: center; gap: 4px; margin: 0 12px 0 0; padding: 0; border: 0 }
+  #layout legend { float: left; margin-right: 4px; padding: 0 }
+  #layout label { position: relative; padding: 4px 8px; text-align: center; border-radius: 9px }
+  #layout label:hover { background: color-mix(in srgb, currentColor 10%, transparent) }
+  #layout input { position: absolute; inset: 0; opacity: 0; margin: 0 }
+  #layout svg { width: 68px; height: 42px; margin-bottom: 2px; border-radius: 6px; stroke: none; box-shadow: 0 0 0 1px var(--edge) }
+  #layout :checked + svg { box-shadow: 0 0 0 2px var(--accent) }
+  #layout :focus-visible + svg { box-shadow: 0 0 0 2px var(--accent), 0 0 0 4px var(--face), 0 0 0 6px var(--accent) }
   .extra { flex: none; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 12px; overflow-x: auto;
     white-space: nowrap; background: var(--face); border-top: 1px solid color-mix(in srgb, var(--text) 12%, transparent) }
   .extra button, .extra select { height: 32px; padding: 0 12px; background: var(--field); border: 1px solid var(--edge); border-radius: 7px }
@@ -273,9 +320,9 @@
     <button id="app-back" title="Vissza (Alt+←)" aria-label="Vissza"><svg aria-hidden="true"><use href="#i-back"/></svg></button>
     <b></b><span title="Ezt a webhelyet látod"></span>
   </div>
-  <button id="group" title="Lapcsoport – kattintásra az összes lap (Ctrl+Shift+A)" hidden></button>
+  <button type="button" id="group" title="Lapcsoport – kattintásra az összes lap (Ctrl+Shift+A)" hidden></button>
   <div id="tabs"></div>
-  <button id="update" title="Megnyitja a letöltés oldalát" hidden></button>
+  <button type="button" id="update" title="Megnyitja a letöltés oldalát" hidden></button>
   <span id="private" title="Az előzmények, a sütik és a belépések a privát ablakok bezárásakor elvesznek" hidden>Privát</span>
   <div id="window">
     <button id="minimise" title="Kis méret" aria-label="Kis méret"><svg aria-hidden="true"><use href="#i-minimise"/></svg></button>
@@ -306,37 +353,41 @@
   <button id="never">Ezen az oldalon soha</button>
 </div>
 <div id="settings" class="extra" hidden>
-  <label for="search">Kereső</label>
-  <select id="search">
-    <option value="google">Google</option>
-    <option value="duckduckgo">DuckDuckGo</option>
-    <option value="bing">Bing</option>
-    <option value="brave">Brave Search</option>
-  </select>
-  <label for="theme">Téma</label>
-  <select id="theme">
-    <option value="auto">Mint a Windowsban</option>
-    <option value="light">Világos</option>
-    <option value="dark">Sötét</option>
-  </select>
-  <label for="tint">Sáv színe</label>
-  <select id="tint" title="Fehér, szürke és fekete oldalaknál mindig a saját színe marad">
-    <option value="true">a webhelyé</option>
-    <option value="false">mindig a sajátja</option>
-  </select>
-  <label for="sleep">Háttérlapok altatása</label>
-  <select id="sleep" title="Az alvó lap hatszor ennyi idő után a memóriát is elengedi">
-    <option value="2">2 perc után</option>
-    <option value="5">5 perc után</option>
-    <option value="15">15 perc után</option>
-    <option value="60">1 óra után</option>
-    <option value="0">soha</option>
-  </select>
-  <label for="block_cookies">Más webhelyek sütijei</label>
-  <select id="block_cookies" title="A következő indításkor lép életbe. Ha egy oldalon emiatt nem megy a belépés, ott elég a pajzsot kikapcsolni.">
-    <option value="true">tiltva</option>
-    <option value="false">engedve</option>
-  </select>
+  <fieldset id="layout">
+    <legend>Lapok elrendezése</legend>
+    <label title="Fent a cím, alatta végig a lapok"><input type="radio" name="layout" value="separate">
+      <svg viewBox="0 0 68 42" aria-hidden="true"><path fill="var(--raised)" d="M0 0h68v42H0z"/><path fill="var(--field)" d="M0 0h68v21H0z"/><rect x="18" y="4" width="32" height="5" rx="2.5" fill="var(--dim)"/><rect x="4" y="13" width="19" height="5" rx="2" fill="var(--accent)"/><path fill="var(--edge)" d="M25 13h19v5H25zM46 13h18v5H46z"/></svg>Külön</label>
+    <label title="Egy sor: az aktív lap maga a címsor, több hely jut az oldalnak"><input type="radio" name="layout" value="compact">
+      <svg viewBox="0 0 68 42" aria-hidden="true"><path fill="var(--raised)" d="M0 0h68v42H0z"/><path fill="var(--field)" d="M0 0h68v13H0z"/><rect x="19" y="4" width="30" height="5" rx="2" fill="var(--accent)"/><path fill="var(--edge)" d="M6 4h11v5H6zM51 4h11v5H51z"/></svg>Tömör</label>
+  </fieldset>
+  <div id="choices">
+    <label>Kereső <select id="search">
+      <option value="google">Google</option>
+      <option value="duckduckgo">DuckDuckGo</option>
+      <option value="bing">Bing</option>
+      <option value="brave">Brave Search</option>
+    </select></label>
+    <label>Téma <select id="theme">
+      <option value="auto">Mint a Windowsban</option>
+      <option value="light">Világos</option>
+      <option value="dark">Sötét</option>
+    </select></label>
+    <label>Sáv színe <select id="tint" title="Fehér, szürke és fekete oldalaknál mindig a saját színe marad">
+      <option value="true">a webhelyé</option>
+      <option value="false">mindig a sajátja</option>
+    </select></label>
+    <label>Háttérlapok altatása <select id="sleep" title="Az alvó lap hatszor ennyi idő után a memóriát is elengedi">
+      <option value="2">2 perc után</option>
+      <option value="5">5 perc után</option>
+      <option value="15">15 perc után</option>
+      <option value="60">1 óra után</option>
+      <option value="0">soha</option>
+    </select></label>
+    <label>Más webhelyek sütijei <select id="block_cookies" title="A következő indításkor lép életbe. Ha egy oldalon emiatt nem megy a belépés, ott elég a pajzsot kikapcsolni.">
+      <option value="true">tiltva</option>
+      <option value="false">engedve</option>
+    </select></label>
+  </div>
 </div>
 <main>
   <div id="found" role="listbox" aria-label="Könyvjelzők és előzmények" hidden></div>
@@ -498,13 +549,15 @@
   }
   $('group').onclick = $('all-tabs').onclick = () => send('toggle_overview')
 
+  onresize = () => $('tabs').querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+
   // Dragging a tab: the others make room, and Rust gets the new place at the end.
   let drag = null
   $('tabs').onpointerdown = event => {
     const box = event.target.closest('.tab')
     if (box && event.button === 0 && !event.target.closest('.close, .sound')) drag = { box, x: event.clientX }
   }
-  $('tabs').onpointermove = event => {
+  onpointermove = event => { // of the whole window: beside the open tab the address may be under the mouse
     if (!drag) return
     const dx = event.clientX - drag.x
     if (!drag.moved) {
@@ -527,7 +580,7 @@
       other.style.transform = shift ? `translateX(${shift}px)` : ''
     })
   }
-  $('tabs').onpointerup = $('tabs').onpointercancel = () => {
+  onpointerup = onpointercancel = () => {
     if (drag?.moved) {
       drawn = '' // the answer has to redraw the strip even if nothing changed
       send('move_tab', { id: Number(drag.box.dataset.id), index: drag.to })
@@ -576,6 +629,12 @@
     document.documentElement.classList.toggle('private', state.private)
     $('private').hidden = !state.private
     document.documentElement.classList.toggle('app', state.app)
+    const compact = state.layout === 'compact' && !state.app
+    if (document.documentElement.classList.toggle('compact', compact) !== ($('tabs').parentNode === $('bar'))) {
+      const row = ['group', 'tabs', 'update', 'private'].map($)
+      compact ? $('field').before(...row) : $('window').before(...row)
+      drawn = '' // brings the open tab into view
+    }
     $('app').hidden = !state.app
     if (state.app) {
       const [, title, site] = $('app').children
@@ -625,6 +684,7 @@
           box.append(sound)
         }
         box.append(close)
+        for (const button of box.querySelectorAll('button')) button.type = 'button' // in one row they stand in the form of the address
         return box
       }))
       $('tabs').querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -676,6 +736,7 @@
 
     $('settings').hidden = !state.settings
     for (const [id, value] of Object.entries(state.settings ?? {})) $(id).value = value
+    if (state.settings) $('layout').querySelector(`[value=${state.settings.layout}]`).checked = true
 
     $('update').hidden = !state.update
     $('update').textContent = 'Új változat: ' + state.update
@@ -969,7 +1030,7 @@
     send('menu', { right, bottom })
   }
   $('settings').onchange = () =>
-    send('settings', { search: $('search').value, theme: $('theme').value, sleep: Number($('sleep').value), block_cookies: $('block_cookies').value === 'true', tint: $('tint').value === 'true' })
+    send('settings', { search: $('search').value, theme: $('theme').value, layout: $('layout').querySelector(':checked').value, sleep: Number($('sleep').value), block_cookies: $('block_cookies').value === 'true', tint: $('tint').value === 'true' })
 
   $('star').onclick = () => send('toggle_bookmark')
   $('shield').onclick = () => send('toggle_shield')

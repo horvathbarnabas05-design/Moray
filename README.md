@@ -9,6 +9,7 @@ Könnyű böngésző Windowsra. A keret Rustban készült, az oldalakat a Window
 ## Mit tud
 
 - **Letisztult felső sáv:** fent a cím és a gombok, alatta végig a lapok, egyetlen egybefüggő felületen. A címsorban csak a webhely valódi neve látszik, kattintásra a teljes cím. A ritkábban használt dolgok a „…” menüben vannak.
+- **Kétféle lapelrendezés:** a Külön nézetben a lapok a cím alatt, saját sorban állnak. A Tömör nézetben minden egy sorba kerül, az aktív lap maga a címsor, és több hely jut az oldalnak. A beállításokban két kis képből választható.
 - **Színeződő sáv:** a felső sáv átveszi a webhely színét, és a felirat minden színen olvasható marad. A beállításokban kikapcsolható.
 - **Alvó fülek:** a háttérben lévő fül 5 perc után elalszik (állítható), 30 perc után elengedi a memóriát, és kattintásra újratölt. Nem alszik el, amiben hang szól vagy letöltés fut, és megmarad, amibe szöveget írtál. Ha kis méretre teszed az ablakot, a látható lap is elalszik, és visszanyitáskor ott folytatja, ahol abbahagyta.
 - **Reklámszűrés:** a Brave szűrőmotorja az EasyList, az EasyPrivacy és a hufilter listával. A YouTube videóreklámjait is kiveszi, és a görgetés közben betöltődő reklámhelyeket is elrejti. A pajzsnál oldalanként kikapcsolható.

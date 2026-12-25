@@ -44,7 +44,7 @@ use passwords::Login;
 use report::{Report, Summary};
 
 use serde::{Deserialize, Serialize};
-use settings::{Settings, StartParts, Theme};
+use settings::{Layout, Settings, StartParts, Theme};
 use sites::{Sites, same_zoom};
 use store::{Favourite, Page, SavedTab, Store};
 use tabs::{Rest, Step, Tab, TabId, Tabs};
@@ -110,8 +110,12 @@ use wry::{
 /// Height of the tab strip plus address bar; `ui/index.html` fills it.
 const STRIP_HEIGHT: f64 = 40.0;
 const UI_HEIGHT: f64 = 84.0;
-/// Height of the password or settings bar.
+/// Of both in one row.
+const COMPACT_HEIGHT: f64 = 46.0;
+/// Height of the password bar and its like.
 const EXTRA_BAR_HEIGHT: f64 = 44.0;
+/// The settings hold two pictures.
+const SETTINGS_HEIGHT: f64 = 84.0;
 /// One line of the list under the address bar; its last line holds commands.
 const ROW_HEIGHT: f64 = 34.0;
 const MAX_ROWS: usize = 9;
@@ -358,6 +362,7 @@ enum Shortcut {
 struct UiState<'a> {
     /// The window belongs to one site.
     app: bool,
+    layout: Layout,
     tabs: Vec<UiTab<'a>>,
     active: Option<TabId>,
     group: &'a str,
@@ -1118,7 +1123,7 @@ impl Browser {
                 "A beállításokat nem tudtam elmenteni, csak kilépésig érvényesek.\n\n{error}"
             ));
         }
-        Ok(())
+        self.layout()
     }
 
     fn set_background(&self, picture: Option<String>) -> Result<()> {
@@ -1855,6 +1860,7 @@ impl Browser {
             PasswordBar { usernames: here.map(|login| login.username).collect(), notice: &self.notice }
         });
         let state = UiState {
+            layout: self.settings.layout,
             start: if self.start { Some(self.start_page()?) } else { None },
             overview: self.overview,
             passwords,
@@ -1974,9 +1980,15 @@ impl Browser {
             Some(ExtraBar::Shield) => {
                 (self.stopped_here().owners.len().min(SHIELD_ROWS) + 1) as f64 * ROW_HEIGHT
             }
+            Some(ExtraBar::Settings) => SETTINGS_HEIGHT,
             Some(_) => EXTRA_BAR_HEIGHT,
         };
-        self.scaled(if self.app { STRIP_HEIGHT } else { UI_HEIGHT } + extra)
+        let bars = match self.settings.layout {
+            _ if self.app => STRIP_HEIGHT,
+            Layout::Separate => UI_HEIGHT,
+            Layout::Compact => COMPACT_HEIGHT,
+        };
+        self.scaled(bars + extra)
     }
 
     fn scaled(&self, height: f64) -> u32 {

@@ -38,6 +38,17 @@ pub enum Theme {
     Dark,
 }
 
+/// Where the tabs are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Layout {
+    /// In a row of their own, under the address.
+    #[default]
+    Separate,
+    /// Beside the address, which lies on the open tab.
+    Compact,
+}
+
 /// Which parts of the start page show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
@@ -59,6 +70,7 @@ impl Default for StartParts {
 pub struct Settings {
     pub search: Search,
     pub theme: Theme,
+    pub layout: Layout,
     /// Minutes until a background tab sleeps; 0 means never.
     pub sleep: u32,
     /// Other sites' cookies are kept away; see `cookies.rs`.
@@ -73,6 +85,7 @@ impl Default for Settings {
         Self {
             search: Search::default(),
             theme: Theme::default(),
+            layout: Layout::default(),
             sleep: 5,
             block_cookies: true,
             tint: true,
@@ -122,6 +135,7 @@ mod tests {
         let chosen = Settings {
             search: Search::DuckDuckGo,
             theme: Theme::Dark,
+            layout: Layout::Compact,
             sleep: 0,
             block_cookies: false,
             tint: false,
