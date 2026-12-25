@@ -1329,7 +1329,7 @@
       grid.id = 'favourites'
       grid.append(...favourites.map(({ url, title, icon }) => {
         const tile = part('button', 'favourite', ''), name = title || new URL(url).host
-        const picture = part('span', 'favicon', icon ? '' : name[0].toUpperCase())
+        const picture = part('span', 'favicon', icon ? '' : name[0]?.toUpperCase() ?? '')
         if (icon) picture.append(Object.assign(new Image, { src: icon, alt: '' }))
         tile.append(picture, part('span', '', name))
         tile.title = name + '\n' + url

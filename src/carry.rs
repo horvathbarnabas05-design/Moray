@@ -12,7 +12,7 @@ use windows::Win32::{
 
 use crate::{
     ANY_WINDOW, Browser, Posted, Result, TabAction, UiCommand, UserEvent, language::tr, settings::Settings,
-    store::Place, tabs::TabId,
+    sites::same_zoom, store::Place, tabs::TabId,
 };
 
 /// Where the mouse holds a window that is carried by its only tab, from the left.
@@ -24,6 +24,9 @@ struct Carried {
     /// The window on whose strip the mouse is.
     over: Option<u32>,
 }
+
+/// What the other windows have to do after one has handled an event.
+type Spread = Box<dyn Fn(&Browser) -> Result<()>>;
 
 pub struct Windows {
     /// The one used last comes last.
@@ -80,20 +83,20 @@ impl Windows {
     ) -> Result<()> {
         let at = if window == ANY_WINDOW { Some(self.list.len() - 1) } else { self.find(window) };
         let Some(at) = at else { return Ok(()) }; // closed in the meantime
-        let (background, blocking, keys) = match event {
-            UserEvent::Ui(UiCommand::CarryTab { id, x, y }) => return self.carry(target, at, id, (x, y)),
+        let spread: Option<Spread> = match &event {
+            &UserEvent::Ui(UiCommand::CarryTab { id, x, y }) => return self.carry(target, at, id, (x, y)),
             UserEvent::Ui(UiCommand::PutTabDown) => return self.put_down(),
             UserEvent::Ui(UiCommand::Quit) => return self.quit(at),
-            UserEvent::Ui(UiCommand::TabMenu { id }) => {
+            &UserEvent::Ui(UiCommand::TabMenu { id }) => {
                 return self.list[at].tab_menu(id, self.list.len() > 1);
             }
-            UserEvent::Tab(id, TabAction::NewWindow) => {
+            &UserEvent::Tab(id, TabAction::NewWindow) => {
                 let corner = self.list[at].window.outer_position()?;
                 let number =
                     self.tear(target, at, id, PhysicalPosition::new(corner.x + 40, corner.y + 40))?;
                 return self.come_forward(number);
             }
-            UserEvent::Tab(id, TabAction::OtherWindow) => {
+            &UserEvent::Tab(id, TabAction::OtherWindow) => {
                 let Some(other) = self.list.iter().rfind(|browser| browser.number() != window) else {
                     return Ok(());
                 };
@@ -106,12 +109,31 @@ impl Windows {
                 self.list[at].handle(event)?;
                 return self.list.iter().try_for_each(Browser::show_downloads);
             }
-            UserEvent::Ui(UiCommand::Background { .. }) => (true, false, false),
-            UserEvent::Ui(UiCommand::ToggleBlocking) => (false, true, false),
+            UserEvent::Ui(UiCommand::Background { .. }) => Some(Box::new(Browser::send_background)),
+            UserEvent::Ui(UiCommand::ToggleBlocking) => Some(Box::new(Browser::set_youtube_scripts)),
+            UserEvent::Ui(UiCommand::ToggleLight) => Some(Box::new(Browser::darken_all)),
             UserEvent::KeyCaught(_) | UserEvent::Ui(UiCommand::DropKey { .. } | UiCommand::ResetKeys) => {
-                (false, false, true)
+                Some(Box::new(|other| other.send_keys("")))
             }
-            _ => (false, false, false),
+            UserEvent::Ui(UiCommand::Unmark { id }) => {
+                let page = self.list[at].common.store.page_of_mark(*id)?.unwrap_or_default();
+                Some(Box::new(move |other| other.redraw_marks(&page)))
+            }
+            UserEvent::Ui(UiCommand::RestoreHidden { .. }) => {
+                let page = self.list[at].active_view().map(|view| view.url()).transpose()?;
+                Some(Box::new(move |other| other.apply_hidden(page.as_deref().unwrap_or_default())))
+            }
+            UserEvent::PageNames(id, page, _) if self.list[at].picking == Some(*id) => {
+                let page = page.clone();
+                Some(Box::new(move |other| other.apply_hidden(&page)))
+            }
+            // The engine reports many that change nothing.
+            UserEvent::Zoomed(_, page, zoom)
+                if !same_zoom(self.list[at].common.sites.borrow().zoom(page), *zoom) =>
+            {
+                Some(Box::new(|other| other.apply_zooms(None)))
+            }
+            _ => None,
         };
         let before = self.settings_of(at);
         let stays = self.list[at].handle(event)?;
@@ -127,14 +149,8 @@ impl Windows {
                 other.layout()?;
                 other.sync()?;
             }
-            if background {
-                other.send_background()?;
-            }
-            if keys {
-                other.send_keys("")?;
-            }
-            if blocking {
-                other.set_youtube_scripts()?;
+            if let Some(spread) = &spread {
+                spread(other)?;
             }
         }
         if stays { Ok(()) } else { self.close(at) }

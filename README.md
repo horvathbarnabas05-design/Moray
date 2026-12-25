@@ -23,7 +23,7 @@ The interface speaks English and Hungarian. It follows the language of Windows, 
 - **Tab tools:** pin, duplicate, mute, reorder, and close the others or those to the right.
 - **Memory list:** shows how much memory each tab uses, and puts one to sleep with a click.
 - **Sites as apps:** give a site its own window, icon and place in the Start menu.
-- **Session restore** after a restart or a crash.
+- **Session restore** after a restart or a crash. If the engine itself crashes, Moray starts again with your tabs.
 
 **Privacy**
 

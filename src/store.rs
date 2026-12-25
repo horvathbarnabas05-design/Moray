@@ -523,9 +523,13 @@ impl Store {
         Ok(())
     }
 
-    /// Returns the page it was on.
-    pub fn unmark(&self, id: i64) -> Result<Option<String>> {
-        self.0.query_row("DELETE FROM mark WHERE id = ?1 RETURNING url", [id], |row| row.get(0)).optional()
+    pub fn page_of_mark(&self, id: i64) -> Result<Option<String>> {
+        self.0.query_row("SELECT url FROM mark WHERE id = ?1", [id], |row| row.get(0)).optional()
+    }
+
+    pub fn unmark(&self, id: i64) -> Result<()> {
+        self.0.execute("DELETE FROM mark WHERE id = ?1", [id])?;
+        Ok(())
     }
 
     /// Removes a page from both history and bookmarks.
@@ -686,8 +690,9 @@ mod tests {
         };
         assert_eq!(list(&store), ["one:", "three:note", "two:"]);
         store.clear_history().unwrap();
-        assert_eq!(store.unmark(first).unwrap().as_deref(), Some("https://a.hu/"));
-        assert_eq!(store.unmark(first).unwrap(), None);
+        assert_eq!(store.page_of_mark(first).unwrap().as_deref(), Some("https://a.hu/"));
+        store.unmark(first).unwrap();
+        assert_eq!(store.page_of_mark(first).unwrap(), None);
         assert_eq!(
             list(&store),
             ["two:", "three:note"].map(String::from).into_iter().rev().collect::<Vec<_>>()

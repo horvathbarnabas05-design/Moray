@@ -278,7 +278,7 @@ pub fn open(path: &Path, window: HWND) -> Result<()> {
     if done.0 as usize > 32 {
         Ok(())
     } else {
-        Err(format!("Nem tudtam megnyitni:\n{}", path.display()).into())
+        Err(tr!("Nem tudtam megnyitni:\n{}", "Could not open:\n{}", path.display()).into())
     }
 }
 

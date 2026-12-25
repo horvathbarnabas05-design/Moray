@@ -82,20 +82,22 @@ use webview2_com::{
         COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, COREWEBVIEW2_KEY_EVENT_KIND,
         COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH,
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE,
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING,
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET,
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
+        COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
         COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, ICoreWebView2, ICoreWebView2_2, ICoreWebView2_3,
         ICoreWebView2_8, ICoreWebView2_11, ICoreWebView2_15, ICoreWebView2_19, ICoreWebView2_20,
         ICoreWebView2_22, ICoreWebView2_28, ICoreWebView2Environment, ICoreWebView2Environment9,
         ICoreWebView2Environment15,
     },
-    NewWindowRequestedEventHandler, SourceChangedEventHandler, TrySuspendCompletedHandler,
-    WebMessageReceivedEventHandler, WebResourceRequestedEventHandler, ZoomFactorChangedEventHandler,
-    take_pwstr,
+    NewWindowRequestedEventHandler, ProcessFailedEventHandler, SourceChangedEventHandler,
+    TrySuspendCompletedHandler, WebMessageReceivedEventHandler, WebResourceRequestedEventHandler,
+    ZoomFactorChangedEventHandler, take_pwstr,
 };
 use windows::{
     Win32::Foundation::HWND,
@@ -216,6 +218,10 @@ impl Sender {
 
 // No `Debug`: `LoginRead` carries a password.
 enum UserEvent {
+    /// A crash took the whole engine with it, or only what draws our own bar.
+    Crashed {
+        all: bool,
+    },
     Ui(UiCommand),
     Shortcut(Shortcut),
     DoubleCtrl,
@@ -645,6 +651,7 @@ enum OfferAnswer {
 
 /// Its version. Asking takes long, and it stays the same while we run.
 static ENGINE: OnceLock<String> = OnceLock::new();
+static STARTED: OnceLock<Instant> = OnceLock::new();
 
 /// What the settings show beside the choices.
 #[derive(Serialize)]
@@ -993,6 +1000,7 @@ impl Browser {
             })
             .build_as_child(&window)?;
         attach_shortcuts(&ui, &proxy, None)?;
+        attach_crashes(&ui, &proxy)?;
 
         let browser = Self {
             views: HashMap::new(),
@@ -1039,10 +1047,36 @@ impl Browser {
                 self.window.set_title(&private_title());
             }
             self.notice.clear();
-            self.ui_loaded.set(false);
-            self.ui.load_html(&language::page())?;
+            self.load_ui()?;
         }
         Ok(())
+    }
+
+    fn load_ui(&self) -> Result<()> {
+        self.ui_loaded.set(false);
+        Ok(self.ui.load_html(&language::page())?)
+    }
+
+    /// Without the engine no window can even be closed. The tabs are saved at every change.
+    fn start_again(&self) -> Result<()> {
+        // Sooner, it would most likely crash again and again.
+        if STARTED.get().is_none_or(|start| start.elapsed() < Duration::from_secs(10)) {
+            message(
+                None,
+                &tr!(
+                    "A böngésző motorja (WebView2) leállt, ezért a Moray most bezárul.",
+                    "The engine of the browser (WebView2) has stopped, so Moray will close."
+                ),
+                MB_ICONERROR,
+            );
+            std::process::exit(1);
+        }
+        if let Some(lock) = &*self.common.session_lock {
+            lock.unlock()?; // the next one takes the tabs over
+        }
+        let switches = std::env::args().skip(1).filter(|arg| arg.starts_with("--"));
+        std::process::Command::new(std::env::current_exe()?).args(switches).spawn()?;
+        std::process::exit(0);
     }
 
     /// Colours the tab strip and, through the shared profile, every page.
@@ -1542,11 +1576,7 @@ impl Browser {
                         self.apply_zoom(view, &page)?;
                     } else if same_zoom(zoom_of(view)?, zoom) {
                         self.common.sites.borrow_mut().set_zoom(&page, zoom)?;
-                        for (other, view) in &self.views {
-                            if *other != id {
-                                self.apply_zoom(view, &view.url()?)?;
-                            }
-                        }
+                        self.apply_zooms(Some(id))?;
                     }
                 }
             }
@@ -1629,6 +1659,8 @@ impl Browser {
             }
             UserEvent::Ui(UiCommand::ChooseFolder) => downloads::choose_folder(&self.ui, self.hwnd())?,
             UserEvent::Ui(UiCommand::RefreshShield) => self.layout()?,
+            UserEvent::Crashed { all: false } => self.load_ui()?,
+            UserEvent::Crashed { all: true } => self.start_again()?,
             UserEvent::Ui(UiCommand::Ready) => {
                 for tab in self.tabs.iter() {
                     self.send_icon(tab)?;
@@ -1773,6 +1805,7 @@ impl Browser {
             UserEvent::Ui(UiCommand::RemoveLater { url }) => self.common.store.remove_later(&url)?,
             UserEvent::Ui(UiCommand::Forget { url, text }) => {
                 self.common.store.forget(&url)?;
+                self.common.closed.borrow_mut().retain(|closed| *closed != url);
                 self.suggest(&text)?;
             }
             UserEvent::Ui(UiCommand::ImportBookmarks) => {
@@ -1838,13 +1871,9 @@ impl Browser {
                 return Ok(true);
             }
             UserEvent::Ui(UiCommand::Unmark { id }) => {
-                if let Some(page) = self.common.store.unmark(id)? {
-                    for (id, view) in &self.views {
-                        if view.url()?.split('#').next() == Some(&page) {
-                            self.draw_marks(*id, true)?;
-                        }
-                    }
-                }
+                let page = self.common.store.page_of_mark(id)?.unwrap_or_default();
+                self.common.store.unmark(id)?;
+                self.redraw_marks(&page)?;
                 return Ok(true);
             }
             UserEvent::Ui(UiCommand::History { text, limit }) => {
@@ -1940,8 +1969,8 @@ impl Browser {
             }
             UserEvent::Ui(UiCommand::ClearHistory) => {
                 let question = tr!(
-                    "Törlöd az összes előzményt?\n\nA könyvjelzők, az olvasólista és a bejelentkezéseid megmaradnak.",
-                    "Delete all history?\n\nYour bookmarks, reading list and logins stay."
+                    "Törlöd az összes előzményt?\n\nA könyvjelzők, az olvasólista, a kiemelések, a jegyzetek és a bejelentkezéseid megmaradnak.",
+                    "Delete all history?\n\nYour bookmarks, reading list, highlights, notes and logins stay."
                 );
                 if self.confirm(&question) {
                     self.common.report.borrow_mut().take_unsaved();
@@ -2125,6 +2154,15 @@ impl Browser {
         }
         let passages = serde_json::to_string(&passages)?;
         Ok(view.evaluate_script(&format!("({})({passages})", include_str!("../ui/marks.js")))?)
+    }
+
+    fn redraw_marks(&self, page: &str) -> Result<()> {
+        for (id, view) in &self.views {
+            if view.url()?.split('#').next() == Some(page) {
+                self.draw_marks(*id, true)?;
+            }
+        }
+        Ok(())
     }
 
     /// Floats a page over the one shown, with everything that a tab does for a page.
@@ -2914,6 +2952,12 @@ impl Browser {
 
     fn apply_zoom(&self, view: &WebView, page: &str) -> Result<()> {
         Ok(view.zoom(self.common.sites.borrow().zoom(page))?)
+    }
+
+    /// For every page but the one that the user has just zoomed.
+    fn apply_zooms(&self, but: Option<TabId>) -> Result<()> {
+        let views = self.views.iter().filter(|(id, _)| Some(**id) != but);
+        views.map(|(_, view)| view).try_for_each(|view| self.apply_zoom(view, &view.url()?))
     }
 
     /// Hides what the lists name for this site. General rules follow as `names.js` reports.
@@ -3906,6 +3950,25 @@ thread_local! {
     static TAPS: RefCell<Taps> = RefCell::default();
 }
 
+/// Only for our own view: in place of a page that crashed, the engine shows a note with a button.
+fn attach_crashes(ui: &WebView, proxy: &Sender) -> Result<()> {
+    let proxy = proxy.clone();
+    let handler = ProcessFailedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+        // SAFETY: the out-pointer is a valid local; `args` lives for this call.
+        unsafe { args.ProcessFailedKind(&mut kind)? };
+        let all = kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED;
+        if all || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+            post(&proxy, UserEvent::Crashed { all });
+        }
+        Ok(())
+    }));
+    // SAFETY: the webview is live and we are on its thread.
+    unsafe { ui.webview().add_ProcessFailed(&handler, &mut 0)? };
+    Ok(())
+}
+
 /// Keys pressed inside a webview never reach the window, so listen in each one.
 fn attach_shortcuts(view: &WebView, proxy: &Sender, id: Option<TabId>) -> Result<()> {
     let proxy = proxy.clone();
@@ -4396,6 +4459,7 @@ fn run() -> Result<()> {
             return Ok(());
         }
     }
+    STARTED.get_or_init(Instant::now);
     let event_loop = EventLoopBuilder::<Posted>::with_user_event().build();
     let (mut browser, saved) = Browser::new(&event_loop, event_loop.create_proxy(), has(PRIVATE), app)?;
     browser.layout()?;

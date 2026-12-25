@@ -21,6 +21,7 @@ try {
 
   await strip()
   let reef = await page('/reef')
+  await until('loaded', () => reef.run(`!!document.getElementById('end')`))
   await browser.ui.run(`send('mark', { note: false })`)
   // The second of three places with these words, over two elements.
   await select(reef, `document.getElementById('one').firstChild, 4`, `document.querySelector('b').firstChild, 6`)

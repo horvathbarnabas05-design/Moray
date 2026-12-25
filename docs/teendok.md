@@ -80,3 +80,4 @@ Nyitott: nincs digitális aláírás. Egy megnyitott helyi HTML-fájl képei és
 62. ~~Kiemelés és jegyzet~~ ✔ (a szavai alapján találja meg; beágyazott keretben nem megy, privát ablakban szándékosan nincs)
 63. ~~Gyorsabb indulás: a motor a régebbi rajzolójával (Skia Graphite nélkül) 0,1 mp-cel hamarabb indul, 17 MB-tal kevesebbel~~ ✔ (510 → 400 ms; a görgetés ugyanolyan sima. NVIDIA kártyán mérve)
 64. ~~A háttérlapok 1–2 perc után visszaadják a RAM nagy részét, de futnak tovább~~ ✔ (5 valódi oldal: 1050 → 340 MB RAM; a lefoglalt memória nem csökken, a visszaváltás kb. 8 ms-mal hosszabb)
+65. ~~A teljes kód átnézése, a talált hibák javítása~~ ✔ (a motor összeomlása után magától újraindul a lapjaiddal; a zoom, az elrejtett elemek, a világosan hagyott webhelyek és a törölt kiemelések minden ablakban követik egymást; a javaslatok közül törölt oldal nem nyitható vissza)
