@@ -37,6 +37,14 @@ try {
   assert.match(await answer(pid), /^0 új könyvjelző/)
   step('a second import adds nothing')
 
+  await ui.run(`send('toggle_bookmarks')`)
+  const shown = () => ui.run(`[...document.querySelectorAll('#folders button, #kept .open span:first-child')].map(box => box.textContent).join()`)
+  await until('root', async () => (await shown()) === 'Könyvjelzők,F,Ünnepi menü')
+  await ui.run(`$('folders').lastChild.click()`)
+  assert.equal(await shown(), 'Könyvjelzők,F,Beigli')
+  await ui.run(`send('toggle_bookmarks')`)
+  step('the folders of Chrome come along')
+
   writeFileSync(file, 'damaged')
   await press()
   assert.match(await answer(pid), /^Nem tudtam átvenni/)

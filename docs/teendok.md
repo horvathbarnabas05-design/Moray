@@ -64,3 +64,5 @@ Safari-szerű kinézet és működés (a motor marad WebView2):
 
 Nyitott: nincs digitális aláírás. Egy megnyitott helyi HTML-fájl képei és keretei hálózati megosztásra mutathatnak, ezt nem vizsgáltuk.
 48. ~~Sütiablakok elrejtése külön szűrőlistával, kapcsolóval~~ ✔ (nem fogad el semmit; az „elfogadod vagy fizetsz” falak, például a Guardian és a heise oldalán, megmaradnak)
+49. ~~Előzmények oldala (Ctrl+H): napokra bontva, keresővel, egyenkénti törléssel~~ ✔ (egy oldal egyszer szerepel, a legutóbbi látogatás napján)
+50. ~~Könyvjelzők oldala (Ctrl+Shift+O): mappák, saját nevek, sorrend, keresés; a Chrome mappái is átjönnek~~ ✔ (egy cím csak egy mappában lehet; a mappák név szerint állnak)

@@ -205,6 +205,48 @@
   #layout svg { width: 102px; height: 63px; margin-bottom: 6px; border-radius: 6px; stroke: none; box-shadow: 0 0 0 1px var(--edge) }
   #layout :checked + svg { box-shadow: 0 0 0 2px var(--accent) }
   #layout :focus-visible + svg { box-shadow: 0 0 0 2px var(--accent), 0 0 0 4px var(--face), 0 0 0 6px var(--accent) }
+  /* History and bookmarks. */
+  .shelf { height: 100%; overflow-y: auto; background: var(--face) }
+  #visited, #library > div { padding: 28px 40px 40px }
+  #library { display: grid; grid-template-columns: 240px minmax(0, 1fr); overflow: hidden }
+  #library > * { position: relative; overflow-y: auto }
+  .shelf .inner { max-width: 900px; margin: 0 auto }
+  .shelf .head { position: sticky; top: -28px; z-index: 1; margin: -28px -8px 8px; padding: 28px 8px 10px; background: var(--face) }
+  .shelf .head > div { padding-right: 42px }
+  .shelf .head > div, #edit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
+  .shelf h2 { flex: 1 1 160px; min-width: 0; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 22px }
+  .shelf h3 { margin: 24px 12px 6px; font-size: 14px; font-weight: 600 }
+  .shelf p { margin: 16px 12px; color: var(--dim); font-size: 14px }
+  .shelf .head button, .shelf input, .shelf select, #older { height: 34px; padding: 0 14px; background: var(--field); border: 1px solid var(--edge); border-radius: 8px; color: inherit; font: inherit }
+  .shelf .head button:hover:enabled, #older:hover { background: color-mix(in srgb, currentColor 14%, var(--field)) }
+  .shelf input[type=search] { flex: 0 1 240px; min-width: 120px }
+  .shelf .head .shut { position: absolute; top: 28px; right: 8px; width: 34px; padding: 0; border: 0; background: none }
+  #edit { margin-top: 12px; padding: 12px; border-radius: 10px; background: var(--raised) }
+  #edit[hidden] { display: none }
+  #edit label { display: flex; align-items: center; gap: 8px; flex: 1 1 220px; min-width: 0 }
+  #edit :is(input, select) { flex: 1; min-width: 0 }
+  #folders { display: flex; flex-direction: column; gap: 2px; padding: 28px 12px; border-right: 1px solid color-mix(in srgb, var(--text) 10%, transparent) }
+  #folders button { flex: none; height: 34px; padding: 0 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; font-size: 14px }
+  #folders [aria-current=true] { background: var(--field); box-shadow: inset 3px 0 var(--accent) }
+  #folders .target { outline: 2px solid var(--accent); outline-offset: -2px }
+  .entry { display: flex; align-items: center; gap: 4px; min-height: 40px; padding: 0 6px 0 12px; border-radius: 9px }
+  .entry:hover, .entry:focus-within { background: color-mix(in srgb, var(--field) 55%, transparent) }
+  .entry time { flex: none; width: 48px; color: var(--dim); font-variant-numeric: tabular-nums }
+  .entry .open { flex: 1; min-width: 0; height: 40px; display: flex; align-items: baseline; gap: 12px; padding: 10px 8px; text-align: left; font-size: 14px }
+  .entry .open:hover:enabled, .entry .open:active:enabled { background: none }
+  .entry .open span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+  .entry .open span + span { flex: 1 1 0; min-width: 60px; color: var(--dim); font-size: 13px }
+  .entry .tool { flex: none; width: 32px; height: 32px; padding: 0; color: var(--dim) }
+  .entry .tool svg { width: 14px; height: 14px }
+  .entry .remove svg { width: 11px; height: 11px }
+  .entry.above { box-shadow: 0 -2px var(--accent) }
+  .entry.below { box-shadow: 0 2px var(--accent) }
+  #older { display: block; margin: 20px auto 0 }
+  @media (max-width: 720px) {
+    #library { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) }
+    #folders { max-height: 150px; padding: 8px 12px; border-right: 0; border-bottom: 1px solid color-mix(in srgb, var(--text) 10%, transparent) }
+    #visited, #library > div { padding: 20px 16px 32px }
+  }
   .extra { flex: none; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 12px; overflow-x: auto;
     white-space: nowrap; background: var(--face); border-top: 1px solid color-mix(in srgb, var(--text) 12%, transparent) }
   .extra button, .extra select { height: 32px; padding: 0 12px; background: var(--field); border: 1px solid var(--edge); border-radius: 7px }
@@ -332,6 +374,7 @@
   <symbol id="i-shield" viewBox="0 0 20 20"><path d="M10 2.500 16 4.700v4.500c0 3.900-2.500 6.800-6 8.300-3.500-1.500-6-4.400-6-8.300V4.700z"/></symbol>
   <symbol id="i-download" viewBox="0 0 20 20"><path d="M10 3v9.500M5.800 8.600 10 12.800l4.200-4.200M4 16.500h12"/></symbol>
   <symbol id="i-folder" viewBox="0 0 20 20"><path d="M2.500 15.500v-11h5l1.800 2h8.200v9z"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 20 20"><path d="M4 16l.8-3.600L13.500 3.700l2.800 2.800L7.600 15.200z"/></symbol>
   <symbol id="i-pause" viewBox="0 0 20 20"><path d="M7 5v10M13 5v10"/></symbol>
   <symbol id="i-play" viewBox="0 0 20 20"><path d="m7 4.500 8 5.500-8 5.500z"/></symbol>
   <symbol id="i-plus" viewBox="0 0 20 20"><path d="M10 4v12M4 10h12"/></symbol>
@@ -496,6 +539,28 @@
         <div class="row"><span>Alapértelmezett böngésző<small>Felveszi a Morayt a Windows böngészőlistájára, ahol kiválaszthatod.</small></span><button id="make-default">Beállítás…</button></div>
       </section>
     </div>
+  </div>
+  <div id="visited" class="shelf" role="region" aria-label="Előzmények" hidden>
+    <div class="inner">
+      <div class="head"><div><h2>Előzmények</h2><input type="search" id="find-visit" placeholder="Keresés az előzményekben" aria-label="Keresés az előzményekben"><button id="clear-visits">Összes törlése…</button></div></div>
+      <div id="visits"></div>
+      <button id="older">Régebbiek</button>
+    </div>
+  </div>
+  <div id="library" class="shelf" role="region" aria-label="Könyvjelzők" hidden>
+    <nav id="folders" aria-label="Mappák"></nav>
+    <div><div class="inner">
+      <div class="head">
+        <div><h2 id="folder-name"></h2><input type="search" id="find-bookmark" placeholder="Keresés a könyvjelzők között" aria-label="Keresés a könyvjelzők között"><button id="edit-folder">Mappa szerkesztése</button><button id="new-folder">Új mappa</button><button id="import-bookmarks">Átvétel a Chrome-ból…</button></div>
+        <form id="edit" hidden>
+          <label>Név<input id="edit-name" maxlength="200" autocomplete="off" spellcheck="false"></label>
+          <label>Mappa<select id="edit-parent"></select></label>
+          <button>Mentés</button><button type="button" id="edit-cancel">Mégsem</button><button type="button" id="remove-folder">Mappa törlése…</button>
+        </form>
+      </div>
+      <div id="kept"></div>
+      <p id="no-bookmark"></p>
+    </div></div>
   </div>
   <div id="start" hidden>
     <svg id="logo" viewBox="0 0 256 256" aria-hidden="true"><defs><linearGradient id="sa" gradientUnits="userSpaceOnUse" x1="6" y1="128" x2="70" y2="80"><stop offset="0" style="stop-color: light-dark(#5d586e, #8d86a6)"/><stop offset="1" style="stop-color: light-dark(#9a989e, #e9e7ef)"/></linearGradient><linearGradient id="sb" gradientUnits="userSpaceOnUse" x1="6" y1="128" x2="64" y2="206"><stop offset="0" style="stop-color: light-dark(#484557, #6d6884)"/><stop offset="1" style="stop-color: light-dark(#636069, #96929f)"/></linearGradient><linearGradient id="sc" gradientUnits="userSpaceOnUse" x1="56" y1="58" x2="128" y2="150"><stop offset="0" style="stop-color: light-dark(#a1a0a4, #f4f3f8)"/><stop offset="1" style="stop-color: light-dark(#7c7983, #bcb8c6)"/></linearGradient><linearGradient id="sd" gradientUnits="userSpaceOnUse" x1="80" y1="120" x2="128" y2="250"><stop offset="0" style="stop-color: light-dark(#5c5964, #8b8797)"/><stop offset="1" style="stop-color: light-dark(#473b6e, #6b5aa6)"/></linearGradient><linearGradient id="se" gradientUnits="userSpaceOnUse" x1="86" y1="120" x2="58" y2="206"><stop offset="0" style="stop-color: light-dark(#474450, #6b6779)"/><stop offset="1" style="stop-color: light-dark(#5b5863, #8a8696)"/></linearGradient><linearGradient id="sn" gradientUnits="userSpaceOnUse" x1="128" y1="6" x2="118" y2="118"><stop offset="0" style="stop-color: light-dark(#705ca2, #a98bf5)"/><stop offset="1" style="stop-color: light-dark(#9d9ca1, #eeecf4)"/></linearGradient><linearGradient id="va" gradientUnits="userSpaceOnUse" x1="6" y1="128" x2="70" y2="80"><stop offset="0" stop-color="#c3adff"/><stop offset="1" stop-color="#8b57f7"/></linearGradient><linearGradient id="vb" gradientUnits="userSpaceOnUse" x1="6" y1="128" x2="64" y2="206"><stop offset="0" stop-color="#6a35dc"/><stop offset="1" stop-color="#5320c6"/></linearGradient><linearGradient id="vc" gradientUnits="userSpaceOnUse" x1="56" y1="58" x2="128" y2="150"><stop offset="0" stop-color="#9a68ff"/><stop offset="1" stop-color="#6c35e6"/></linearGradient><linearGradient id="vd" gradientUnits="userSpaceOnUse" x1="80" y1="120" x2="128" y2="250"><stop offset="0" stop-color="#4a1bb6"/><stop offset="1" stop-color="#5a2bd2"/></linearGradient><linearGradient id="ve" gradientUnits="userSpaceOnUse" x1="86" y1="120" x2="58" y2="206"><stop offset="0" stop-color="#4318ac"/><stop offset="1" stop-color="#5422c8"/></linearGradient><linearGradient id="vn" gradientUnits="userSpaceOnUse" x1="128" y1="6" x2="118" y2="118"><stop offset="0" stop-color="#7d49ee"/><stop offset="1" stop-color="#5a27cf"/></linearGradient></defs><path fill="#8a55f5" d="M231.7 150.0A106 106 0 0 1 150.0 231.7A125.1 125.1 0 0 0 231.7 150.0Z"/><path fill="#8a55f5" d="M106.0 231.7A106 106 0 0 1 24.3 150.0A125.1 125.1 0 0 0 106.0 231.7Z"/><path fill="#8a55f5" d="M24.3 106.0A106 106 0 0 1 106.0 24.3A125.1 125.1 0 0 0 24.3 106.0Z"/><path fill="#8a55f5" d="M150.0 24.3A106 106 0 0 1 231.7 106.0A125.1 125.1 0 0 0 150.0 24.3Z"/><path fill="url(#sa)" stroke="url(#sa)" stroke-width=".7" stroke-linejoin="round" d="M53 53Q51 120 6 128H74Z"/><path fill="url(#sb)" stroke="url(#sb)" stroke-width=".7" stroke-linejoin="round" d="M6 128Q51 136 53 210L74 128Z"/><path fill="url(#se)" stroke="url(#se)" stroke-width=".7" stroke-linejoin="round" d="M74 128L53 210Q89 172 92 134Z"/><path fill="url(#sc)" stroke="url(#sc)" stroke-width=".7" stroke-linejoin="round" d="M53 53L128 130V155.4L92 134L74 128Z"/><path fill="url(#sd)" stroke="url(#sd)" stroke-width=".7" stroke-linejoin="round" d="M92 134L128 155.4V250Q121 170 92 134Z"/><path fill="url(#sn)" stroke="url(#sn)" stroke-width=".7" stroke-linejoin="round" d="M128 6Q125 84 110 100.5L128 119Z"/><g transform="translate(256 0) scale(-1 1)"><path fill="url(#va)" stroke="url(#va)" stroke-width=".7" stroke-linejoin="round" d="M53 53Q51 120 6 128H74Z"/><path fill="url(#vb)" stroke="url(#vb)" stroke-width=".7" stroke-linejoin="round" d="M6 128Q51 136 53 210L74 128Z"/><path fill="url(#ve)" stroke="url(#ve)" stroke-width=".7" stroke-linejoin="round" d="M74 128L53 210Q89 172 92 134Z"/><path fill="url(#vc)" stroke="url(#vc)" stroke-width=".7" stroke-linejoin="round" d="M53 53L128 130V155.4L92 134L74 128Z"/><path fill="url(#vd)" stroke="url(#vd)" stroke-width=".7" stroke-linejoin="round" d="M92 134L128 155.4V250Q121 170 92 134Z"/><path fill="url(#vn)" stroke="url(#vn)" stroke-width=".7" stroke-linejoin="round" d="M128 6Q125 84 110 100.5L128 119Z"/></g></svg>
@@ -733,9 +798,9 @@
   }
 
   // The host comes from the address, never from the page, and stays in its xn-- form if it has one.
-  let away = false // the settings lie over the page
+  let away = '' // the name of the page of ours that lies over the site
   const showSite = () => {
-    const site = away && address.value === url ? t`Beállítások` : address.value === url && URL.canParse(url) ? new URL(url).host.replace(/^www\./, '') : ''
+    const site = away && address.value === url ? away : address.value === url && URL.canParse(url) ? new URL(url).host.replace(/^www\./, '') : ''
     $('site').firstChild.textContent = site
     address.classList.toggle('short', Boolean(site))
     address.title = site && url
@@ -836,7 +901,7 @@
     active = state.active
     url = state.url
     if (!editing && address.value !== url) address.value = url
-    away = Boolean(state.settings)
+    away = state.settings ? t`Beállítások` : state.history ? t`Előzmények` : state.bookmarks ? t`Könyvjelzők` : ''
     showSite()
     $('insecure').hidden = !isOpen(url)
     $('back').disabled = !state.canBack
@@ -869,7 +934,7 @@
       if (opened) $('lookup').focus()
     } else overview = null
 
-    $('start').hidden = !state.start || state.overview || Boolean(state.settings)
+    $('start').hidden = !state.start || state.overview || Boolean(away)
     if (state.start) {
       const next = JSON.stringify([state.start, state.private])
       if (next !== listed) showStart(state)
@@ -891,6 +956,21 @@
       $('engine').textContent = engine
       $('folder-path').textContent = folder
       $('outcome').textContent = notice
+    }
+
+    if ($('visited').hidden === state.history) {
+      $('visited').hidden = !state.history
+      $('find-visit').value = ''
+      limit = 200
+      state.history ? askHistory() : $('visits').replaceChildren()
+      if (state.history) $('find-visit').focus()
+    }
+    if ($('library').hidden === state.bookmarks) {
+      $('library').hidden = !state.bookmarks
+      $('find-bookmark').value = ''
+      $('edit').hidden = true
+      state.bookmarks ? bookmarks('list') : $('kept').replaceChildren(...kept = [])
+      if (state.bookmarks) $('find-bookmark').focus()
     }
 
     $('update').hidden = !state.update
@@ -1349,6 +1429,161 @@
     const id = event.target.id || event.target.name // a radio button has only the name
     wanted.set(id, chosen[id])
     send('settings', chosen)
+  }
+
+  // History and bookmarks: pages that are asked for when they open, and forgotten when they close.
+  const tool = (name, title, onclick) => {
+    const button = icon('button', 'tool' + (name === 'close' ? ' remove' : ''), name)
+    button.title = button.ariaLabel = title
+    button.onclick = onclick
+    return button
+  }
+  const entry = (url, title) => {
+    const row = part('div', 'entry', ''), open = part('button', 'open', '')
+    open.append(part('span', '', title || url), part('span', '', title ? url.replace(/^https?:\/\/(www\.)?|\/$/g, '') : ''))
+    open.title = url
+    // With Ctrl or the middle button, a new tab.
+    open.onclick = open.onauxclick = event => {
+      if (event.button === 1 || event.ctrlKey) send('open_tab', { url })
+      else if (event.button === 0) go(url)
+    }
+    row.append(open)
+    return row
+  }
+
+  let limit = 200
+  const askHistory = window.askHistory = () => { if (!$('visited').hidden) send('history', { text: $('find-visit').value, limit: limit + 1 }) }
+  const dayName = day => {
+    const date = new Date(day + 'T00:00'), days = Math.round((new Date().setHours(0, 0, 0, 0) - date) / 864e5)
+    const text = date.toLocaleDateString(language, { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' })
+    return days === 0 ? t`Ma` + ', ' + text : days === 1 ? t`Tegnap` + ', ' + text : text
+  }
+  window.showHistory = visits => {
+    if ($('visited').hidden) return
+    $('older').hidden = visits.length <= limit
+    const rows = []
+    let last
+    for (const { url, title, day, time } of visits.slice(0, limit)) {
+      if (day !== last) rows.push(part('h3', '', dayName(last = day)))
+      const row = entry(url, title)
+      row.prepend(part('time', '', time))
+      row.append(tool('close', t`Törlés az előzményekből`, () => {
+        send('forget_visit', { url })
+        const next = row.nextElementSibling ?? row.previousElementSibling
+        if (row.previousElementSibling.tagName === 'H3' && row.nextElementSibling?.tagName !== 'DIV') row.previousElementSibling.remove()
+        row.remove()
+        next?.querySelector?.('.remove')?.focus()
+      }))
+      rows.push(row)
+    }
+    $('visits').replaceChildren(...rows.length ? rows : [part('p', '', $('find-visit').value ? t`Nincs ilyen oldal az előzmények között.` : t`Itt látod majd, merre jártál. A 90 napnál régebbiek maguktól törlődnek.`)])
+  }
+  $('find-visit').oninput = () => { limit = 200; askHistory() }
+  $('older').onclick = () => { limit += 500; askHistory() }
+  $('clear-visits').onclick = () => send('clear_history')
+
+  const bookmarks = (action, rest) => send('bookmarks', { action, ...rest })
+  let folders = [], kept = [], folder = 0, edited = null, moving = null
+  // The folders as a tree, by name: each with its depth.
+  const tree = (parent = 0, depth = 1, without) => folders.filter(folder => folder.parent === parent && folder.id !== without)
+    .sort((a, b) => a.name.localeCompare(b.name, language)).flatMap(folder => [{ ...folder, depth }, ...tree(folder.id, depth + 1, without)])
+  const root = () => ({ id: 0, name: t`Könyvjelzők`, depth: 0 })
+  window.showBookmarks = (allFolders, pages) => {
+    [folders, kept] = [allFolders, pages]
+    if (!folders.some(({ id }) => id === folder)) folder = 0
+    showFolder()
+  }
+  const showFolder = () => {
+    const words = $('find-bookmark').value.toLowerCase().split(/\s+/).filter(Boolean)
+    const focused = document.activeElement?.closest?.('.entry')?.dataset.url
+    $('folders').replaceChildren(...[root(), ...tree()].map(({ id, name, depth }) => {
+      const button = part('button', '', name)
+      button.style.paddingLeft = 12 + Math.min(depth, 8) * 14 + 'px'
+      button.title = name
+      button.dataset.folder = id
+      button.setAttribute('aria-current', id === folder && !words.length)
+      button.onclick = () => { folder = id; $('find-bookmark').value = ''; $('edit').hidden = true; showFolder() }
+      button.ondragover = event => { if (moving) { event.preventDefault(); button.classList.add('target') } }
+      button.ondragleave = () => button.classList.remove('target')
+      button.ondrop = event => { event.preventDefault(); if (moving) bookmarks('place', { url: moving, folder: id, index: kept.length }) }
+      return button
+    }))
+    // A search looks in every folder.
+    const shown = kept.filter(page => words.length ? words.every(word => (page.title + ' ' + page.url).toLowerCase().includes(word)) : page.folder === folder)
+    $('folder-name').textContent = words.length ? t`Találatok` : folders.find(({ id }) => id === folder)?.name ?? root().name
+    $('edit-folder').hidden = !folder || words.length > 0
+    $('kept').replaceChildren(...shown.map((page, index) => {
+      const { url, title, icon } = page, row = entry(url, title), picture = part('span', 'favicon', '')
+      picture.append(icon ? Object.assign(new Image, { src: icon, alt: '' }) : (title || new URL(url).host)[0]?.toUpperCase() ?? '')
+      row.dataset.url = url
+      row.prepend(picture)
+      row.append(tool('edit', t`Szerkesztés`, () => edit({ url, name: title, parent: page.folder })), tool('close', t`Könyvjelző törlése`, () => bookmarks('remove', { url })))
+      if (words.length) return row
+      const place = index => bookmarks('place', { url, folder, index })
+      row.draggable = true
+      row.ondragstart = event => { moving = url; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/uri-list', url) }
+      row.ondragend = () => { moving = null; showFolder() }
+      row.onkeydown = event => {
+        const step = event.altKey && { ArrowUp: -1, ArrowDown: 1 }[event.key]
+        if (!step) return
+        event.preventDefault()
+        if (shown[index + step]) place(index + step)
+      }
+      const isBelow = event => event.offsetY > 0 && event.clientY > row.getBoundingClientRect().top + row.offsetHeight / 2
+      row.ondragover = event => {
+        if (!moving) return
+        event.preventDefault()
+        row.classList.toggle('below', isBelow(event))
+        row.classList.toggle('above', !isBelow(event))
+      }
+      row.ondragleave = () => row.classList.remove('above', 'below')
+      row.ondrop = event => {
+        event.preventDefault()
+        if (!moving) return
+        const others = shown.filter(page => page.url !== moving)
+        const at = others.indexOf(page)
+        if (at >= 0) bookmarks('place', { url: moving, folder, index: at + isBelow(event) })
+      }
+      return row
+    }))
+    $('no-bookmark').textContent = !shown.length ? words.length ? t`Nincs ilyen könyvjelző.` : folder ? t`Ez a mappa üres. Húzz ide egy könyvjelzőt, vagy a ceruzával válaszd ki a mappáját.`
+      : t`Amit a címsor melletti csillaggal megjelölsz, itt találod meg.` : words.length ? '' : t`Sorrend: egérrel húzva, vagy Alt+↑ és Alt+↓. Mappára húzva oda kerül.`
+    if (focused) [...$('kept').children].find(row => row.dataset.url === focused)?.querySelector('.open').focus()
+  }
+  // For a bookmark (`url`), a folder (`id`) or a new folder.
+  const edit = what => {
+    edited = what
+    $('edit').hidden = false
+    $('remove-folder').hidden = !what.id
+    $('edit-parent').replaceChildren(...[root(), ...tree(0, 1, what.id)].map(({ id, name, depth }) =>
+      Object.assign(new Option('\u00a0'.repeat(depth * 3) + name, id), { selected: id === what.parent })))
+    $('edit-name').value = what.name
+    $('edit-name').select()
+  }
+  $('edit').onsubmit = event => {
+    event.preventDefault()
+    const { url, id, parent: before } = edited, name = $('edit-name').value.trim(), parent = Number($('edit-parent').value)
+    if (!url && !name) return
+    $('edit').hidden = true
+    if (url) {
+      bookmarks('name', { url, name })
+      if (parent !== before) bookmarks('place', { url, folder: parent, index: kept.length })
+    } else id ? bookmarks('change_folder', { id, name, parent }) : bookmarks('add_folder', { name, parent })
+  }
+  $('edit-cancel').onclick = () => { $('edit').hidden = true }
+  $('remove-folder').onclick = () => { $('edit').hidden = true; bookmarks('remove_folder', { id: edited.id }) }
+  $('edit-folder').onclick = () => edit(folders.find(({ id }) => id === folder))
+  $('new-folder').onclick = () => edit({ name: '', parent: folder })
+  $('import-bookmarks').onclick = () => send('import_bookmarks')
+  $('find-bookmark').oninput = showFolder
+  for (const [id, command] of [['visited', 'toggle_history'], ['library', 'toggle_bookmarks']]) {
+    $(id).querySelector('.head > div').append(shut(command))
+    $(id).onkeydown = event => {
+      if (event.key !== 'Escape') return
+      if (id === 'library' && !$('edit').hidden) $('edit').hidden = true
+      else if (event.target.type === 'search' && event.target.value) return // the field empties itself
+      else send(command)
+    }
   }
 
   $('star').onclick = () => send('toggle_bookmark')

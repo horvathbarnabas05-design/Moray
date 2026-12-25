@@ -51,6 +51,8 @@ The interface speaks English and Hungarian. It follows the language of Windows, 
 | Ctrl++, Ctrl+-, Ctrl+0 | zoom in, zoom out, normal size |
 | Ctrl+L | address bar |
 | Ctrl+D | bookmark |
+| Ctrl+H | history |
+| Ctrl+Shift+O | bookmarks |
 | Ctrl+F | find in page |
 
 ## Memory

@@ -341,6 +341,21 @@ enum UiCommand {
         text: String,
     },
     ClearHistory,
+    ToggleHistory,
+    /// Show the visited pages that match.
+    History {
+        text: String,
+        limit: usize,
+    },
+    /// Remove a page from the history only.
+    ForgetVisit {
+        url: String,
+    },
+    OpenTab {
+        url: String,
+    },
+    ToggleBookmarks,
+    Bookmarks(BookmarkCommand),
     ImportBookmarks,
     DefaultBrowser,
     ToggleSettings,
@@ -390,6 +405,19 @@ enum UiCommand {
     ResizeTop,
 }
 
+/// The answer to each is the new list.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+enum BookmarkCommand {
+    List,
+    Name { url: String, name: String },
+    Place { url: String, folder: i64, index: usize },
+    Remove { url: String },
+    AddFolder { name: String, parent: i64 },
+    ChangeFolder { id: i64, name: String, parent: i64 },
+    RemoveFolder { id: i64 },
+}
+
 /// The line that can open under the address bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ExtraBar {
@@ -400,6 +428,15 @@ enum ExtraBar {
     Offer,
     Shield,
     Downloads,
+    History,
+    Bookmarks,
+}
+
+impl ExtraBar {
+    /// These are no lines: they fill the window.
+    fn is_page(self) -> bool {
+        matches!(self, Self::Settings | Self::History | Self::Bookmarks)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -447,6 +484,8 @@ enum Shortcut {
     FocusAddress,
     Bookmark,
     Overview,
+    History,
+    Bookmarks,
     Cycle {
         forward: bool,
     },
@@ -491,6 +530,8 @@ struct UiState<'a> {
     update: Option<&'a str>,
     start: Option<StartPage>,
     overview: bool,
+    history: bool,
+    bookmarks: bool,
     blocking: bool,
     bookmarked: bool,
     private: bool,
@@ -816,6 +857,15 @@ impl Browser {
         self.layout()
     }
 
+    fn toggle_page(&mut self, page: ExtraBar) -> Result<()> {
+        if self.extra_bar == Some(page) {
+            return self.show_active();
+        }
+        self.set_overview(false)?;
+        self.toggle_bar(page)?;
+        Ok(self.ui.focus()?)
+    }
+
     /// Brings back the tabs of the last run. They load when first shown.
     fn restore_tabs(&mut self) -> Result<()> {
         if self.common.session_lock.is_none() {
@@ -987,7 +1037,12 @@ impl Browser {
             }
             // These need the tabs or the address bar.
             UserEvent::Shortcut(
-                Shortcut::NewTab | Shortcut::ReopenTab | Shortcut::Overview | Shortcut::FocusAddress,
+                Shortcut::NewTab
+                | Shortcut::ReopenTab
+                | Shortcut::Overview
+                | Shortcut::FocusAddress
+                | Shortcut::History
+                | Shortcut::Bookmarks,
             ) if self.common.app => return Ok(true),
             UserEvent::OpenTab(url) if self.common.app => {
                 if store::is_web(&url) {
@@ -1337,6 +1392,7 @@ impl Browser {
                     ))
                 };
                 if let Some(text) = self.import_bookmarks().unwrap_or_else(failed) {
+                    self.send_bookmarks()?;
                     self.inform(&text);
                 }
             }
@@ -1354,14 +1410,29 @@ impl Browser {
             }
             UserEvent::Ui(UiCommand::ToggleSettings) => {
                 self.notice.clear();
-                if self.extra_bar == Some(ExtraBar::Settings) {
-                    self.show_active()?;
-                } else {
-                    self.set_overview(false)?;
-                    self.toggle_bar(ExtraBar::Settings)?;
-                    self.ui.focus()?;
+                self.toggle_page(ExtraBar::Settings)?;
+            }
+            UserEvent::Ui(UiCommand::ToggleHistory) | UserEvent::Shortcut(Shortcut::History) => {
+                self.toggle_page(ExtraBar::History)?;
+            }
+            UserEvent::Ui(UiCommand::ToggleBookmarks) | UserEvent::Shortcut(Shortcut::Bookmarks) => {
+                self.toggle_page(ExtraBar::Bookmarks)?;
+            }
+            UserEvent::Ui(UiCommand::History { text, limit }) => {
+                let list = serde_json::to_string(&self.common.store.history(&text, limit)?)?;
+                self.ui.evaluate_script(&format!("window.showHistory?.({list})"))?;
+                return Ok(true);
+            }
+            UserEvent::Ui(UiCommand::ForgetVisit { url }) => {
+                self.common.store.forget_visit(&url)?;
+                self.common.closed.borrow_mut().retain(|closed| *closed != url);
+            }
+            UserEvent::Ui(UiCommand::OpenTab { url }) => {
+                if store::is_web(&url) {
+                    self.open_tab(&url)?;
                 }
             }
+            UserEvent::Ui(UiCommand::Bookmarks(command)) => self.change_bookmarks(command)?,
             // Other open windows take the change over when they next start.
             UserEvent::Ui(UiCommand::Settings(settings)) => {
                 self.change_settings(Settings { start: self.common.settings.start, ..settings })?;
@@ -1387,6 +1458,7 @@ impl Browser {
                     self.common.report.borrow_mut().take_unsaved();
                     self.common.store.clear_history()?;
                     self.common.closed.borrow_mut().clear();
+                    self.ui.evaluate_script("window.askHistory?.()")?;
                 }
             }
             UserEvent::Ui(UiCommand::NewTab) | UserEvent::Shortcut(Shortcut::NewTab) => {
@@ -1674,12 +1746,22 @@ impl Browser {
             ),
             line(),
             row(
+                &tr!("Előz&mények\tCtrl+H", "Hist&ory\tCtrl+H"),
+                bar(ExtraBar::History),
+                Some(UiCommand::ToggleHistory),
+            ),
+            row(
+                &tr!("Kön&yvjelzők\tCtrl+Shift+O", "&Bookmarks\tCtrl+Shift+O"),
+                bar(ExtraBar::Bookmarks),
+                Some(UiCommand::ToggleBookmarks),
+            ),
+            row(
                 &tr!("&Jelszavak", "Pass&words"),
                 bar(ExtraBar::Passwords),
                 Some(UiCommand::Passwords(PasswordCommand::Toggle)),
             ),
             row(
-                &tr!("&Memóriahasználat", "&Memory use"),
+                &tr!("Memó&riahasználat", "&Memory use"),
                 bar(ExtraBar::Memory),
                 Some(UiCommand::ToggleMemory),
             ),
@@ -1882,19 +1964,56 @@ impl Browser {
         }
         let question = tr!(
             "{} könyvjelzőt találtam a Chrome-ban. Átveszed őket?\n\n\
-             A mappák nem jönnek át. A Chrome-ban semmi nem változik.",
+             A mappáikkal együtt jönnek át. A Chrome-ban semmi nem változik.",
             "Bookmarks found in Chrome: {}. Import them?\n\n\
-             Folders are left out. Nothing changes in Chrome.",
+             They bring their folders along. Nothing changes in Chrome.",
             pages.len()
         );
         if !self.confirm(&question) {
             return Ok(None);
         }
-        let added = self.common.store.add_bookmarks(&pages)?;
+        let (added, moved) = self.common.store.add_bookmarks(&pages)?;
+        let sorted = if moved == 0 {
+            String::new()
+        } else {
+            tr!(" {moved} korábbi a mappájába került.", " Put into their folders: {moved}.")
+        };
         Ok(Some(tr!(
-            "{added} új könyvjelző. A címsorba gépelve keresheted őket.",
-            "New bookmarks: {added}. Type in the address bar to find them."
+            "{added} új könyvjelző.{sorted} A címsorba gépelve keresheted őket.",
+            "New bookmarks: {added}.{sorted} Type in the address bar to find them."
         )))
+    }
+
+    fn change_bookmarks(&self, command: BookmarkCommand) -> Result<()> {
+        let store = &self.common.store;
+        match command {
+            BookmarkCommand::List => {}
+            BookmarkCommand::Name { url, name } => store.name_bookmark(&url, &name)?,
+            BookmarkCommand::Place { url, folder, index } => store.place_bookmark(&url, folder, index)?,
+            BookmarkCommand::Remove { url } => store.remove_bookmark(&url)?,
+            BookmarkCommand::AddFolder { name, parent } => store.add_folder(&name, parent)?,
+            BookmarkCommand::ChangeFolder { id, name, parent } => store.change_folder(id, &name, parent)?,
+            BookmarkCommand::RemoveFolder { id } => {
+                let count = store.count_in_folder(id)?;
+                let question = tr!(
+                    "Törlöd a mappát a benne lévő könyvjelzőkkel együtt?\n\nKönyvjelzők száma: {count}",
+                    "Delete the folder with the bookmarks in it?\n\nNumber of bookmarks: {count}"
+                );
+                if count > 0 && !self.confirm(&question) {
+                    return Ok(());
+                }
+                store.remove_folder(id)?;
+            }
+        }
+        self.send_bookmarks()
+    }
+
+    fn send_bookmarks(&self) -> Result<()> {
+        if self.extra_bar == Some(ExtraBar::Bookmarks) {
+            let lists = serde_json::to_string(&self.common.store.bookmarks()?)?;
+            self.ui.evaluate_script(&format!("window.showBookmarks?.(...{lists})"))?;
+        }
+        Ok(())
     }
 
     fn save_later(&mut self, id: TabId) -> Result<()> {
@@ -1933,12 +2052,12 @@ impl Browser {
     }
 
     fn set_overview(&mut self, open: bool) -> Result<()> {
-        let settings = self.extra_bar == Some(ExtraBar::Settings);
-        if settings {
+        let page = self.extra_bar.is_some_and(ExtraBar::is_page);
+        if page {
             self.extra_bar = None;
         }
         if open == self.overview {
-            return if settings { self.layout() } else { Ok(()) };
+            return if page { self.layout() } else { Ok(()) };
         }
         self.overview = open;
         if let (true, Some(id)) = (open, self.shown) {
@@ -2394,6 +2513,8 @@ impl Browser {
             layout: self.common.settings.layout,
             start: if self.start { Some(self.start_page()?) } else { None },
             overview: self.overview,
+            history: self.extra_bar == Some(ExtraBar::History),
+            bookmarks: self.extra_bar == Some(ExtraBar::Bookmarks),
             passwords,
             offer: self.offer.as_ref().map(|(login, known)| UiOffer {
                 site: &login.name,
@@ -2505,9 +2626,9 @@ impl Browser {
         Ok(())
     }
 
-    /// The start page, the overview and the settings fill the window.
+    /// The start page, the overview and pages such as the settings fill the window.
     fn is_covered(&self) -> bool {
-        self.start || self.overview || self.extra_bar == Some(ExtraBar::Settings)
+        self.start || self.overview || self.extra_bar.is_some_and(ExtraBar::is_page)
     }
 
     /// These and the list of suggestions cover the page instead of pushing it down.
@@ -2526,7 +2647,8 @@ impl Browser {
 
     fn ui_height(&self) -> u32 {
         let extra = match self.extra_bar {
-            None | Some(ExtraBar::Settings) => 0.0, // the settings are a page
+            None => 0.0,
+            Some(bar) if bar.is_page() => 0.0,
             Some(ExtraBar::Memory) => (self.tabs.iter().count().min(MEMORY_ROWS) + 1) as f64 * ROW_HEIGHT,
             Some(ExtraBar::Shield) => {
                 (self.stopped_here().owners.len().min(SHIELD_ROWS) + 1) as f64 * ROW_HEIGHT
@@ -2816,6 +2938,8 @@ fn shortcut_with_ctrl(key: u32, shift: bool) -> Option<Shortcut> {
         b'T' if shift => Some(Shortcut::ReopenTab),
         b'T' => Some(Shortcut::NewTab),
         b'A' if shift => Some(Shortcut::Overview),
+        b'H' if !shift => Some(Shortcut::History),
+        b'O' if shift => Some(Shortcut::Bookmarks),
         b'N' if !shift => Some(Shortcut::PrivateWindow),
         b'W' if !shift => Some(Shortcut::CloseTab),
         b'D' if !shift => Some(Shortcut::Bookmark),
@@ -3307,6 +3431,7 @@ mod tests {
         assert_eq!(key(b'W', true), None);
         assert_eq!((key(b'A', true), key(b'A', false)), (Some(Shortcut::Overview), None));
         assert_eq!(key(b'D', false), Some(Shortcut::Bookmark));
+        assert_eq!((key(b'H', false), key(b'O', true)), (Some(Shortcut::History), Some(Shortcut::Bookmarks)));
         assert_eq!(key(b'L', false), Some(Shortcut::FocusAddress));
         assert_eq!(shortcut_with_ctrl(VK_TAB.0.into(), true), Some(Shortcut::Cycle { forward: false }));
         assert_eq!(key(b'F', false), None, "left to the engine");

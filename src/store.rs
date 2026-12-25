@@ -30,7 +30,19 @@ const SCHEMA: &str = "
         site TEXT NOT NULL,
         count INTEGER NOT NULL,
         PRIMARY KEY (day, site)
-    ) WITHOUT ROWID;";
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS folder (
+        id INTEGER PRIMARY KEY,
+        parent INTEGER NOT NULL,
+        name TEXT NOT NULL
+    );";
+
+/// The folders inside of the folder `?1`, and itself. A folder of the bookmarks has a number from 1;
+/// 0 stands for the bookmarks outside of any.
+const INSIDE: &str = "WITH RECURSIVE inside (id) AS
+    (SELECT ?1 UNION SELECT folder.id FROM folder JOIN inside ON folder.parent = inside.id)";
+/// What a page loses when it is no bookmark any more.
+const NO_BOOKMARK: &str = "bookmark = 0, name = NULL, folder = 0, place = 0";
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Page {
@@ -45,6 +57,40 @@ pub struct Favourite {
     pub url: String,
     pub title: String,
     pub icon: Option<String>,
+}
+
+/// One line of the history. A page is listed once, on the day it was last seen.
+// ponytail: only the last visit is stored; a table of visits if someone misses the earlier ones
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Visit {
+    pub url: String,
+    pub title: String,
+    /// Year, month and day, here and not in Greenwich.
+    pub day: String,
+    pub time: String,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Folder {
+    pub id: i64,
+    pub parent: i64,
+    pub name: String,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Bookmark {
+    pub url: String,
+    pub title: String,
+    pub icon: Option<String>,
+    pub folder: i64,
+}
+
+/// A bookmark of another browser, with the names of the folders around it, the outermost first.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Imported {
+    pub url: String,
+    pub title: String,
+    pub folders: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -80,6 +126,11 @@ impl Store {
             ("session", "tab_group TEXT NOT NULL DEFAULT ''"),
             ("page", "later REAL"),
             ("page", "icon TEXT"),
+            // Of a bookmark: what the user calls it, unlike `title`, and where it stands.
+            // Not `position`: version 0.2.0 would then no longer know which table it means.
+            ("page", "name TEXT"),
+            ("page", "folder INTEGER NOT NULL DEFAULT 0"),
+            ("page", "place INTEGER NOT NULL DEFAULT 0"),
         ];
         for (table, column) in columns {
             let name = column.split(' ').next();
@@ -111,18 +162,129 @@ impl Store {
     }
 
     pub fn set_title(&self, url: &str, title: &str) -> Result<()> {
-        let text = searchable(title, url);
-        self.0.execute("UPDATE page SET title = ?2, text = ?3 WHERE url = ?1", [url, title, &text])?;
+        self.0.execute("UPDATE page SET title = ?2 WHERE url = ?1", [url, title])?;
+        self.index(url)
+    }
+
+    /// Makes a page findable by its title, its address and the name that the user gave it.
+    fn index(&self, url: &str) -> Result<()> {
+        let names = "SELECT coalesce(name || ' ', '') || title FROM page WHERE url = ?1";
+        if let Some(names) = self.0.query_row(names, [url], |row| row.get::<_, String>(0)).optional()? {
+            self.0.execute("UPDATE page SET text = ?2 WHERE url = ?1", [url, &searchable(&names, url)])?;
+        }
         Ok(())
     }
 
+    /// A new one stands last, outside of any folder.
     pub fn toggle_bookmark(&self, url: &str, title: &str) -> Result<()> {
+        if self.is_bookmarked(url)? {
+            return self.remove_bookmark(url);
+        }
         self.0.execute(
-            "INSERT INTO page (url, title, text, bookmark) VALUES (?1, ?2, ?3, 1)
-             ON CONFLICT (url) DO UPDATE SET bookmark = NOT bookmark",
-            [url, title, &searchable(title, url)],
+            "INSERT INTO page (url, title, text, bookmark, place) VALUES (?1, ?2, ?3, 1, ?4)
+             ON CONFLICT (url) DO UPDATE SET bookmark = 1, place = excluded.place",
+            params![url, title, searchable(title, url), self.next_position()?],
         )?;
         Ok(())
+    }
+
+    /// After every bookmark, in whichever folder.
+    fn next_position(&self) -> Result<i64> {
+        self.0.query_row("SELECT coalesce(max(place), 0) + 1 FROM page", [], |row| row.get(0))
+    }
+
+    pub fn remove_bookmark(&self, url: &str) -> Result<()> {
+        self.0.execute(&format!("UPDATE page SET {NO_BOOKMARK} WHERE url = ?1"), [url])?;
+        self.index(url)
+    }
+
+    /// Folders by name, bookmarks in their order.
+    pub fn bookmarks(&self) -> Result<(Vec<Folder>, Vec<Bookmark>)> {
+        let mut folders = self.0.prepare("SELECT id, parent, name FROM folder ORDER BY name, id")?;
+        let folders = folders
+            .query_map([], |row| Ok(Folder { id: row.get(0)?, parent: row.get(1)?, name: row.get(2)? }))?;
+        let mut pages = self.0.prepare(
+            "SELECT url, coalesce(name, title), icon, folder FROM page WHERE bookmark
+             ORDER BY place, title, url",
+        )?;
+        let pages = pages.query_map([], |row| {
+            Ok(Bookmark { url: row.get(0)?, title: row.get(1)?, icon: row.get(2)?, folder: row.get(3)? })
+        })?;
+        Ok((folders.collect::<Result<_>>()?, pages.collect::<Result<_>>()?))
+    }
+
+    /// An empty name gives the bookmark the title of its page again.
+    pub fn name_bookmark(&self, url: &str, name: &str) -> Result<()> {
+        let name = Some(name.trim()).filter(|name| !name.is_empty());
+        self.0.execute("UPDATE page SET name = ?2 WHERE url = ?1 AND bookmark", params![url, name])?;
+        self.index(url)
+    }
+
+    /// Puts a bookmark into a folder, before the one that is at `index` there, not counting itself.
+    pub fn place_bookmark(&self, url: &str, folder: i64, index: usize) -> Result<()> {
+        if !self.is_bookmarked(url)? || !self.has_folder(folder)? {
+            return Ok(());
+        }
+        let change = self.0.unchecked_transaction()?;
+        let mut order: Vec<String> = change
+            .prepare(
+                "SELECT url FROM page WHERE bookmark AND folder = ?1 AND url <> ?2 ORDER BY place, title, url",
+            )?
+            .query_map(params![folder, url], |row| row.get(0))?
+            .collect::<Result<_>>()?;
+        order.insert(index.min(order.len()), url.into());
+        for (position, url) in order.iter().enumerate() {
+            change.execute(
+                "UPDATE page SET folder = ?2, place = ?3 WHERE url = ?1",
+                params![url, folder, position as i64],
+            )?;
+        }
+        change.commit()
+    }
+
+    fn has_folder(&self, id: i64) -> Result<bool> {
+        Ok(id == 0 || self.0.prepare("SELECT 1 FROM folder WHERE id = ?1")?.exists([id])?)
+    }
+
+    pub fn add_folder(&self, name: &str, parent: i64) -> Result<()> {
+        if !name.trim().is_empty() && self.has_folder(parent)? {
+            self.0
+                .execute("INSERT INTO folder (parent, name) VALUES (?1, ?2)", params![parent, name.trim()])?;
+        }
+        Ok(())
+    }
+
+    /// A folder never gets into itself.
+    pub fn change_folder(&self, id: i64, name: &str, parent: i64) -> Result<()> {
+        if !name.trim().is_empty() && self.has_folder(parent)? {
+            self.0.execute(
+                &format!(
+                    "{INSIDE} UPDATE folder SET name = ?2, parent = iif(?3 IN inside, parent, ?3) WHERE id = ?1"
+                ),
+                params![id, name.trim(), parent],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// How many bookmarks are in a folder and those inside of it.
+    pub fn count_in_folder(&self, id: i64) -> Result<usize> {
+        let count = format!("{INSIDE} SELECT count(*) FROM page WHERE bookmark AND folder IN inside");
+        Ok(self.0.query_row(&count, [id], |row| row.get::<_, i64>(0))? as usize)
+    }
+
+    /// With all that is in it.
+    pub fn remove_folder(&self, id: i64) -> Result<()> {
+        if id == 0 {
+            return Ok(());
+        }
+        let change = self.0.unchecked_transaction()?;
+        change.execute(
+            &format!("{INSIDE} UPDATE page SET {NO_BOOKMARK} WHERE bookmark AND folder IN inside"),
+            [id],
+        )?;
+        change.execute(&format!("{INSIDE} DELETE FROM folder WHERE id IN inside"), [id])?;
+        change.commit()
     }
 
     /// Only bookmarks have an icon.
@@ -134,7 +296,8 @@ impl Store {
     /// The bookmarks used most.
     pub fn favourites(&self, limit: usize) -> Result<Vec<Favourite>> {
         let mut statement = self.0.prepare(
-            "SELECT url, title, icon FROM page WHERE bookmark ORDER BY visits DESC, title, url LIMIT ?1",
+            "SELECT url, coalesce(name, title), icon FROM page WHERE bookmark
+             ORDER BY visits DESC, place, title, url LIMIT ?1",
         )?;
         let pages = statement.query_map([limit as i64], |row| {
             Ok(Favourite { url: row.get(0)?, title: row.get(1)?, icon: row.get(2)? })
@@ -142,19 +305,58 @@ impl Store {
         pages.collect()
     }
 
-    /// Adds (address, title) pairs and returns how many were not bookmarks before.
-    pub fn add_bookmarks(&self, pages: &[(String, String)]) -> Result<usize> {
+    /// Returns how many were not bookmarks before, and how many that were outside of any folder got into one.
+    // ponytail: an address is one bookmark, so of two in different folders the first counts
+    pub fn add_bookmarks(&self, pages: &[Imported]) -> Result<(usize, usize)> {
         let change = self.0.unchecked_transaction()?;
-        let mut added = 0;
-        for (url, title) in pages {
-            added += change.execute(
-                "INSERT INTO page (url, title, text, bookmark) VALUES (?1, ?2, ?3, 1)
-                 ON CONFLICT (url) DO UPDATE SET bookmark = 1 WHERE NOT bookmark",
-                [url, title, &searchable(title, url)],
+        let (mut added, mut moved) = (0, 0);
+        let first = self.next_position()?;
+        for (position, Imported { url, title, folders }) in (first..).zip(pages) {
+            let known = change
+                .query_row("SELECT folder FROM page WHERE url = ?1 AND bookmark", [url], |row| row.get(0))
+                .optional()?;
+            if known.is_some_and(|folder: i64| folder != 0 || folders.is_empty()) {
+                continue;
+            }
+            let folder = self.folder_at(folders)?;
+            if known.is_some() {
+                change.execute(
+                    "UPDATE page SET folder = ?2, place = ?3 WHERE url = ?1",
+                    params![url, folder, position],
+                )?;
+                moved += 1;
+                continue;
+            }
+            change.execute(
+                "INSERT INTO page (url, title, text, bookmark, folder, place) VALUES (?1, ?2, '', 1, ?3, ?4)
+                 ON CONFLICT (url) DO UPDATE
+                 SET bookmark = 1, folder = excluded.folder, place = excluded.place",
+                params![url, title, folder, position],
             )?;
+            self.name_bookmark(url, title)?;
+            added += 1;
         }
         change.commit()?;
-        Ok(added)
+        Ok((added, moved))
+    }
+
+    /// The folder with these names around it and its own last; makes those that are missing.
+    fn folder_at(&self, names: &[String]) -> Result<i64> {
+        names.iter().try_fold(0, |parent, name| {
+            let known = self
+                .0
+                .query_row(
+                    "SELECT id FROM folder WHERE parent = ?1 AND name = ?2",
+                    params![parent, name],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(id) = known {
+                return Ok(id);
+            }
+            self.0.execute("INSERT INTO folder (parent, name) VALUES (?1, ?2)", params![parent, name])?;
+            Ok(self.0.last_insert_rowid())
+        })
     }
 
     pub fn is_bookmarked(&self, url: &str) -> Result<bool> {
@@ -171,12 +373,28 @@ impl Store {
         let order =
             if words.is_empty() { "(bookmark AND visits > 0) DESC" } else { "bookmark DESC, visits DESC" };
         let sql = format!(
-            "SELECT url, title, bookmark FROM page WHERE (bookmark OR visits > 0) {}
+            "SELECT url, coalesce(name, title), bookmark FROM page WHERE (bookmark OR visits > 0) {}
              ORDER BY {order}, last DESC, title LIMIT 200",
             "AND instr(text, ?) ".repeat(words.len()),
         );
         let mut statement = self.0.prepare(&sql)?;
         statement.query_map(params_from_iter(words), read_page)?.collect()
+    }
+
+    /// The visited pages that contain every word of `query`, the latest first.
+    pub fn history(&self, query: &str, limit: usize) -> Result<Vec<Visit>> {
+        let query = query.to_lowercase();
+        let words: Vec<&str> = query.split_whitespace().collect();
+        let sql = format!(
+            "SELECT url, title, date(last, 'localtime'), strftime('%H:%M', last, 'localtime') FROM page
+             WHERE visits > 0 {} ORDER BY last DESC, url LIMIT {limit}",
+            "AND instr(text, ?) ".repeat(words.len()),
+        );
+        let mut statement = self.0.prepare(&sql)?;
+        let visits = statement.query_map(params_from_iter(words), |row| {
+            Ok(Visit { url: row.get(0)?, title: row.get(1)?, day: row.get(2)?, time: row.get(3)? })
+        })?;
+        visits.collect()
     }
 
     /// Puts a page on the reading list.
@@ -197,15 +415,21 @@ impl Store {
     /// The reading list, the latest first.
     pub fn later(&self) -> Result<Vec<Page>> {
         let mut statement = self.0.prepare(
-            "SELECT url, title, bookmark FROM page WHERE later IS NOT NULL ORDER BY later DESC, url",
+            "SELECT url, coalesce(name, title), bookmark FROM page WHERE later IS NOT NULL ORDER BY later DESC, url",
         )?;
         statement.query_map([], read_page)?.collect()
     }
 
     /// Removes a page from both history and bookmarks.
     pub fn forget(&self, url: &str) -> Result<()> {
-        self.0.execute("UPDATE page SET bookmark = 0, visits = 0, last = 0 WHERE url = ?1", [url])?;
-        self.0.execute("DELETE FROM page WHERE url = ?1 AND later IS NULL", [url])?;
+        self.remove_bookmark(url)?;
+        self.forget_visit(url)
+    }
+
+    /// Removes a page from the history only.
+    pub fn forget_visit(&self, url: &str) -> Result<()> {
+        self.0.execute("UPDATE page SET visits = 0, last = 0 WHERE url = ?1", [url])?;
+        self.0.execute("DELETE FROM page WHERE url = ?1 AND NOT bookmark AND later IS NULL", [url])?;
         Ok(())
     }
 
@@ -369,12 +593,90 @@ mod tests {
         let store = Store::in_memory().unwrap();
         store.visit("https://seen.hu/").unwrap();
         store.visit("https://both.hu/").unwrap();
-        let pages =
-            ["https://new.hu/", "https://both.hu/", "https://new.hu/"].map(|url| (url.into(), "T".into()));
-        assert_eq!(store.add_bookmarks(&pages).unwrap(), 2);
-        assert_eq!(store.add_bookmarks(&pages).unwrap(), 0);
+        let pages = ["https://new.hu/", "https://both.hu/", "https://new.hu/"].map(|url| from(url, &[]));
+        assert_eq!(store.add_bookmarks(&pages).unwrap(), (2, 0));
+        assert_eq!(store.add_bookmarks(&pages).unwrap(), (0, 0));
         assert_eq!(urls(&store, ""), ["https://both.hu/", "https://seen.hu/", "https://new.hu/"]);
         assert_eq!(urls(&store, "t new"), ["https://new.hu/"]);
+    }
+
+    fn from(url: &str, folders: &[&str]) -> Imported {
+        let folders = folders.iter().map(|name| (*name).into()).collect();
+        Imported { url: url.into(), title: "T".into(), folders }
+    }
+
+    /// The addresses in a folder, in their order.
+    fn inside(store: &Store, folder: i64) -> Vec<String> {
+        let pages = store.bookmarks().unwrap().1.into_iter();
+        pages.filter(|page| page.folder == folder).map(|page| page.url).collect()
+    }
+
+    #[test]
+    fn a_second_import_brings_the_folders_and_nothing_twice() {
+        let store = Store::in_memory().unwrap();
+        store.add_bookmarks(&["a", "b", "c"].map(|url| from(url, &[]))).unwrap();
+        let pages = [from("b", &["Work", "Rust"]), from("a", &["Work"]), from("d", &["Work", "Rust"])];
+        assert_eq!(store.add_bookmarks(&pages).unwrap(), (1, 2));
+        assert_eq!(store.add_bookmarks(&pages).unwrap(), (0, 0));
+        let folders = store.bookmarks().unwrap().0;
+        assert_eq!(folders.len(), 2);
+        let (rust, work) = (&folders[0], &folders[1]);
+        assert_eq!((rust.parent, work.parent), (work.id, 0));
+        assert_eq!([0, work.id, rust.id].map(|id| inside(&store, id).concat()), ["c", "a", "bd"]);
+    }
+
+    #[test]
+    fn bookmarks_are_named_ordered_and_put_into_folders() {
+        let store = Store::in_memory().unwrap();
+        for url in ["https://a.hu/", "https://b.hu/", "https://c.hu/"] {
+            store.toggle_bookmark(url, "Title").unwrap();
+        }
+        store.place_bookmark("https://c.hu/", 0, 0).unwrap();
+        store.place_bookmark("https://b.hu/", 0, 99).unwrap();
+        assert_eq!(inside(&store, 0), ["https://c.hu/", "https://a.hu/", "https://b.hu/"]);
+
+        store.name_bookmark("https://a.hu/", " Ősz ").unwrap();
+        store.visit("https://a.hu/").unwrap();
+        store.set_title("https://a.hu/", "New title").unwrap();
+        assert_eq!(store.find("ősz new").unwrap()[0].title, "Ősz", "the user's name stays");
+
+        store.add_folder("Outer", 0).unwrap();
+        store.add_folder("Inner", 1).unwrap();
+        store.add_folder("Lost", 77).unwrap();
+        store.change_folder(1, "Outer", 2).unwrap();
+        assert_eq!(store.bookmarks().unwrap().0.iter().map(|f| f.parent).collect::<Vec<_>>(), [1, 0]);
+        store.place_bookmark("https://a.hu/", 2, 0).unwrap();
+        store.place_bookmark("https://b.hu/", 77, 0).unwrap();
+        assert_eq!((store.count_in_folder(1).unwrap(), inside(&store, 0).len()), (1, 2));
+
+        store.remove_folder(1).unwrap();
+        assert!(store.bookmarks().unwrap().0.is_empty());
+        assert!(!store.is_bookmarked("https://a.hu/").unwrap());
+        assert_eq!(urls(&store, "new title"), ["https://a.hu/"], "it stays in the history");
+        store.remove_folder(0).unwrap();
+        assert_eq!(inside(&store, 0).len(), 2);
+    }
+
+    #[test]
+    fn the_history_is_listed_by_day_and_forgets_single_pages() {
+        let store = Store::in_memory().unwrap();
+        for url in ["https://old.hu/", "https://new.hu/", "https://kept.hu/"] {
+            store.visit(url).unwrap();
+        }
+        store.0.execute("UPDATE page SET last = last - 2 WHERE url LIKE '%old%'", []).unwrap();
+        store.toggle_bookmark("https://kept.hu/", "Kept").unwrap();
+        let list = |query, limit| -> Vec<_> {
+            store.history(query, limit).unwrap().into_iter().map(|visit| visit.url).collect()
+        };
+        assert_eq!(list("", 9).last().unwrap(), "https://old.hu/");
+        assert_eq!((list("", 2).len(), list("OLD", 9).len()), (2, 1));
+        let visits = store.history("", 9).unwrap();
+        assert!(visits[0].day > visits[2].day && visits[0].time.len() == 5);
+
+        store.forget_visit("https://new.hu/").unwrap();
+        store.forget_visit("https://kept.hu/").unwrap();
+        assert_eq!(list("", 9), ["https://old.hu/"]);
+        assert!(store.is_bookmarked("https://kept.hu/").unwrap());
     }
 
     #[test]

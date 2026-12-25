@@ -4,8 +4,10 @@ use std::{error::Error, fs, path::Path};
 
 use serde_json::Value;
 
-/// (address, title) of the web pages bookmarked in any profile. Folders are not kept.
-pub fn bookmarks(user_data: &Path) -> Result<Vec<(String, String)>, Box<dyn Error>> {
+use crate::store::{Imported, is_web};
+
+/// The web pages bookmarked in any profile. What stands on the bar is in no folder.
+pub fn bookmarks(user_data: &Path) -> Result<Vec<Imported>, Box<dyn Error>> {
     let mut found = Vec::new();
     for profile in fs::read_dir(user_data)? {
         // The second file holds the bookmarks kept in the Google account.
@@ -14,7 +16,7 @@ pub fn bookmarks(user_data: &Path) -> Result<Vec<(String, String)>, Box<dyn Erro
             if let Ok(text) = fs::read(profile.as_ref().map_err(|e| e.to_string())?.path().join(name)) {
                 let file: Value = serde_json::from_slice(&text)?;
                 file["roots"].as_object().into_iter().flat_map(|roots| roots.values()).for_each(|root| {
-                    collect(root, &mut found);
+                    collect(root, &mut Vec::new(), &mut found);
                 });
             }
         }
@@ -23,14 +25,21 @@ pub fn bookmarks(user_data: &Path) -> Result<Vec<(String, String)>, Box<dyn Erro
 }
 
 /// Depth is bounded: serde_json refuses files nested deeper than 128 levels.
-fn collect(node: &Value, found: &mut Vec<(String, String)>) {
-    if let Some(url) = node["url"].as_str()
-        && crate::store::is_web(url)
-    {
-        found.push((url.to_owned(), node["name"].as_str().unwrap_or_default().to_owned()));
-    }
-    for child in node["children"].as_array().into_iter().flatten() {
-        collect(child, found);
+fn collect(folder: &Value, folders: &mut Vec<String>, found: &mut Vec<Imported>) {
+    for child in folder["children"].as_array().into_iter().flatten() {
+        let name = child["name"].as_str().unwrap_or_default().trim().to_owned();
+        match child["url"].as_str() {
+            Some(url) if is_web(url) => {
+                found.push(Imported { url: url.into(), title: name, folders: folders.clone() });
+            }
+            Some(_) => {}
+            None if name.is_empty() => collect(child, folders, found),
+            None => {
+                folders.push(name);
+                collect(child, folders, found);
+                folders.pop();
+            }
+        }
     }
 }
 
@@ -58,8 +67,19 @@ mod tests {
         )?;
         let mut found = bookmarks(&dir)?;
         found.sort();
-        let expected = [("http://b.test/", "B"), ("https://a.test/", "Á"), ("https://c.test/", "C")];
-        assert_eq!(found, expected.map(|(url, title)| (url.to_owned(), title.to_owned())));
+        let expected = [
+            ("http://b.test/", "B", &["F"][..]),
+            ("https://a.test/", "Á", &[]),
+            ("https://c.test/", "C", &[]),
+        ];
+        assert_eq!(
+            found,
+            expected.map(|(url, title, folders)| Imported {
+                url: url.into(),
+                title: title.into(),
+                folders: folders.iter().map(|name| (*name).into()).collect(),
+            })
+        );
 
         fs::write(dir.join("Default/Bookmarks"), "damaged")?;
         assert!(bookmarks(&dir).is_err());
