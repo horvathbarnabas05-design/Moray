@@ -142,6 +142,7 @@ mod tests {
             sleep: 0,
             block_cookies: false,
             tint: false,
+            ask_where: true,
             start: StartParts { recent: false, ..StartParts::default() },
         };
         chosen.save(&file).unwrap();

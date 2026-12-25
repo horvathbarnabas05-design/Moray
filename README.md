@@ -35,7 +35,7 @@ Könnyű böngésző Windowsra. A keret Rustban készült, az oldalakat a Window
 - **Jelszavak:** belépés után felajánlja a mentést, kitöltés kattintásra, import és export a Chrome, az Edge és a Firefox CSV-formátumában.
 - **Alapértelmezett böngésző** lehet: a címsor listájának alján vehető fel a Windows böngészőlistájára. Visszavonás: `moray.exe --unregister`.
 - **Kezdőlap:** az új lapon a könyvjelzők és a legutóbbi oldalak várnak.
-- **Beállítások:** a „…” menüben kereső (Google, DuckDuckGo, Bing, Brave), világos vagy sötét téma és altatási idő választható.
+- **Beállítások:** a „…” menüből teljes oldalon nyílnak, témákra osztva: megjelenés, kezdőlap, kereső (Google, DuckDuckGo, Bing, Brave), adatvédelem, letöltések helye, altatási idő, jelszavak.
 - **Felugró ablakok tiltása:** új ablak csak kattintásra nyílik.
 
 | Billentyű | |

@@ -1,8 +1,7 @@
 // Settings apply at once, to pages too, and survive a restart.
 // Usage: node tests/settings.mjs [path to moray.exe] [screenshot folder]
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launch, serve, sleep, step, until } from './driver.mjs'
 
@@ -12,8 +11,8 @@ const page = async browser => browser.connect(await until('page', async () =>
   (await browser.targets()).find(t => t.url === `${base}/`)))
 const dark = tab => tab.run(`matchMedia('(prefers-color-scheme: dark)').matches`)
 const pick = (ui, id, value) =>
-  ui.run(`$('${id}').value = '${value}'; $('${id}').dispatchEvent(new Event('change', { bubbles: true }))`)
-const values = ui => ui.run(`['search', 'theme', 'sleep', 'block_cookies', 'tint'].map(id => $(id).value).join()`)
+  ui.run(`setChoice('${id}', ${JSON.stringify(value)}); $('${id}').dispatchEvent(new Event('change', { bubbles: true }))`)
+const values = ui => ui.run(`['search', 'theme', 'sleep', 'block_cookies', 'tint'].map(choice).join()`)
 
 let browser = await start()
 try {
@@ -27,7 +26,34 @@ try {
   await until('swapped', () => ui.run(`$('settings').hidden && !$('passwords').hidden`))
   await ui.run(`send('toggle_settings')`)
   await until('swapped back', () => ui.run(`!$('settings').hidden && $('passwords').hidden`))
-  step('the settings show the defaults and share the line with the passwords')
+  step('the settings show the defaults and give way to the passwords')
+
+  assert.equal(await ui.run(`$('site').textContent`), 'Beállítások')
+  assert.equal(await ui.run(`Math.abs($('settings').getBoundingClientRect().bottom - innerHeight) <= 1 && innerHeight > 400`), true)
+  for (const nth of await ui.run('topics.map((_, nth) => nth)')) {
+    await ui.run(`$('topics').children[${nth}].click()`)
+    assert.equal(await ui.run(`topics.filter(topic => !topic.hidden).map(topic => topic.querySelector('h2').textContent).join() === $('topics').children[${nth}].textContent`), true)
+    if (process.argv[3]) writeFileSync(join(process.argv[3], `settings-${nth}.png`), Buffer.from((await ui.call('Page.captureScreenshot')).data, 'base64'))
+  }
+  assert.match(await ui.run(`$('folder-path').textContent`), /^[A-Z]:\\/)
+  assert.equal(await ui.run(`$('version').textContent`), '0.1.0')
+  step('every topic opens, and the page fills the window')
+
+  const open = () => ui.run(`!$('settings').hidden`)
+  await ui.run(`document.querySelector('.tab.active').click()`)
+  await until('the tab brings the page back', async () => !await open())
+  await ui.run(`send('toggle_settings')`)
+  await until('open again', open)
+  await ui.run(`send('go', { text: '${base}/' })`)
+  await until('an address brings the page back', async () => !await open())
+  await ui.run(`send('toggle_settings')`)
+  await until('open again', open)
+  assert.ok(await ui.run(`$('topics').contains(document.activeElement)`))
+  for (const type of ['keyDown', 'keyUp']) await ui.call('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+  await until('Escape closes it', async () => !await open())
+  await ui.run(`send('toggle_settings')`)
+  await until('open again', open)
+  step('a tab, an address or Escape leads back to the page')
 
   for (const theme of ['light', 'dark']) {
     await pick(ui, 'theme', theme)
@@ -39,15 +65,12 @@ try {
   for (const [id, value] of [['search', 'duckduckgo'], ['sleep', '0']]) {
     await pick(ui, id, value)
     await until(id, () => String(saved()[id]) === value)
-    await sleep(300) // the answer sets every choice again
   }
-  await pick(ui, 'block_cookies', 'false')
+  await pick(ui, 'block_cookies', false)
   await until('saved', () => {
     const { search, theme, sleep, block_cookies } = saved()
     return search === 'duckduckgo' && theme === 'dark' && sleep === 0 && !block_cookies
   })
-  if (process.argv[3]) execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-    join(process.argv[3], 'shot.ps1'), browser.pid, join(process.argv[3], 'settings.png')])
   await browser.stop(true)
   await sleep(500)
   browser = await start(profile)

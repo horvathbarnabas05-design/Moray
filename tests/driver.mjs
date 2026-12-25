@@ -172,7 +172,11 @@ export async function connect(target) {
     waiting.get(message.id)?.(message)
     waiting.delete(message.id)
   }
+  // A window that closes answers nothing any more.
+  const closed = { error: { message: `${target.title} has closed` } }
+  socket.onclose = () => { for (const tell of waiting.values()) tell(closed) }
   const call = (method, params = {}) => new Promise((done, fail) => {
+    if (socket.readyState !== WebSocket.OPEN) return fail(new Error(closed.error.message))
     waiting.set(++next, m => m.error ? fail(new Error(m.error.message)) : done(m.result))
     socket.send(JSON.stringify({ id: next, method, params }))
     setTimeout(() => fail(new Error(`no answer from ${target.title}: ${method} ${JSON.stringify(params).slice(0, 200)}`)), 20000).unref()

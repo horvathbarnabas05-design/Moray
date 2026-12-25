@@ -35,7 +35,7 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicU32, Ordering},
     },
     time::{Duration, Instant},
@@ -123,7 +123,6 @@ const COMPACT_HEIGHT: f64 = 46.0;
 /// Height of the password bar and its like.
 const EXTRA_BAR_HEIGHT: f64 = 44.0;
 /// The settings hold two pictures.
-const SETTINGS_HEIGHT: f64 = 84.0;
 /// One line of the list under the address bar; its last line holds commands.
 const ROW_HEIGHT: f64 = 34.0;
 const MAX_ROWS: usize = 9;
@@ -438,6 +437,20 @@ enum Shortcut {
     },
 }
 
+/// Its version. Asking takes long, and it stays the same while we run.
+static ENGINE: OnceLock<String> = OnceLock::new();
+
+/// What the settings show beside the choices.
+#[derive(Serialize)]
+struct About<'a> {
+    version: &'static str,
+    engine: &'static str,
+    /// Where downloads go.
+    folder: String,
+    /// The outcome of the last action with the passwords.
+    notice: &'a str,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct UiState<'a> {
@@ -455,6 +468,7 @@ struct UiState<'a> {
     passwords: Option<PasswordBar<'a>>,
     offer: Option<UiOffer<'a>>,
     settings: Option<Settings>,
+    about: Option<About<'a>>,
     memory: bool,
     downloads: bool,
     shield: Option<Summary>,
@@ -1265,7 +1279,16 @@ impl Browser {
                     std::process::Command::new("explorer").arg(default_browser::SETTINGS).spawn()?;
                 }
             }
-            UserEvent::Ui(UiCommand::ToggleSettings) => self.toggle_bar(ExtraBar::Settings)?,
+            UserEvent::Ui(UiCommand::ToggleSettings) => {
+                self.notice.clear();
+                if self.extra_bar == Some(ExtraBar::Settings) {
+                    self.show_active()?;
+                } else {
+                    self.set_overview(false)?;
+                    self.toggle_bar(ExtraBar::Settings)?;
+                    self.ui.focus()?;
+                }
+            }
             // Other open windows take the change over when they next start.
             UserEvent::Ui(UiCommand::Settings(settings)) => {
                 self.change_settings(Settings { start: self.common.settings.start, ..settings })?;
@@ -1756,8 +1779,12 @@ impl Browser {
     }
 
     fn set_overview(&mut self, open: bool) -> Result<()> {
+        let settings = self.extra_bar == Some(ExtraBar::Settings);
+        if settings {
+            self.extra_bar = None;
+        }
         if open == self.overview {
-            return Ok(());
+            return if settings { self.layout() } else { Ok(()) };
         }
         self.overview = open;
         if let (true, Some(id)) = (open, self.shown) {
@@ -2130,6 +2157,12 @@ impl Browser {
                 known: *known,
             }),
             settings: (self.extra_bar == Some(ExtraBar::Settings)).then_some(self.common.settings),
+            about: (self.extra_bar == Some(ExtraBar::Settings)).then(|| About {
+                version: env!("CARGO_PKG_VERSION"),
+                engine: ENGINE.get_or_init(|| wry::webview_version().unwrap_or_default()),
+                folder: downloads::folder(&self.ui).unwrap_or_default(),
+                notice: &self.notice,
+            }),
             memory: self.extra_bar == Some(ExtraBar::Memory),
             downloads: self.extra_bar == Some(ExtraBar::Downloads),
             shield: (self.extra_bar == Some(ExtraBar::Shield)).then(|| self.stopped_here()),
@@ -2164,9 +2197,7 @@ impl Browser {
             colour: self
                 .tabs
                 .active()
-                .filter(|_| {
-                    self.common.settings.tint && !self.common.private && !self.start && !self.overview
-                })
+                .filter(|_| self.common.settings.tint && !self.common.private && !self.is_covered())
                 .and_then(|tab| tab.colour),
             url: if url == BLANK { String::new() } else { url },
             can_back: view.map(WebView::can_go_back).transpose()?.unwrap_or(false),
@@ -2215,7 +2246,7 @@ impl Browser {
             position: PhysicalPosition::new(0, 0).into(),
             size: PhysicalSize::new(
                 size.width,
-                if self.start || self.overview {
+                if self.is_covered() {
                     size.height
                 } else {
                     self.ui_height() + self.scaled(self.rows as f64 * ROW_HEIGHT)
@@ -2230,9 +2261,14 @@ impl Browser {
         Ok(())
     }
 
-    /// The list, the start page and the overview cover the page instead of pushing it down.
+    /// The start page, the overview and the settings fill the window.
+    fn is_covered(&self) -> bool {
+        self.start || self.overview || self.extra_bar == Some(ExtraBar::Settings)
+    }
+
+    /// These and the list of suggestions cover the page instead of pushing it down.
     fn raise_cover(&self) -> Result<()> {
-        if self.rows > 0 || self.start || self.overview { raise(&self.ui) } else { Ok(()) }
+        if self.rows > 0 || self.is_covered() { raise(&self.ui) } else { Ok(()) }
     }
 
     fn page_bounds(&self) -> Rect {
@@ -2246,12 +2282,11 @@ impl Browser {
 
     fn ui_height(&self) -> u32 {
         let extra = match self.extra_bar {
-            None => 0.0,
+            None | Some(ExtraBar::Settings) => 0.0, // the settings are a page
             Some(ExtraBar::Memory) => (self.tabs.iter().count().min(MEMORY_ROWS) + 1) as f64 * ROW_HEIGHT,
             Some(ExtraBar::Shield) => {
                 (self.stopped_here().owners.len().min(SHIELD_ROWS) + 1) as f64 * ROW_HEIGHT
             }
-            Some(ExtraBar::Settings) => SETTINGS_HEIGHT,
             Some(ExtraBar::Downloads) => {
                 (self.common.downloads.borrow().len().min(DOWNLOAD_ROWS) + 1) as f64 * ROW_HEIGHT
             }

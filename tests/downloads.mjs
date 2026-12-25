@@ -99,8 +99,8 @@ try {
   step('clearing the list keeps the files')
 
   await ui.run(`send('toggle_settings')`)
-  const ask = value => ui.run(`$('ask_where').value = '${value}'; $('ask_where').dispatchEvent(new Event('change', { bubbles: true }))`)
-  await until('settings', () => ui.run(`!$('settings').hidden && $('ask_where').value === 'false'`))
+  const ask = value => ui.run(`$('ask_where').checked = ${value}; $('ask_where').dispatchEvent(new Event('change', { bubbles: true }))`)
+  await until('settings', () => ui.run(`!$('settings').hidden && !$('ask_where').checked`))
   await ask(true)
   await sleep(300)
   await open('four')

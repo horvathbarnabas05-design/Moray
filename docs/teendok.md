@@ -58,5 +58,6 @@ Safari-szerű kinézet és működés (a motor marad WebView2):
 42. ~~Lapok kihúzása külön ablakba és visszahúzása (egérrel vagy a lap menüjéből), újratöltés nélkül~~ ✔ (újraindítás után minden lap egy ablakba kerül)
 43. ~~Letöltések: gomb a haladással, lista szünettel, folytatással, leállítással, megnyitással; a lap bezárása után is megy tovább~~ ✔ (kilépéskor a lista elfelejtődik, a fájlok maradnak)
 44. ~~Feltöltés: a weboldalak fájlválasztója~~ ✔ (a motor adja, próba védi)
+45. ~~Beállítások teljes oldalon, témákra osztva, minden beállítás mellett rövid magyarázattal~~ ✔
 
-Nyitott: nincs digitális aláírás. Egy megnyitott helyi HTML-fájl képei és keretei hálózati megosztásra mutathatnak, ezt nem vizsgáltuk.
+Nyitott: nincs digitális aláírás. Ha pont az oldalváltás pillanatában teszel könyvjelzőt, az előző oldal ikonja kerülhet rá. Egy megnyitott helyi HTML-fájl képei és keretei hálózati megosztásra mutathatnak, ezt nem vizsgáltuk.

@@ -158,21 +158,48 @@
   #insecure { flex: none; margin-left: 4px; padding: 0 8px; border-radius: 6px; background: #b3261e; color: #fff; box-shadow: 0 0 0 1px #fff; font-size: 12px; line-height: 24px; white-space: nowrap }
   #insecure[hidden] { display: none }
   #address::placeholder { color: var(--dim) }
+  #address.short:not(:focus)::placeholder { color: transparent } /* the name lies there */
   #star[aria-pressed=true] { color: var(--accent) }
   #star[aria-pressed=true] svg { fill: currentColor }
   #shield[aria-pressed=true]:enabled { color: var(--accent) }
   #shield[aria-pressed=true] .off, #shield[aria-pressed=false] .on { display: none }
 
-  #settings { height: 84px }
-  #choices { display: grid; grid-template-rows: 32px 32px; grid-auto-flow: column; gap: 6px 20px }
-  #choices label { display: flex; align-items: center; justify-content: space-between; gap: 8px }
-  #choices select { margin: 0 }
-  #layout { flex: none; display: flex; align-items: center; gap: 4px; margin: 0 12px 0 0; padding: 0; border: 0 }
-  #layout legend { float: left; margin-right: 4px; padding: 0 }
-  #layout label { position: relative; padding: 4px 8px; text-align: center; border-radius: 9px }
+  /* The settings: topics on the left, one of them open. */
+  #settings { height: 100%; display: grid; grid-template-columns: 208px minmax(0, 1fr); background: var(--face) }
+  #topics { display: flex; flex-direction: column; gap: 2px; padding: 28px 12px; overflow-y: auto; border-right: 1px solid color-mix(in srgb, var(--text) 10%, transparent) }
+  #topics button { flex: none; height: 36px; padding: 0 14px; text-align: left; font-size: 14px }
+  #topics [aria-current=true] { background: var(--field); box-shadow: inset 3px 0 var(--accent) }
+  #settings > div { position: relative; overflow-y: auto; padding: 28px 40px 40px }
+  #settings section { max-width: 680px }
+  #settings h2 { margin: 0 0 12px; font-size: 22px }
+  #settings .shut { position: absolute; top: 24px; right: 20px; width: 34px; height: 34px; padding: 0 }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px 32px; min-height: 68px; padding: 12px 0; font-size: 14px }
+  .row + .row, #parts + .row { border-top: 1px solid color-mix(in srgb, var(--text) 10%, transparent) }
+  .row > :first-child { flex: 1 1 260px; min-width: 0 }
+  .row small { display: block; max-width: 56ch; margin-top: 3px; font-size: 13px; line-height: 1.45; color: var(--dim); overflow-wrap: anywhere }
+  .row button, .row select { flex: none; height: 34px; padding: 0 14px; background: var(--field); border: 1px solid var(--edge); border-radius: 8px; color: inherit; font: inherit }
+  .row button:hover:enabled { background: color-mix(in srgb, currentColor 14%, var(--field)) }
+  .row [type=checkbox] { appearance: none; flex: none; position: relative; width: 42px; height: 24px; margin: 0; border: 1px solid var(--edge); border-radius: 12px; background: var(--field) }
+  .row [type=checkbox]::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--dim) }
+  .row [type=checkbox]:checked { border-color: var(--accent); background: var(--accent) }
+  .row [type=checkbox]:checked::after { left: 21px; background: var(--face) }
+  .row [type=checkbox]:focus-visible { outline-offset: 2px }
+  #theme { flex: none; display: flex; margin: 0; padding: 2px; border: 1px solid var(--edge); border-radius: 9px; background: var(--field) }
+  #theme label { position: relative; padding: 6px 12px; border-radius: 7px }
+  #theme label:has(:checked) { background: var(--river); color: var(--on-river) }
+  #theme label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px }
+  #theme input { position: absolute; inset: 0; opacity: 0; margin: 0 }
+  @media (max-width: 720px) {
+    #settings { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) }
+    #topics { flex-flow: row wrap; padding: 8px 12px; border-right: 0; border-bottom: 1px solid color-mix(in srgb, var(--text) 10%, transparent) }
+    #settings > div { padding: 20px 20px 32px }
+    .row { flex-wrap: wrap }
+  }
+  #layout { flex: none; display: flex; align-items: center; gap: 8px; margin: 0; padding: 0; border: 0 }
+  #layout label { position: relative; padding: 6px 8px; text-align: center; border-radius: 9px }
   #layout label:hover { background: color-mix(in srgb, currentColor 10%, transparent) }
   #layout input { position: absolute; inset: 0; opacity: 0; margin: 0 }
-  #layout svg { width: 68px; height: 42px; margin-bottom: 2px; border-radius: 6px; stroke: none; box-shadow: 0 0 0 1px var(--edge) }
+  #layout svg { width: 102px; height: 63px; margin-bottom: 6px; border-radius: 6px; stroke: none; box-shadow: 0 0 0 1px var(--edge) }
   #layout :checked + svg { box-shadow: 0 0 0 2px var(--accent) }
   #layout :focus-visible + svg { box-shadow: 0 0 0 2px var(--accent), 0 0 0 4px var(--face), 0 0 0 6px var(--accent) }
   .extra { flex: none; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 12px; overflow-x: auto;
@@ -180,6 +207,7 @@
   .extra button, .extra select { height: 32px; padding: 0 12px; background: var(--field); border: 1px solid var(--edge); border-radius: 7px }
   .extra button:hover:enabled { background: color-mix(in srgb, currentColor 14%, var(--field)) }
   .extra select { margin-right: 12px; color: inherit; font: inherit }
+  #outcome { color: var(--dim) }
   #notice { flex: 1; color: var(--dim) }
   .extra .shut, #memory .shut, #stopped .shut, #files .shut { flex: none; width: 32px; margin-left: auto; padding: 0; border: 0; background: none }
   .shut svg { width: 12px; height: 12px }
@@ -276,9 +304,6 @@
     font: 600 24px "Segoe UI Variable Display", "Segoe UI", sans-serif; color: var(--accent) }
   .favourite .favicon img { width: 32px; height: 32px; object-fit: contain; filter: drop-shadow(0 0 1px var(--text)) }
   .favourite span:last-child { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
-  #customise { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 20px; padding: 10px 32px; background: var(--field) }
-  #customise label { display: flex; align-items: center; gap: 6px }
-  #customise button { height: 32px; padding: 0 12px; border: 1px solid var(--edge) }
   /* On a picture every part gets a ground of its own, or nobody could read it. */
   #start.pictured { background-position: center; background-size: cover }
   .pictured section { padding: 16px 8px; margin-bottom: 20px; border-radius: 16px; background: color-mix(in srgb, var(--face) 90%, transparent) }
@@ -377,47 +402,6 @@
   <button id="later">Most nem</button>
   <button id="never">Ezen az oldalon soha</button>
 </div>
-<div id="settings" class="extra" hidden>
-  <fieldset id="layout">
-    <legend>Lapok elrendezése</legend>
-    <label title="Fent a cím, alatta végig a lapok"><input type="radio" name="layout" value="separate">
-      <svg viewBox="0 0 68 42" aria-hidden="true"><path fill="var(--raised)" d="M0 0h68v42H0z"/><path fill="var(--field)" d="M0 0h68v21H0z"/><rect x="18" y="4" width="32" height="5" rx="2.5" fill="var(--dim)"/><rect x="4" y="13" width="19" height="5" rx="2" fill="var(--accent)"/><path fill="var(--edge)" d="M25 13h19v5H25zM46 13h18v5H46z"/></svg>Külön</label>
-    <label title="Egy sor: az aktív lap maga a címsor, több hely jut az oldalnak"><input type="radio" name="layout" value="compact">
-      <svg viewBox="0 0 68 42" aria-hidden="true"><path fill="var(--raised)" d="M0 0h68v42H0z"/><path fill="var(--field)" d="M0 0h68v13H0z"/><rect x="19" y="4" width="30" height="5" rx="2" fill="var(--accent)"/><path fill="var(--edge)" d="M6 4h11v5H6zM51 4h11v5H51z"/></svg>Tömör</label>
-  </fieldset>
-  <div id="choices">
-    <label>Kereső <select id="search">
-      <option value="google">Google</option>
-      <option value="duckduckgo">DuckDuckGo</option>
-      <option value="bing">Bing</option>
-      <option value="brave">Brave Search</option>
-    </select></label>
-    <label>Téma <select id="theme">
-      <option value="auto">Mint a Windowsban</option>
-      <option value="light">Világos</option>
-      <option value="dark">Sötét</option>
-    </select></label>
-    <label>Sáv színe <select id="tint" title="Fehér, szürke és fekete oldalaknál mindig a saját színe marad">
-      <option value="true">a webhelyé</option>
-      <option value="false">mindig a sajátja</option>
-    </select></label>
-    <label>Háttérlapok altatása <select id="sleep" title="Az alvó lap hatszor ennyi idő után a memóriát is elengedi">
-      <option value="2">2 perc után</option>
-      <option value="5">5 perc után</option>
-      <option value="15">15 perc után</option>
-      <option value="60">1 óra után</option>
-      <option value="0">soha</option>
-    </select></label>
-    <label>Letöltés előtt <select id="ask_where">
-      <option value="false">ne kérdezzen</option>
-      <option value="true">kérdezze meg, hová</option>
-    </select></label>
-    <label>Más webhelyek sütijei <select id="block_cookies" title="A következő indításkor lép életbe. Ha egy oldalon emiatt nem megy a belépés, ott elég a pajzsot kikapcsolni.">
-      <option value="true">tiltva</option>
-      <option value="false">engedve</option>
-    </select></label>
-  </div>
-</div>
 <main>
   <div id="found" role="listbox" aria-label="Könyvjelzők és előzmények" hidden></div>
   <div id="overview" hidden>
@@ -427,18 +411,83 @@
     <div id="tiles"></div>
     <p id="none" hidden>Nincs ilyen lap.</p>
   </div>
+  <div id="settings" role="region" aria-label="Beállítások" hidden>
+    <nav id="topics" aria-label="Témák"></nav>
+    <div>
+      <section id="topic-look" hidden>
+        <h2>Megjelenés</h2>
+        <div class="row"><span>Lapok elrendezése<small>Külön: a lapok a cím alatt, saját sorban. Tömör: minden egy sorban, így több hely jut az oldalnak.</small></span>
+          <fieldset id="layout" aria-label="Lapok elrendezése">
+            <label title="Fent a cím, alatta végig a lapok"><input type="radio" name="layout" value="separate">
+              <svg viewBox="0 0 68 42" aria-hidden="true"><path fill="var(--raised)" d="M0 0h68v42H0z"/><path fill="var(--field)" d="M0 0h68v21H0z"/><rect x="18" y="4" width="32" height="5" rx="2.5" fill="var(--dim)"/><rect x="4" y="13" width="19" height="5" rx="2" fill="var(--accent)"/><path fill="var(--edge)" d="M25 13h19v5H25zM46 13h18v5H46z"/></svg>Külön</label>
+            <label title="Egy sor: az aktív lap maga a címsor, több hely jut az oldalnak"><input type="radio" name="layout" value="compact">
+              <svg viewBox="0 0 68 42" aria-hidden="true"><path fill="var(--raised)" d="M0 0h68v42H0z"/><path fill="var(--field)" d="M0 0h68v13H0z"/><rect x="19" y="4" width="30" height="5" rx="2" fill="var(--accent)"/><path fill="var(--edge)" d="M6 4h11v5H6zM51 4h11v5H51z"/></svg>Tömör</label>
+          </fieldset></div>
+        <div class="row"><span>Téma<small>A weboldalaknak is szól; amelyiknek van sötét változata, átvált rá.</small></span>
+          <fieldset id="theme" aria-label="Téma">
+            <label><input type="radio" name="theme" value="auto">Windows szerint</label>
+            <label><input type="radio" name="theme" value="light">Világos</label>
+            <label><input type="radio" name="theme" value="dark">Sötét</label>
+          </fieldset></div>
+        <label class="row"><span>A sáv vegye át a webhely színét<small>Fehér, szürke és fekete oldalaknál a saját színe marad.</small></span><input type="checkbox" id="tint"></label>
+      </section>
+      <section id="topic-start" hidden>
+        <h2>Kezdőlap</h2>
+        <div id="parts">
+        <label class="row"><span>Könyvjelzők<small>Nagy ikonokkal, elöl a leggyakoribbak.</small></span><input type="checkbox" name="favourites"></label>
+        <label class="row"><span>Olvasólista<small>Amit későbbre mentettél.</small></span><input type="checkbox" name="later"></label>
+        <label class="row"><span>Legutóbbi oldalak<small>Ahol legutóbb jártál.</small></span><input type="checkbox" name="recent"></label>
+        <label class="row"><span>Adatvédelem<small>Hány reklámot és követőt állított meg a böngésző 30 nap alatt.</small></span><input type="checkbox" name="report"></label>
+        </div>
+        <div class="row"><span>Háttérkép<small>Egy kép a gépedről. Csak egy kicsinyített másolatát őrizzük meg.</small></span>
+          <input id="picture" type="file" accept="image/*" hidden><button id="no-picture">Törlés</button><button id="choose-picture">Kép választása…</button></div>
+      </section>
+      <section id="topic-search" hidden>
+        <h2>Keresés</h2>
+        <label class="row"><span>Kereső<small>Ezt kérdezi a böngésző, ha nem webcímet írsz a címsorba.</small></span><select id="search">
+          <option value="google">Google</option>
+          <option value="duckduckgo">DuckDuckGo</option>
+          <option value="bing">Bing</option>
+          <option value="brave">Brave Search</option>
+        </select></label>
+      </section>
+      <section id="topic-privacy" hidden>
+        <h2>Adatvédelem</h2>
+        <label class="row"><span>Más webhelyek sütijeinek tiltása<small>A következő indításkor lép életbe. Ha egy oldalon emiatt nem megy a belépés, ott elég a pajzsot kikapcsolni.</small></span><input type="checkbox" id="block_cookies"></label>
+        <div class="row"><span>Előzmények<small>A könyvjelzők, az olvasólista és a bejelentkezéseid megmaradnak.</small></span><button id="clear-history">Összes törlése…</button></div>
+      </section>
+      <section id="topic-downloads" hidden>
+        <h2>Letöltések</h2>
+        <div class="row"><span>Letöltések helye<small><span id="folder-path"></span></small></span><button id="folder">Másik mappa…</button></div>
+        <label class="row"><span>Minden letöltés előtt kérdezze meg a helyet<small>Ilyenkor a fájl nevét is megadhatod.</small></span><input type="checkbox" id="ask_where"></label>
+      </section>
+      <section id="topic-speed" hidden>
+        <h2>Teljesítmény</h2>
+        <label class="row"><span>Háttérlapok altatása<small>Az alvó lap nem terheli a gépet, és hatszor ennyi idő után a memóriát is elengedi. Kattintásra folytatódik.</small></span><select id="sleep">
+          <option value="2">2 perc után</option>
+          <option value="5">5 perc után</option>
+          <option value="15">15 perc után</option>
+          <option value="60">1 óra után</option>
+          <option value="0">soha</option>
+        </select></label>
+        <div class="row"><span>Memóriahasználat<small>Megmutatja, melyik lap mennyit használ.</small></span><button id="show-memory">Megnyitás</button></div>
+      </section>
+      <section id="topic-passwords" hidden>
+        <h2>Jelszavak</h2>
+        <div class="row"><span>Jelszavak átvétele<small>Egy másik böngészőből kimentett CSV-fájlból.</small></span><button id="import-passwords">Import…</button></div>
+        <div class="row"><span>Jelszavak kimentése<small>A fájlban minden jelszó olvashatóan lesz benne, ezért használat után töröld.</small></span><button id="export-passwords">Export…</button></div>
+        <p id="outcome" role="status"></p>
+      </section>
+      <section id="topic-about" hidden>
+        <h2>Névjegy</h2>
+        <div class="row"><span>Moray <span id="version"></span><small>Motor: Microsoft WebView2 <span id="engine"></span>. A Windows frissíti.</small></span></div>
+        <div class="row"><span>Alapértelmezett böngésző<small>Felveszi a Morayt a Windows böngészőlistájára, ahol kiválaszthatod.</small></span><button id="make-default">Beállítás…</button></div>
+      </section>
+    </div>
+  </div>
   <div id="start" hidden>
     <svg id="logo" viewBox="0 0 256 256" aria-hidden="true"><defs><linearGradient id="sa" gradientUnits="userSpaceOnUse" x1="6" y1="128" x2="70" y2="80"><stop offset="0" style="stop-color: light-dark(#5d586e, #8d86a6)"/><stop offset="1" style="stop-color: light-dark(#9a989e, #e9e7ef)"/></linearGradient><linearGradient id="sb" gradientUnits="userSpaceOnUse" x1="6" y1="128" x2="64" y2="206"><stop offset="0" style="stop-color: light-dark(#484557, #6d6884)"/><stop offset="1" style="stop-color: light-dark(#636069, #96929f)"/></linearGradient><linearGradient id="sc" gradientUnits="userSpaceOnUse" x1="56" y1="58" x2="128" y2="150"><stop offset="0" style="stop-color: light-dark(#a1a0a4, #f4f3f8)"/><stop offset="1" style="stop-color: light-dark(#7c7983, #bcb8c6)"/></linearGradient><linearGradient id="sd" gradientUnits="userSpaceOnUse" x1="80" y1="120" x2="128" y2="250"><stop offset="0" style="stop-color: light-dark(#5c5964, #8b8797)"/><stop offset="1" style="stop-color: light-dark(#473b6e, #6b5aa6)"/></linearGradient><linearGradient id="se" gradientUnits="userSpaceOnUse" x1="86" y1="120" x2="58" y2="206"><stop offset="0" style="stop-color: light-dark(#474450, #6b6779)"/><stop offset="1" style="stop-color: light-dark(#5b5863, #8a8696)"/></linearGradient><linearGradient id="sn" gradientUnits="userSpaceOnUse" x1="128" y1="6" x2="118" y2="118"><stop offset="0" style="stop-color: light-dark(#705ca2, #a98bf5)"/><stop offset="1" style="stop-color: light-dark(#9d9ca1, #eeecf4)"/></linearGradient><linearGradient id="va" gradientUnits="userSpaceOnUse" x1="6" y1="128" x2="70" y2="80"><stop offset="0" stop-color="#c3adff"/><stop offset="1" stop-color="#8b57f7"/></linearGradient><linearGradient id="vb" gradientUnits="userSpaceOnUse" x1="6" y1="128" x2="64" y2="206"><stop offset="0" stop-color="#6a35dc"/><stop offset="1" stop-color="#5320c6"/></linearGradient><linearGradient id="vc" gradientUnits="userSpaceOnUse" x1="56" y1="58" x2="128" y2="150"><stop offset="0" stop-color="#9a68ff"/><stop offset="1" stop-color="#6c35e6"/></linearGradient><linearGradient id="vd" gradientUnits="userSpaceOnUse" x1="80" y1="120" x2="128" y2="250"><stop offset="0" stop-color="#4a1bb6"/><stop offset="1" stop-color="#5a2bd2"/></linearGradient><linearGradient id="ve" gradientUnits="userSpaceOnUse" x1="86" y1="120" x2="58" y2="206"><stop offset="0" stop-color="#4318ac"/><stop offset="1" stop-color="#5422c8"/></linearGradient><linearGradient id="vn" gradientUnits="userSpaceOnUse" x1="128" y1="6" x2="118" y2="118"><stop offset="0" stop-color="#7d49ee"/><stop offset="1" stop-color="#5a27cf"/></linearGradient></defs><path fill="#8a55f5" d="M231.7 150.0A106 106 0 0 1 150.0 231.7A125.1 125.1 0 0 0 231.7 150.0Z"/><path fill="#8a55f5" d="M106.0 231.7A106 106 0 0 1 24.3 150.0A125.1 125.1 0 0 0 106.0 231.7Z"/><path fill="#8a55f5" d="M24.3 106.0A106 106 0 0 1 106.0 24.3A125.1 125.1 0 0 0 24.3 106.0Z"/><path fill="#8a55f5" d="M150.0 24.3A106 106 0 0 1 231.7 106.0A125.1 125.1 0 0 0 150.0 24.3Z"/><path fill="url(#sa)" stroke="url(#sa)" stroke-width=".7" stroke-linejoin="round" d="M53 53Q51 120 6 128H74Z"/><path fill="url(#sb)" stroke="url(#sb)" stroke-width=".7" stroke-linejoin="round" d="M6 128Q51 136 53 210L74 128Z"/><path fill="url(#se)" stroke="url(#se)" stroke-width=".7" stroke-linejoin="round" d="M74 128L53 210Q89 172 92 134Z"/><path fill="url(#sc)" stroke="url(#sc)" stroke-width=".7" stroke-linejoin="round" d="M53 53L128 130V155.4L92 134L74 128Z"/><path fill="url(#sd)" stroke="url(#sd)" stroke-width=".7" stroke-linejoin="round" d="M92 134L128 155.4V250Q121 170 92 134Z"/><path fill="url(#sn)" stroke="url(#sn)" stroke-width=".7" stroke-linejoin="round" d="M128 6Q125 84 110 100.5L128 119Z"/><g transform="translate(256 0) scale(-1 1)"><path fill="url(#va)" stroke="url(#va)" stroke-width=".7" stroke-linejoin="round" d="M53 53Q51 120 6 128H74Z"/><path fill="url(#vb)" stroke="url(#vb)" stroke-width=".7" stroke-linejoin="round" d="M6 128Q51 136 53 210L74 128Z"/><path fill="url(#ve)" stroke="url(#ve)" stroke-width=".7" stroke-linejoin="round" d="M74 128L53 210Q89 172 92 134Z"/><path fill="url(#vc)" stroke="url(#vc)" stroke-width=".7" stroke-linejoin="round" d="M53 53L128 130V155.4L92 134L74 128Z"/><path fill="url(#vd)" stroke="url(#vd)" stroke-width=".7" stroke-linejoin="round" d="M92 134L128 155.4V250Q121 170 92 134Z"/><path fill="url(#vn)" stroke="url(#vn)" stroke-width=".7" stroke-linejoin="round" d="M128 6Q125 84 110 100.5L128 119Z"/></g></svg>
     <div id="lists"></div>
-    <div id="customise" hidden>
-      <label><input type="checkbox" name="favourites"> Könyvjelzők</label>
-      <label><input type="checkbox" name="later"> Olvasólista</label>
-      <label><input type="checkbox" name="recent"> Legutóbbi oldalak</label>
-      <label><input type="checkbox" name="report"> Adatvédelem</label>
-      <input id="picture" type="file" accept="image/*" hidden>
-      <button id="choose-picture">Háttérkép választása…</button>
-      <button id="no-picture">Háttérkép törlése</button>
-    </div>
     <div id="commands"></div>
   </div>
 </main>
@@ -655,8 +704,9 @@
   }
 
   // The host comes from the address, never from the page, and stays in its xn-- form if it has one.
+  let away = false // the settings lie over the page
   const showSite = () => {
-    const site = address.value === url && URL.canParse(url) ? new URL(url).host.replace(/^www\./, '') : ''
+    const site = away && address.value === url ? 'Beállítások' : address.value === url && URL.canParse(url) ? new URL(url).host.replace(/^www\./, '') : ''
     $('site').firstChild.textContent = site
     address.classList.toggle('short', Boolean(site))
     address.title = site && url
@@ -757,6 +807,7 @@
     active = state.active
     url = state.url
     if (!editing && address.value !== url) address.value = url
+    away = Boolean(state.settings)
     showSite()
     $('insecure').hidden = !isOpen(url)
     $('back').disabled = !state.canBack
@@ -789,16 +840,27 @@
       if (opened) $('lookup').focus()
     } else overview = null
 
-    $('start').hidden = !state.start || state.overview
+    $('start').hidden = !state.start || state.overview || Boolean(state.settings)
     if (state.start) {
       const next = JSON.stringify([state.start, state.private])
       if (next !== listed) showStart(state)
       listed = next
     }
 
+    const opened = $('settings').hidden && state.settings
     $('settings').hidden = !state.settings
-    for (const [id, value] of Object.entries(state.settings ?? {})) $(id).value = value
-    if (state.settings) $('layout').querySelector(`[value=${state.settings.layout}]`).checked = true
+    if (opened) wanted.clear()
+    if (opened) $('topics').querySelector('[aria-current=true]').focus()
+    if (state.settings) {
+      const { start, ...rest } = state.settings, { version, engine, folder, notice } = state.about
+      for (const [id, value] of Object.entries(rest)) if (isSettled(id, value)) setChoice(id, value)
+      for (const box of $('parts').querySelectorAll('input')) if (isSettled(box.name, start[box.name])) box.checked = start[box.name]
+      $('topics').querySelector('[data-topic=topic-start]').hidden = state.private
+      $('version').textContent = version
+      $('engine').textContent = engine
+      $('folder-path').textContent = folder
+      $('outcome').textContent = notice
+    }
 
     $('update').hidden = !state.update
     $('update').textContent = 'Új változat: ' + state.update
@@ -994,9 +1056,7 @@
     }
     const text = (name, words) => { const box = list(name, []); box.append(part('p', '', words)); return box }
     const { parts, favourites, later, recent, report } = state.start
-    for (const box of $('customise').querySelectorAll('[type=checkbox]')) box.checked = parts[box.name]
     $('to-customise').hidden = state.private
-    if (state.private) $('customise').hidden = true
     const tiles = () => {
       const box = list('Könyvjelzők', []), grid = part('div', '', '')
       grid.id = 'favourites'
@@ -1040,10 +1100,11 @@
         parts.report && privacy()].filter(Boolean))
   }
   $('commands').append(...commands(), Object.assign(part('button', '', 'Kezdőlap testreszabása'), { id: 'to-customise' }))
-  $('to-customise').onclick = () => $('customise').hidden = !$('customise').hidden
-  $('customise').onchange = event => {
-    if (event.target.type === 'checkbox')
-      send('start_parts', Object.fromEntries([...$('customise').querySelectorAll('[type=checkbox]')].map(box => [box.name, box.checked])))
+  $('to-customise').onclick = () => { openTopic('topic-start'); send('toggle_settings') }
+  $('parts').onchange = event => {
+    event.stopPropagation() // these are saved apart from the rest
+    wanted.set(event.target.name, event.target.checked)
+    send('start_parts', Object.fromEntries([...$('parts').querySelectorAll('input')].map(box => [box.name, box.checked])))
   }
   $('choose-picture').onclick = () => $('picture').click()
   $('no-picture').onclick = () => send('background', { picture: null })
@@ -1054,7 +1115,7 @@
     if (!file) return
     const picture = await createImageBitmap(file).catch(() => null)
     if (!picture) return $('choose-picture').textContent = 'Ez nem kép. Másik választása…'
-    $('choose-picture').textContent = 'Háttérkép választása…'
+    $('choose-picture').textContent = 'Kép választása…'
     const scale = Math.min(1, 1920 / picture.width, 1920 / picture.height)
     const canvas = Object.assign(document.createElement('canvas'), { width: Math.round(picture.width * scale), height: Math.round(picture.height * scale) })
     canvas.getContext('2d').drawImage(picture, 0, 0, canvas.width, canvas.height)
@@ -1161,13 +1222,53 @@
   }
   $('passwords').append(shut('passwords', { action: 'toggle' }))
   $('hiding').append(shut('toggle_hiding'))
-  $('settings').append(shut('toggle_settings'))
+  // Settings. Each is a list, a switch or a set of radio buttons, under the name that Rust uses.
+  const choice = id => $(id).type === 'checkbox' ? $(id).checked : $(id).querySelector('[type=radio]:checked')?.value ?? $(id).value
+  const setChoice = (id, value) => {
+    const radio = $(id).querySelector(`[type=radio][value="${value}"]`)
+    if (radio) radio.checked = true
+    else if ($(id).type === 'checkbox') $(id).checked = value
+    else $(id).value = value
+  }
+  // What the user has just chosen. A state from before that must not undo it.
+  const wanted = new Map
+  const isSettled = (id, value) => {
+    if (wanted.has(id) && wanted.get(id) !== value) return false
+    wanted.delete(id)
+    return true
+  }
+  const topics = [...$('settings').querySelectorAll('section')]
+  const openTopic = id => {
+    for (const topic of topics) topic.hidden = topic.id !== id
+    for (const button of $('topics').children) button.setAttribute('aria-current', button.dataset.topic === id)
+  }
+  $('topics').append(...topics.map(topic => {
+    const button = part('button', '', topic.querySelector('h2').textContent)
+    button.dataset.topic = topic.id
+    button.onclick = () => { openTopic(topic.id); topic.parentElement.scrollTop = 0 }
+    return button
+  }))
+  openTopic('topic-look')
+  $('settings').lastElementChild.append(shut('toggle_settings'))
+  $('settings').onkeydown = event => { if (event.key === 'Escape') send('toggle_settings') }
+  $('clear-history').onclick = () => send('clear_history')
+  $('make-default').onclick = () => send('default_browser')
+  $('folder').onclick = () => send('choose_folder')
+  $('show-memory').onclick = () => send('toggle_memory')
+  $('import-passwords').onclick = () => passwords('import')
+  $('export-passwords').onclick = () => passwords('export')
   $('more').onclick = () => {
     const { right, bottom } = $('more').getBoundingClientRect()
     send('menu', { right, bottom })
   }
-  $('settings').onchange = () =>
-    send('settings', { search: $('search').value, theme: $('theme').value, layout: $('layout').querySelector(':checked').value, sleep: Number($('sleep').value), block_cookies: $('block_cookies').value === 'true', tint: $('tint').value === 'true', ask_where: $('ask_where').value === 'true' })
+  $('settings').onchange = event => {
+    if (event.target.id === 'picture') return
+    const names = ['search', 'theme', 'layout', 'block_cookies', 'tint', 'ask_where']
+    const chosen = { ...Object.fromEntries(names.map(name => [name, choice(name)])), sleep: Number(choice('sleep')) }
+    const id = event.target.id || event.target.name // a radio button has only the name
+    wanted.set(id, chosen[id])
+    send('settings', chosen)
+  }
 
   $('star').onclick = () => send('toggle_bookmark')
   $('download').onclick = () => send('toggle_downloads')

@@ -28,6 +28,7 @@ try {
   await ui.run(`send('toggle_bookmark')`)
   await ui.run(`address.value = '${base}/plain'; $('bar').requestSubmit()`)
   await until('second page', async () => (await title()) === 'plain')
+  await until('no icon', () => ui.run(`!document.querySelector('.active img')`))
   await ui.run(`send('toggle_bookmark')`)
   await sleep(300)
   await ui.run(`$('new').click()`)
@@ -40,8 +41,18 @@ try {
 
   await ui.run(`$('new').click()`)
   await until('start page', parts)
+  const settings = async open => {
+    await ui.run(`send('toggle_settings')`)
+    await until('settings ' + open, () => ui.run(`$('settings').hidden === ${!open}`))
+  }
   await ui.run(`$('to-customise').click()`)
-  for (const name of ['recent', 'report']) await ui.run(`document.querySelector('#customise [name=${name}]').click()`)
+  await until('its settings', () => ui.run(`!$('settings').hidden && !$('topic-start').hidden`))
+  await shoot('start-settings')
+  for (const name of ['recent', 'report']) {
+    await ui.run(`document.querySelector('#parts [name=${name}]').click()`)
+  }
+  assert.equal(await ui.run(`[...$('parts').querySelectorAll('input')].map(box => box.checked).join()`), 'true,true,false,false') // quick clicks count too
+  await settings(false)
   await until('fewer parts', async () => (await parts()) === 'Könyvjelzők')
   step('parts can be switched off')
 
@@ -68,8 +79,7 @@ try {
   step('a chosen picture is kept small, and what is no picture is refused')
 
   // Another setting must not undo the start page.
-  await ui.run(`send('toggle_settings')`)
-  await until('settings', () => ui.run(`!$('settings').hidden`))
+  await settings(true)
   await ui.run(`$('sleep').value = '0'; $('sleep').dispatchEvent(new Event('change', { bubbles: true }))`)
   await until('saved', () => JSON.parse(readFileSync(join(profile, 'settings.json'))).sleep === 0)
   await browser.stop(true)

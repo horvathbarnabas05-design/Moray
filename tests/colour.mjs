@@ -68,7 +68,10 @@ try {
   await go('header')
   await ui.run(`send('toggle_settings')`)
   await until('settings', () => ui.run(`!$('settings').hidden`))
-  await ui.run(`$('tint').value = 'false'; $('tint').dispatchEvent(new Event('change', { bubbles: true }))`)
+  await ui.run(`$('tint').checked = false; $('tint').dispatchEvent(new Event('change', { bubbles: true }))`)
+  await sleep(300)
+  await ui.run(`send('toggle_settings')`)
+  await until('back on the page', () => ui.run(`$('settings').hidden`))
   await until('own colours', async () => (await face()) === '')
   step('it can be switched off')
 } finally {
