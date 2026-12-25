@@ -84,6 +84,8 @@ pub struct Settings {
     pub dark_pages: bool,
     /// The bar takes the colour of the site.
     pub tint: bool,
+    /// Pressing Ctrl twice opens the quick search.
+    pub double_ctrl: bool,
     /// Ask for the place of every download.
     pub ask_where: bool,
     pub start: StartParts,
@@ -102,6 +104,7 @@ impl Default for Settings {
             hide_notices: true,
             dark_pages: false,
             tint: true,
+            double_ctrl: true,
             ask_where: false,
             start: StartParts::default(),
         }
@@ -161,6 +164,7 @@ mod tests {
             hide_notices: false,
             dark_pages: true,
             tint: false,
+            double_ctrl: false,
             ask_where: true,
             start: StartParts { recent: false, ..StartParts::default() },
         };

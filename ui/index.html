@@ -312,6 +312,17 @@
   #divider::after { content: ''; position: absolute; inset: calc(50% - 18px) 3px; border-radius: 2px; background: var(--edge) }
   #divider:is(:hover, :active, :focus-visible)::after { background: var(--accent) }
   .tab.together:not(.active) { box-shadow: inset 0 -2px color-mix(in srgb, var(--accent) 55%, transparent) }
+  /* Floats over the page: Rust cuts our view to the bar and this box. */
+  #palette { position: fixed; z-index: 3; left: max(12px, 50% - 310px); right: max(12px, 50% - 310px); top: 18vh; height: min(430px, 70vh); display: flex; flex-direction: column;
+    border: 1px solid var(--edge); border-radius: 14px; background: var(--raised) }
+  #palette input { flex: none; height: 52px; padding: 0 20px; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--text) 14%, transparent); background: none; color: inherit; font: inherit; font-size: 17px; outline: none }
+  #palette-list { flex: 1; overflow-y: auto; padding: 6px }
+  #palette-list > div { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 14px; border-radius: 9px }
+  #palette-list > [aria-selected=true] { background: var(--field) }
+  #palette-list span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+  #palette-list .what { flex: none; max-width: 70% }
+  #palette-list .where { flex: 1; color: var(--dim) }
+  #palette-list .kind { flex: none; color: var(--dim) }
   #found { position: absolute; inset: 0 0 auto; z-index: 1; max-height: 306px; overflow-y: auto; background: var(--raised);
     box-shadow: 0 1px color-mix(in srgb, var(--text) 14%, transparent), 0 12px 28px -8px rgb(0 0 0 / .35) }
   #found > * { display: flex; align-items: center; width: min(760px, 100% - 16px); height: 34px; margin: 0 auto; padding: 0 8px 0 12px; gap: 8px; border-radius: 9px }
@@ -474,6 +485,10 @@
   <button id="later">Most nem</button>
   <button id="never">Ezen az oldalon soha</button>
 </div>
+<div id="palette" role="dialog" aria-label="Gyorskeresés" hidden>
+  <input id="palette-text" placeholder="Lap, könyvjelző, előzmény vagy parancs" aria-label="Lap, könyvjelző, előzmény vagy parancs" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list">
+  <div id="palette-list" role="listbox" aria-label="Találatok"></div>
+</div>
 <main>
   <div id="split" hidden><i></i><div id="divider" role="separator" tabindex="0" aria-orientation="vertical" aria-valuemin="20" aria-valuemax="80" aria-label="A két oldal aránya" title="Húzással állítható. Dupla kattintás: fele-fele"></div></div>
   <div id="found" role="listbox" aria-label="Könyvjelzők és előzmények" hidden></div>
@@ -560,6 +575,7 @@
         <h2>Billentyűk</h2>
         <div id="key-rows"></div>
         <p id="key-note" role="status"></p>
+        <label class="row"><span>Gyorskeresés kettős Ctrl-ra<small>Kétszer gyorsan lenyomva egy mező nyílik az oldal fölött: lapok, könyvjelzők, előzmények és parancsok egy helyen.</small></span><input type="checkbox" id="double_ctrl"></label>
         <div class="row"><span>Eredeti billentyűk<small>A Ctrl+Tab, a Ctrl+1–9, a Ctrl+0 és a Ctrl+F nem írható át.</small></span><button id="reset-keys">Visszaállítás</button></div>
       </section>
       <section id="topic-extensions" hidden>
@@ -1009,6 +1025,17 @@
       $('engine').textContent = engine
       $('folder-path').textContent = folder
       $('outcome').textContent = notice
+    }
+
+    if ($('palette').hidden === state.palette) {
+      $('palette').hidden = !state.palette
+      $('palette-text').value = ''
+      wares = state
+      if (state.palette) {
+        placePalette()
+        $('palette-text').focus()
+        findPalette()
+      } else $('palette-list').replaceChildren()
     }
 
     if ($('visited').hidden === state.history) {
@@ -1507,7 +1534,7 @@
   const ACTIONS = {
     new_tab: t`Új lap`, close_tab: t`Lap bezárása`, reopen_tab: t`Bezárt lap visszahozása`, private_window: t`Privát ablak`,
     overview: t`Összes lap`, address: t`Ugrás a címsorba`, bookmark: t`Könyvjelző hozzáadása vagy törlése`, bookmarks: t`Könyvjelzők`,
-    history: t`Előzmények`, downloads: t`Letöltések`, reader: t`Olvasó nézet`, split: t`Osztott nézet`, bare: t`Zavartalan nézet`, settings: t`Beállítások`,
+    history: t`Előzmények`, downloads: t`Letöltések`, reader: t`Olvasó nézet`, split: t`Osztott nézet`, bare: t`Zavartalan nézet`, palette: t`Gyorskeresés`, settings: t`Beállítások`,
   }
   let catching = null
   window.showKeys = (list, action, outcome) => {
@@ -1594,7 +1621,7 @@
   }
   $('settings').onchange = event => {
     if (event.target.id === 'picture') return
-    const names = ['language', 'search', 'theme', 'layout', 'block_cookies', 'hide_notices', 'dark_pages', 'tint', 'ask_where', 'smart_sleep']
+    const names = ['language', 'search', 'theme', 'layout', 'block_cookies', 'hide_notices', 'dark_pages', 'tint', 'ask_where', 'smart_sleep', 'double_ctrl']
     const chosen = { ...Object.fromEntries(names.map(name => [name, choice(name)])), sleep: Number(choice('sleep')) }
     const id = event.target.id || event.target.name // a radio button has only the name
     wanted.set(id, chosen[id])
@@ -1783,6 +1810,82 @@
     const step = { ArrowLeft: -0.05, ArrowRight: 0.05 }[event.key]
     if (step) splitAt(share + step)
   }
+  // The quick search: open tabs, commands, bookmarks and visited pages in one list.
+  let wares = null, offered = [], picked = 0
+  const placePalette = () => {
+    const { x, y, width, height } = $('palette').getBoundingClientRect()
+    send('palette_box', { x, y, width, height })
+  }
+  addEventListener('resize', () => { if (!$('palette').hidden) placePalette() })
+  const orders = () => {
+    const onPage = Boolean(wares.url), any = wares.tabs.some(tab => tab.playing && !tab.muted)
+    return [
+      [any && t`Minden lap némítása`, 'mute_all', { on: true }],
+      [wares.tabs.some(tab => tab.muted) && t`Minden lap hangja vissza`, 'mute_all', { on: false }],
+      [t`Új lap`, 'new_tab', , 'new_tab'], [t`Bezárt lap visszahozása`, 'reopen_tab', , 'reopen_tab'], [t`Privát ablak`, 'private_window', , 'private_window'],
+      [t`Összes lap`, 'toggle_overview', , 'overview'],
+      [onPage && (wares.bookmarked ? t`Könyvjelző törlése` : t`Könyvjelző hozzáadása`), 'toggle_bookmark', , 'bookmark'],
+      [onPage && t`Olvasó nézet`, 'toggle_reader', , 'reader'], [onPage && t`Osztott nézet`, 'toggle_split', , 'split'],
+      [t`Zavartalan nézet`, 'toggle_bare', , 'bare'], [onPage && t`Kép a képben`, 'picture_in_picture'],
+      [onPage && t`Képernyőkép az egész oldalról`, 'save_whole_page'], [onPage && t`Zavaró elem elrejtése`, 'toggle_hiding'],
+      [onPage && t`Mentés későbbre`, 'save_later', { id: wares.active }],
+      [t`Előzmények`, 'toggle_history', , 'history'], [t`Könyvjelzők`, 'toggle_bookmarks', , 'bookmarks'], [t`Letöltések`, 'toggle_downloads', , 'downloads'],
+      [t`Jelszavak`, 'passwords', { action: 'toggle' }], [t`Memóriahasználat`, 'toggle_memory'], [t`Beállítások`, 'toggle_settings', , 'settings'],
+      [t`Kilépés (minden ablak)`, 'quit'],
+    ].filter(([text]) => text)
+  }
+  const findPalette = () => send('palette_find', { text: $('palette-text').value })
+  // Accents do not matter for tabs and commands, whose names one types from memory.
+  const plain = text => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+  window.showPalette = (text, pages) => {
+    if ($('palette').hidden || text !== $('palette-text').value) return
+    const words = plain(text).split(/\s+/).filter(Boolean), fits = name => words.every(word => plain(name).includes(word))
+    const tabs = wares.tabs.filter(tab => tab.id !== wares.active && fits(tab.title + ' ' + tab.url))
+    const open = new Set([wares.url, ...tabs.map(tab => tab.url)]), where = url => url.replace(/^https?:\/\/(www\.)?|\/$/g, '')
+    offered = [
+      ...tabs.slice(0, words.length ? 6 : 4).map(tab => ({ what: tab.title || t`Új lap`, where: where(tab.url), kind: t`lap`, run: () => send('activate', { id: tab.id }) })),
+      ...orders().filter(([name]) => words.length && fits(name)).slice(0, 6)
+        .map(([what, command, rest, key]) => ({ what, where: '', kind: keys[key] || t`parancs`, run: () => send(command, rest) })),
+      ...pages.filter(page => !open.has(page.url)).map(page => ({ what: page.title || where(page.url), where: page.title ? where(page.url) : '', kind: page.bookmark ? t`könyvjelző` : t`előzmény`, url: page.url })),
+      ...words.length ? [{ what: text.trim(), where: '', kind: t`keresés vagy cím`, url: text }] : orders().map(([what, command, rest, key]) => ({ what, where: '', kind: keys[key] || t`parancs`, run: () => send(command, rest) })),
+    ]
+    $('palette-list').replaceChildren(...offered.map(({ what, where, kind }, index) => {
+      const row = part('div', '', '')
+      row.id = 'offer' + index
+      row.setAttribute('role', 'option')
+      row.append(part('span', 'what', what), part('span', 'where', where), part('span', 'kind', kind))
+      row.onmousemove = () => { if (picked !== index) mark(index) }
+      row.onmousedown = event => event.preventDefault() // the field keeps the keyboard
+      row.onclick = event => take(index, event.ctrlKey)
+      return row
+    }))
+    $('palette-list').scrollTop = 0
+    mark(0)
+  }
+  const mark = index => {
+    picked = Math.max(0, Math.min(offered.length - 1, index))
+    for (const [at, row] of [...$('palette-list').children].entries()) row.setAttribute('aria-selected', at === picked)
+    $('palette-list').children[picked]?.scrollIntoView({ block: 'nearest' })
+    $('palette-text').setAttribute('aria-activedescendant', 'offer' + picked)
+  }
+  const take = (index, apart) => {
+    const { run, url } = offered[index] ?? {}
+    send('palette', { open: false })
+    if (run) run()
+    else if (url && apart && /^https?:/.test(url)) send('open_tab', { url })
+    else if (url) go(url)
+  }
+  $('palette-text').oninput = findPalette
+  $('palette-text').onblur = () => { if (!$('palette').hidden) send('palette', { open: false }) }
+  $('palette-text').onkeydown = event => {
+    const by = { ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8 }[event.key]
+    if (by) mark(picked + by)
+    else if (event.key === 'Enter') take(picked, event.ctrlKey)
+    else if (event.key === 'Escape') send('palette', { open: false })
+    else if (event.key !== 'Tab') return
+    event.preventDefault()
+  }
+
   // While only the page shows, the bar comes with the mouse, and stays as long as somebody types in it.
   let bare = false
   const whole = document.documentElement

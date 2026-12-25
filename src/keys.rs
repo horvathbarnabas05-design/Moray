@@ -1,6 +1,13 @@
 //! The keyboard shortcuts. The user can change most of them; what differs from ours is kept in a small JSON file.
 
-use std::{cell::Cell, collections::BTreeMap, fmt, fs, io, path::Path, str::FromStr};
+use std::{
+    cell::Cell,
+    collections::BTreeMap,
+    fmt, fs, io,
+    path::Path,
+    str::FromStr,
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shortcut {
@@ -19,6 +26,8 @@ pub enum Shortcut {
     Split,
     /// Only the page, without our bar.
     Bare,
+    /// The quick search over the page.
+    Palette,
     /// To 100%; the engine's own Ctrl+0 goes back to what we set.
     ResetZoom,
     /// 1 to 8 by place, 9 for the last one.
@@ -29,7 +38,7 @@ pub enum Shortcut {
 }
 
 /// Those that can be changed: the name in the file and in `ui/index.html`, and our own choice.
-const ACTIONS: [(&str, Shortcut, &str); 14] = [
+const ACTIONS: [(&str, Shortcut, &str); 15] = [
     ("new_tab", Shortcut::NewTab, "Ctrl+T"),
     ("close_tab", Shortcut::CloseTab, "Ctrl+W"),
     ("reopen_tab", Shortcut::ReopenTab, "Ctrl+Shift+T"),
@@ -43,6 +52,7 @@ const ACTIONS: [(&str, Shortcut, &str); 14] = [
     ("reader", Shortcut::Reader, ""),
     ("split", Shortcut::Split, ""),
     ("bare", Shortcut::Bare, "F11"),
+    ("palette", Shortcut::Palette, ""),
     ("settings", Shortcut::Settings, ""),
 ];
 
@@ -53,6 +63,37 @@ thread_local! {
     static TABLE: Cell<Table> = Cell::new(ours());
     /// The action that gets the next key pressed.
     static CATCHING: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+/// Notices when Ctrl is pressed twice, quickly and alone.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Taps {
+    /// Since when it is held, unless another key came to it.
+    down: Option<Instant>,
+    held: bool,
+    last: Option<Instant>,
+}
+
+impl Taps {
+    /// Returns whether this event ends the second tap.
+    pub fn event(&mut self, ctrl: bool, down: bool, now: Instant) -> bool {
+        let within = |since: Option<Instant>, limit| {
+            since.is_some_and(|since| now.duration_since(since) < Duration::from_millis(limit))
+        };
+        match (ctrl, down) {
+            (true, true) if !self.held => (self.held, self.down) = (true, Some(now)),
+            (true, true) => {} // it repeats while held
+            (true, false) => {
+                let tapped = within(self.down, 300);
+                let twice = tapped && within(self.last, 500);
+                *self = Self { last: Some(now).filter(|_| tapped && !twice), ..Self::default() };
+                return twice;
+            }
+            (false, true) => (self.down, self.last) = (None, None),
+            (false, false) => {}
+        }
+        false
+    }
 }
 
 /// A letter with Ctrl, or a function key. Everything else types or belongs to the page.
@@ -197,6 +238,27 @@ mod tests {
         for key in ["", "T", "Shift+T", "Ctrl+C", "Ctrl+V", "Ctrl+1", "F5", "F0", "F13", "F999", "Ctrl+Á"] {
             assert_eq!(key.parse::<Key>(), Err(()), "{key}");
         }
+    }
+
+    #[test]
+    fn only_two_quick_taps_of_ctrl_alone_count() {
+        let start = Instant::now();
+        // Whether it is Ctrl, whether it goes down, and when.
+        let play = |events: &[(bool, bool, u64)]| {
+            let mut taps = Taps::default();
+            let each = events
+                .iter()
+                .map(|(ctrl, down, at)| taps.event(*ctrl, *down, start + Duration::from_millis(*at)));
+            each.filter(|twice| *twice).count()
+        };
+        let (d, u) = ((true, true), (true, false));
+        let at = |(ctrl, down), time| (ctrl, down, time);
+        assert_eq!(play(&[at(d, 0), at(u, 80), at(d, 200), at(u, 280)]), 1);
+        assert_eq!(play(&[at(d, 0), at(u, 80), at(d, 200), at(u, 280), at(d, 400), at(u, 480)]), 1);
+        assert_eq!(play(&[at(d, 0), at(u, 80), at(d, 900), at(u, 980)]), 0, "too far apart");
+        assert_eq!(play(&[at(d, 0), at(d, 250), at(u, 400), at(d, 450), at(u, 500)]), 0, "held");
+        let c = (false, true, 40);
+        assert_eq!(play(&[at(d, 0), c, at(u, 80), at(d, 200), at(u, 280)]), 0, "copied");
     }
 
     #[test]

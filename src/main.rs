@@ -54,7 +54,7 @@ use block::Blocker;
 use carry::Windows;
 use downloads::Downloads;
 use hide::Hidden;
-use keys::{Key, Shortcut};
+use keys::{Key, Shortcut, Taps};
 use language::{Language, tr};
 use passwords::Login;
 use report::{Report, Summary};
@@ -96,8 +96,10 @@ use webview2_com::{
 };
 use windows::{
     Win32::Foundation::HWND,
-    Win32::Foundation::POINT,
-    Win32::Graphics::Gdi::ClientToScreen,
+    Win32::Foundation::{POINT, RECT},
+    Win32::Graphics::Gdi::{
+        ClientToScreen, CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, RGN_OR, SetWindowRgn,
+    },
     Win32::System::Com::{IStream, STREAM_SEEK_SET},
     Win32::UI::Shell::{SHCreateMemStream, SetCurrentProcessExplicitAppUserModelID},
     Win32::UI::{
@@ -139,6 +141,9 @@ const SPLIT_GAP: f64 = 8.0;
 const SPLIT_MARK: f64 = 2.0;
 /// What stays of the bar when only the page shows.
 const EDGE: f64 = 2.0;
+/// How round the quick search is.
+const CORNER: f64 = 14.0;
+const PALETTE_PAGES: usize = 8;
 /// Where the rows about the site end in the main menu.
 const SITE_ROWS: usize = 5;
 /// One line of the list under the address bar; its last line holds commands.
@@ -205,6 +210,7 @@ impl Sender {
 enum UserEvent {
     Ui(UiCommand),
     Shortcut(Shortcut),
+    DoubleCtrl,
     /// The user pressed what is to be a shortcut; `None` if that cannot be one.
     KeyCaught(Option<Key>),
     OpenTab(String),
@@ -440,6 +446,19 @@ enum UiCommand {
     /// Gives the site a window of its own, or takes it away.
     ToggleApp,
     ToggleSplit,
+    /// Opens or closes the quick search.
+    Palette {
+        open: bool,
+    },
+    /// Where it lies in our view; the rest of the page stays visible.
+    PaletteBox(Area),
+    /// Show the pages that match.
+    PaletteFind {
+        text: String,
+    },
+    MuteAll {
+        on: bool,
+    },
     /// Hides our bar, or brings it back.
     ToggleBare,
     /// The mouse came to the hidden bar, or left it.
@@ -561,6 +580,15 @@ enum PasswordCommand {
     Import,
 }
 
+/// A part of our view.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+struct Area {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum MediaAction {
@@ -635,6 +663,7 @@ struct UiState<'a> {
     private: bool,
     maximised: bool,
     bare: bool,
+    palette: bool,
 }
 
 /// What an empty tab shows.
@@ -685,7 +714,7 @@ struct UiOffer<'a> {
 struct UiTab<'a> {
     id: TabId,
     title: &'a str,
-    /// For the search in the overview; empty while that is closed.
+    /// For the search in the overview and the quick one; empty while both are closed.
     url: &'a str,
     loading: bool,
     rest: Rest,
@@ -757,6 +786,8 @@ struct Browser {
     /// The active tab at the last `sync`.
     front: Option<TabId>,
     split: Option<Split>,
+    /// The quick search is open.
+    palette: bool,
     /// For the page's own full screen or for `bare`.
     fullscreen: bool,
     /// Only the page shows, on the whole screen.
@@ -929,6 +960,7 @@ impl Browser {
             shown: Vec::new(),
             front: None,
             split: None,
+            palette: false,
             fullscreen: false,
             bare: false,
             laid_out: (false, false),
@@ -1209,6 +1241,7 @@ impl Browser {
                 | Shortcut::History
                 | Shortcut::Bookmarks
                 | Shortcut::Downloads
+                | Shortcut::Palette
                 | Shortcut::Settings,
             ) if self.common.app => return Ok(true),
             UserEvent::OpenTab(url) if self.common.app => {
@@ -1309,6 +1342,31 @@ impl Browser {
                 } else if let Some(id) = self.tabs.active().map(|tab| tab.id) {
                     self.split_with(id);
                 }
+            }
+            UserEvent::DoubleCtrl => {
+                if self.common.settings.double_ctrl && !self.common.app {
+                    self.open_palette(!self.palette)?;
+                }
+            }
+            UserEvent::Shortcut(Shortcut::Palette) => self.open_palette(!self.palette)?,
+            UserEvent::Ui(UiCommand::Palette { open }) => self.open_palette(open)?,
+            UserEvent::Ui(UiCommand::PaletteBox(area)) => {
+                if self.palette {
+                    self.cut_out(Some(area))?;
+                }
+                return Ok(true);
+            }
+            UserEvent::Ui(UiCommand::PaletteFind { text }) => {
+                let mut pages = self.common.store.find(&text)?;
+                pages.truncate(PALETTE_PAGES);
+                let answer = serde_json::to_string(&(text, pages))?;
+                self.ui.evaluate_script(&format!("window.showPalette?.(...{answer})"))?;
+                return Ok(true);
+            }
+            UserEvent::Ui(UiCommand::MuteAll { on }) => {
+                let others: Vec<_> =
+                    self.tabs.iter().filter(|tab| tab.muted != on).map(|tab| tab.id).collect();
+                others.into_iter().try_for_each(|id| self.toggle_mute(id))?;
             }
             UserEvent::Ui(UiCommand::ToggleBare) | UserEvent::Shortcut(Shortcut::Bare) => {
                 (self.bare, self.peek) = (!self.bare, false);
@@ -1909,6 +1967,51 @@ impl Browser {
         tab.muted = !tab.muted;
         // A released tab has no view; its next one starts muted.
         self.views.get(&id).map_or(Ok(()), |view| set_muted(view, tab.muted))
+    }
+
+    fn open_palette(&mut self, open: bool) -> Result<()> {
+        if open == self.palette {
+            return Ok(());
+        }
+        self.palette = open;
+        self.rows = 0;
+        if open && !self.is_covered() {
+            self.cut_out(None)?; // until its place is known
+        }
+        self.layout()?;
+        if open {
+            return Ok(self.ui.focus()?);
+        }
+        shape(&self.ui, &[])?;
+        self.focus_page()
+    }
+
+    /// Leaves only our bar and `area` of our view, which now lies over the whole page.
+    fn cut_out(&self, area: Option<Area>) -> Result<()> {
+        if self.is_covered() {
+            return shape(&self.ui, &[]);
+        }
+        let bar =
+            if self.is_hidden() { EDGE } else { f64::from(self.ui_height()) / self.window.scale_factor() };
+        let width = f64::from(self.window.inner_size().width) / self.window.scale_factor();
+        let bar = Area { width, height: bar, ..Area::default() };
+        let scale = self.window.scale_factor();
+        let parts = [Some((bar, 0.0)), area.map(|area| (area, CORNER))];
+        let parts: Vec<_> = parts
+            .into_iter()
+            .flatten()
+            .map(|(area, corner)| {
+                let px = |value: f64| (value * scale).round() as i32;
+                let part = RECT {
+                    left: px(area.x),
+                    top: px(area.y),
+                    right: px(area.x + area.width),
+                    bottom: px(area.y + area.height),
+                };
+                (part, px(corner))
+            })
+            .collect();
+        shape(&self.ui, &parts)
     }
 
     /// Tells the page to do `what`, if anything, and asks what it plays.
@@ -3045,6 +3148,7 @@ impl Browser {
             app: self.common.app,
             maximised: self.maximised,
             bare: self.bare,
+            palette: self.palette,
             bookmarked: self.common.store.is_bookmarked(&url)?,
             tabs: self
                 .tabs
@@ -3052,7 +3156,7 @@ impl Browser {
                 .map(|tab| UiTab {
                     id: tab.id,
                     title: &tab.title,
-                    url: if self.overview { &tab.url } else { "" },
+                    url: if self.overview || self.palette { &tab.url } else { "" },
                     loading: tab.loading,
                     rest: tab.rest,
                     pinned: tab.pinned,
@@ -3129,7 +3233,7 @@ impl Browser {
             position: PhysicalPosition::new(0, 0).into(),
             size: PhysicalSize::new(
                 size.width,
-                if self.is_covered() || behind {
+                if self.is_covered() || behind || self.palette {
                     size.height
                 } else if self.is_hidden() {
                     self.scaled(EDGE)
@@ -3150,7 +3254,7 @@ impl Browser {
 
     /// Two pages leave a gap between them, where our view shows.
     fn is_behind(&self) -> bool {
-        self.shown.len() == 2 && self.rows == 0 && (!self.bare || self.is_hidden())
+        self.shown.len() == 2 && self.rows == 0 && !self.palette && (!self.bare || self.is_hidden())
     }
 
     /// Only a thin line is left of our bar, which notices the mouse.
@@ -3160,7 +3264,7 @@ impl Browser {
 
     /// These and the list of suggestions cover the page instead of pushing it down.
     fn raise_cover(&self) -> Result<()> {
-        let above = self.rows > 0 || self.is_covered() || self.bare && !self.is_behind();
+        let above = self.palette || self.rows > 0 || self.is_covered() || self.bare && !self.is_behind();
         if above { raise(&self.ui) } else { Ok(()) }
     }
 
@@ -3381,6 +3485,35 @@ fn raise(view: &WebView) -> Result<()> {
     Ok(())
 }
 
+/// Shows only these parts of a view, each with the size of its corners; without any, all of it.
+fn shape(view: &WebView, parts: &[(RECT, i32)]) -> Result<()> {
+    let mut window = HWND::default();
+    // SAFETY: the out-pointer is a valid local and the controller is alive. Windows owns the region
+    // after `SetWindowRgn`; the others are deleted here.
+    unsafe {
+        view.controller().ParentWindow(&mut window)?;
+        if parts.is_empty() {
+            SetWindowRgn(window, None, true);
+            return Ok(());
+        }
+        let all = CreateRectRgn(0, 0, 0, 0);
+        for (part, corner) in parts {
+            let one = CreateRoundRectRgn(
+                part.left,
+                part.top,
+                part.right + 1,
+                part.bottom + 1,
+                corner * 2,
+                corner * 2,
+            );
+            CombineRgn(Some(all), Some(all), Some(one), RGN_OR);
+            let _ = DeleteObject(one.into());
+        }
+        SetWindowRgn(window, Some(all), true);
+    }
+    Ok(())
+}
+
 /// `login` fills the page's form; without it the script reads the form.
 fn new_login(page: &str, username: String, password: String) -> Result<Login> {
     let name = url::Url::parse(page)?.host_str().unwrap_or_default().to_owned();
@@ -3500,6 +3633,11 @@ fn window_builder(title: &str, icon: Option<Icon>) -> WindowBuilder {
         .with_decorations(false) // the tab strip is the title bar
 }
 
+thread_local! {
+    /// One for all views, as the keyboard may move between them.
+    static TAPS: RefCell<Taps> = RefCell::default();
+}
+
 /// Keys pressed inside a webview never reach the window, so listen in each one.
 fn attach_shortcuts(view: &WebView, proxy: &Sender) -> Result<()> {
     let proxy = proxy.clone();
@@ -3513,6 +3651,10 @@ fn attach_shortcuts(view: &WebView, proxy: &Sender) -> Result<()> {
         }
         let down = [COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN]
             .contains(&kind);
+        let ctrl = key == u32::from(VK_CONTROL.0);
+        if TAPS.with_borrow_mut(|taps| taps.event(ctrl, down, Instant::now())) && keys::catching().is_none() {
+            post(&proxy, UserEvent::DoubleCtrl);
+        }
         let modifier = [VK_CONTROL.0, VK_SHIFT.0, VK_MENU.0].map(u32::from).contains(&key);
         // Escape is for the interface: it stops waiting.
         if keys::catching().is_some() && down && !modifier && key != u32::from(VK_ESCAPE.0) {
