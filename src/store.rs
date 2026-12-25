@@ -242,10 +242,11 @@ impl Store {
         }
         self.0.execute(
             "INSERT INTO page (url, title, text, bookmark, place) VALUES (?1, ?2, ?3, 1, ?4)
-             ON CONFLICT (url) DO UPDATE SET bookmark = 1, place = excluded.place",
+             ON CONFLICT (url) DO UPDATE SET bookmark = 1, place = excluded.place,
+                 title = coalesce(nullif(excluded.title, ''), title)", // a page that changed its address has none yet
             params![url, title, searchable(title, url), self.next_position()?],
         )?;
-        Ok(())
+        self.index(url)
     }
 
     /// After every bookmark, in whichever folder.
@@ -697,6 +698,17 @@ mod tests {
             list(&store),
             ["two:", "three:note"].map(String::from).into_iter().rev().collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn a_visited_page_without_a_title_gets_one_when_bookmarked() {
+        let store = Store::in_memory().unwrap();
+        store.visit("https://map.hu/#5").unwrap();
+        store.toggle_bookmark("https://map.hu/#5", "Map").unwrap();
+        assert_eq!(store.bookmarks().unwrap().1[0].title, "Map");
+        store.toggle_bookmark("https://map.hu/#5", "Map").unwrap();
+        store.toggle_bookmark("https://map.hu/#5", "").unwrap();
+        assert_eq!(store.bookmarks().unwrap().1[0].title, "Map");
     }
 
     #[test]
