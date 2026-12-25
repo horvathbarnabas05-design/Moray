@@ -87,7 +87,7 @@ export const giveFile = (pid, path) => new Promise((done, fail) => execFile('pow
   }
   exit 1`], error => error ? fail(new Error('no file dialog')) : done()))
 
-// Whether the open menu lives on the same thread as `window`. There it stays white while that thread is busy.
+// Whether the open menu lives on the same thread as `window`. There it would hold up the browser.
 export const menuShares = (pid, window) => execFileSync('powershell', ['-NoProfile', '-Command', `
   Add-Type -Name F -Namespace T -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);'
   $o = 0; $main = [T.F]::GetWindowThreadProcessId([IntPtr]${window}, [ref]$o)

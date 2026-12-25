@@ -96,8 +96,8 @@ use windows::{
             MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION, MB_ICONWARNING, MB_RETRYCANCEL, MB_YESNO,
             MENU_ITEM_FLAGS, MESSAGEBOX_RESULT, MESSAGEBOX_STYLE, MF_CHECKED, MF_GRAYED, MF_SEPARATOR,
             MF_STRING, MessageBoxW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow,
-            SetWindowPos, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTALIGN, TRACK_POPUP_MENU_FLAGS,
-            TrackPopupMenu, WS_EX_TOOLWINDOW, WS_POPUP,
+            SetWindowPos, TPM_LEFTALIGN, TPM_NOANIMATION, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTALIGN,
+            TRACK_POPUP_MENU_FLAGS, TrackPopupMenu, WS_EX_TOOLWINDOW, WS_POPUP,
         },
     },
     core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, w},
@@ -1184,8 +1184,8 @@ impl Browser {
     }
 
     /// Windows' own menu, because our strip is too low to hold one. Rows without a text are lines.
-    /// The event of the chosen row arrives like any other. The menu has a thread of its own: on ours it
-    /// stays an empty white box for as long as anything else keeps the event loop from painting it.
+    /// The event of the chosen row arrives like any other. The menu has a thread of its own, so
+    /// pages and downloads go on while it is open.
     fn choose(&self, rows: Vec<MenuRow>, at: POINT, align: TRACK_POPUP_MENU_FLAGS) {
         let (proxy, window) = (self.proxy.clone(), self.window.hwnd());
         std::thread::spawn(move || match show_menu(&rows, at, align, window) {
@@ -2211,7 +2211,9 @@ fn show_menu(
         }
         // Windows only keeps a menu open for the window in front.
         let _ = SetForegroundWindow(owner);
-        let flags = TPM_RETURNCMD | TPM_NONOTIFY | align;
+        // With the fade-in, a dark menu stays an empty white box until the mouse moves over its rows.
+        // Seen on a real screen only: a desktop that is not in front has no animations.
+        let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_NOANIMATION | align;
         let chosen = TrackPopupMenu(menu, flags, at.x, at.y, None, owner, None).0 as usize;
         // Not if a click elsewhere closed the menu: that click says where the keyboard goes.
         let refocus = GetForegroundWindow() == owner;
