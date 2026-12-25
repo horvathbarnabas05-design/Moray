@@ -17,6 +17,8 @@ pub enum Shortcut {
     Settings,
     Reader,
     Split,
+    /// Only the page, without our bar.
+    Bare,
     /// To 100%; the engine's own Ctrl+0 goes back to what we set.
     ResetZoom,
     /// 1 to 8 by place, 9 for the last one.
@@ -27,7 +29,7 @@ pub enum Shortcut {
 }
 
 /// Those that can be changed: the name in the file and in `ui/index.html`, and our own choice.
-const ACTIONS: [(&str, Shortcut, &str); 13] = [
+const ACTIONS: [(&str, Shortcut, &str); 14] = [
     ("new_tab", Shortcut::NewTab, "Ctrl+T"),
     ("close_tab", Shortcut::CloseTab, "Ctrl+W"),
     ("reopen_tab", Shortcut::ReopenTab, "Ctrl+Shift+T"),
@@ -40,6 +42,7 @@ const ACTIONS: [(&str, Shortcut, &str); 13] = [
     ("downloads", Shortcut::Downloads, "Ctrl+J"),
     ("reader", Shortcut::Reader, ""),
     ("split", Shortcut::Split, ""),
+    ("bare", Shortcut::Bare, "F11"),
     ("settings", Shortcut::Settings, ""),
 ];
 
@@ -187,7 +190,7 @@ mod tests {
     #[test]
     fn keys_are_read_and_written_the_same() {
         assert!(ours().iter().flatten().all(|key| key.to_string().parse() == Ok(*key)));
-        assert_eq!(ours().iter().flatten().count(), 10);
+        assert_eq!(ours().iter().flatten().count(), 11);
         for key in ["F1", "Shift+F2", "Ctrl+Shift+F11", "Ctrl+Shift+C", "Ctrl+B"] {
             assert_eq!(key.parse::<Key>().map(|key| key.to_string()).as_deref(), Ok(key));
         }

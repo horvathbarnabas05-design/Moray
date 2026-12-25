@@ -26,6 +26,7 @@ mod report;
 mod settings;
 mod sites;
 mod store;
+mod strain;
 mod tabs;
 mod update;
 
@@ -135,6 +136,8 @@ const EXTRA_BAR_HEIGHT: f64 = 44.0;
 /// Between the two pages of a split, and above them, where a line marks the active one. As in `ui/index.html`.
 const SPLIT_GAP: f64 = 8.0;
 const SPLIT_MARK: f64 = 2.0;
+/// What stays of the bar when only the page shows.
+const EDGE: f64 = 2.0;
 /// One line of the list under the address bar; its last line holds commands.
 const ROW_HEIGHT: f64 = 34.0;
 const MAX_ROWS: usize = 9;
@@ -417,6 +420,12 @@ enum UiCommand {
     /// Gives the site a window of its own, or takes it away.
     ToggleApp,
     ToggleSplit,
+    /// Hides our bar, or brings it back.
+    ToggleBare,
+    /// The mouse came to the hidden bar, or left it.
+    Peek {
+        on: bool,
+    },
     /// The line between the two pages was moved.
     SplitAt {
         share: f64,
@@ -593,6 +602,7 @@ struct UiState<'a> {
     bookmarked: bool,
     private: bool,
     maximised: bool,
+    bare: bool,
 }
 
 /// What an empty tab shows.
@@ -713,7 +723,14 @@ struct Browser {
     /// The active tab at the last `sync`.
     front: Option<TabId>,
     split: Option<Split>,
+    /// For the page's own full screen or for `bare`.
     fullscreen: bool,
+    /// Only the page shows, on the whole screen.
+    bare: bool,
+    /// What the last layout was for: `bare`, and a page in its own full screen.
+    laid_out: (bool, bool),
+    /// Our bar is back for a moment.
+    peek: bool,
     /// Then no tab is shown, so the active one can sleep too.
     minimised: bool,
     maximised: bool,
@@ -879,6 +896,9 @@ impl Browser {
             front: None,
             split: None,
             fullscreen: false,
+            bare: false,
+            laid_out: (false, false),
+            peek: false,
             minimised: false,
             maximised: false,
             place: Cell::new(place.unwrap_or_default()),
@@ -1251,6 +1271,14 @@ impl Browser {
                 } else if let Some(id) = self.tabs.active().map(|tab| tab.id) {
                     self.split_with(id);
                 }
+            }
+            UserEvent::Ui(UiCommand::ToggleBare) | UserEvent::Shortcut(Shortcut::Bare) => {
+                (self.bare, self.peek) = (!self.bare, false);
+            }
+            UserEvent::Ui(UiCommand::Peek { on }) => {
+                self.peek = on && self.bare;
+                self.layout()?;
+                return Ok(true);
             }
             UserEvent::Ui(UiCommand::SplitAt { share }) => {
                 if let Some(split) = &mut self.split {
@@ -1664,7 +1692,11 @@ impl Browser {
                 self.tabs.activate_nth(place.into());
                 self.show_active()?;
             }
-            UserEvent::Shortcut(Shortcut::FocusAddress) => self.focus_address()?,
+            UserEvent::Shortcut(Shortcut::FocusAddress) => {
+                self.peek = self.bare;
+                self.layout()?;
+                self.focus_address()?;
+            }
             UserEvent::Ui(UiCommand::Go { text }) => {
                 self.set_overview(false)?;
                 if let (Some(url), Some(view)) =
@@ -1679,6 +1711,7 @@ impl Browser {
                 self.active_view().map_or(Ok(()), WebView::go_forward)?;
             }
             UserEvent::Ui(UiCommand::Minimise) => self.window.set_minimized(true),
+            UserEvent::Ui(UiCommand::ToggleMaximised) if self.bare => self.bare = false,
             UserEvent::Ui(UiCommand::ToggleMaximised) => self.window.set_maximized(!self.maximised),
             UserEvent::Ui(UiCommand::CloseWindow) => return Ok(false),
             UserEvent::Ui(UiCommand::ResizeTop) => self.window.drag_resize_window(ResizeDirection::North)?,
@@ -1968,6 +2001,11 @@ impl Browser {
                     _ => MF_GRAYED,
                 },
                 Some(UiCommand::ToggleSplit),
+            ),
+            row(
+                &with_key(tr!("Zavartala&n nézet", "Page o&nly"), Shortcut::Bare),
+                if self.bare { MF_CHECKED } else { MF_STRING },
+                Some(UiCommand::ToggleBare),
             ),
             line(),
             row(
@@ -2698,7 +2736,7 @@ impl Browser {
     fn rest_tabs(&mut self) -> Result<()> {
         self.save_report();
         let now = Instant::now();
-        let limits = self.common.settings.limits();
+        let limits = self.common.settings.limits(strain::is_strained());
         let steps: Vec<_> = self.tabs.iter().map(|tab| (tab.id, tab.next_step(now, limits))).collect();
         let active = self.tabs.active().map(|tab| tab.id);
         for (id, step) in steps {
@@ -2769,11 +2807,15 @@ impl Browser {
         if self.split.as_ref().is_some_and(|split| split.pair.iter().any(|id| self.tabs.get(*id).is_none())) {
             self.split = None;
         }
-        let fullscreen = self.tabs.active().is_some_and(|tab| tab.fullscreen);
+        let film = self.tabs.active().is_some_and(|tab| tab.fullscreen);
+        let fullscreen = film || self.bare;
         if fullscreen != self.fullscreen {
             self.fullscreen = fullscreen;
             self.window.set_fullscreen(fullscreen.then_some(Fullscreen::Borderless(None)));
-            self.ui.set_visible(!fullscreen)?;
+        }
+        if (self.bare, film) != self.laid_out {
+            self.laid_out = (self.bare, film);
+            self.ui.set_visible(!film)?;
             self.layout()?;
         }
         let front = self.tabs.active().map(|tab| tab.id).filter(|_| !self.minimised);
@@ -2869,6 +2911,7 @@ impl Browser {
             private: self.common.private,
             app: self.common.app,
             maximised: self.maximised,
+            bare: self.bare,
             bookmarked: self.common.store.is_bookmarked(&url)?,
             tabs: self
                 .tabs
@@ -2942,7 +2985,7 @@ impl Browser {
             return Ok(()); // minimised
         }
         // Our own view lies behind two pages, so that the line between them can be dragged.
-        let behind = self.shown.len() == 2 && self.rows == 0;
+        let behind = self.is_behind();
         if behind && !self.is_covered() {
             for view in self.shown.iter().filter_map(|id| self.views.get(id)) {
                 raise(view)?;
@@ -2954,6 +2997,8 @@ impl Browser {
                 size.width,
                 if self.is_covered() || behind {
                     size.height
+                } else if self.is_hidden() {
+                    self.scaled(EDGE)
                 } else {
                     self.ui_height() + self.scaled(self.rows as f64 * ROW_HEIGHT)
                 },
@@ -2969,9 +3014,20 @@ impl Browser {
         self.start || self.overview || self.extra_bar.is_some_and(ExtraBar::is_page)
     }
 
+    /// Two pages leave a gap between them, where our view shows.
+    fn is_behind(&self) -> bool {
+        self.shown.len() == 2 && self.rows == 0 && (!self.bare || self.is_hidden())
+    }
+
+    /// Only a thin line is left of our bar, which notices the mouse.
+    fn is_hidden(&self) -> bool {
+        self.bare && !self.peek && self.rows == 0 && self.extra_bar.is_none() && !self.is_covered()
+    }
+
     /// These and the list of suggestions cover the page instead of pushing it down.
     fn raise_cover(&self) -> Result<()> {
-        if self.rows > 0 || self.is_covered() { raise(&self.ui) } else { Ok(()) }
+        let above = self.rows > 0 || self.is_covered() || self.bare && !self.is_behind();
+        if above { raise(&self.ui) } else { Ok(()) }
     }
 
     fn page_bounds(&self) -> Rect {
@@ -3787,7 +3843,7 @@ fn run() -> Result<()> {
     }
 
     let check_after = |windows: &Windows| {
-        let sleep = windows.settings().limits().sleep;
+        let sleep = windows.settings().limits(false).sleep;
         Instant::now() + (sleep / 4).clamp(Duration::from_millis(500), Duration::from_secs(60))
     };
     let mut windows = Windows::new(others, browser);

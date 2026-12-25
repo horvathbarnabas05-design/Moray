@@ -74,6 +74,8 @@ pub struct Settings {
     pub layout: Layout,
     /// Minutes until a background tab sleeps; 0 means never.
     pub sleep: u32,
+    /// They sleep sooner while memory is short or the computer runs on battery.
+    pub smart_sleep: bool,
     /// Other sites' cookies are kept away; see `cookies.rs`.
     pub block_cookies: bool,
     /// The windows that ask about cookies stay out of sight.
@@ -93,6 +95,7 @@ impl Default for Settings {
             theme: Theme::default(),
             layout: Layout::default(),
             sleep: 5,
+            smart_sleep: true,
             block_cookies: true,
             hide_notices: true,
             tint: true,
@@ -115,8 +118,9 @@ impl Settings {
     }
 
     /// A sleeping tab is released after six times as long: 5 minutes, then 30.
+    /// A fifth of that is enough while the computer is `strained`.
     /// `MORAY_REST=2,6` sets both in seconds instead, for tests and measurements.
-    pub fn limits(self) -> Limits {
+    pub fn limits(self, strained: bool) -> Limits {
         let custom = std::env::var("MORAY_REST").ok().and_then(|text| {
             let (sleep, release) = text.split_once(',')?;
             let seconds = |text: &str| text.trim().parse().ok().map(Duration::from_secs);
@@ -125,6 +129,9 @@ impl Settings {
         custom.unwrap_or_else(|| {
             let sleep = match self.sleep {
                 0 => Duration::MAX,
+                minutes if strained && self.smart_sleep => {
+                    Duration::from_secs((u64::from(minutes) * 12).max(60))
+                }
                 minutes => Duration::from_secs(u64::from(minutes) * 60),
             };
             Limits { sleep, release: sleep.saturating_mul(6) }
@@ -146,6 +153,7 @@ mod tests {
             theme: Theme::Dark,
             layout: Layout::Compact,
             sleep: 0,
+            smart_sleep: false,
             block_cookies: false,
             hide_notices: false,
             tint: false,
@@ -163,8 +171,18 @@ mod tests {
 
     #[test]
     fn zero_minutes_means_never() {
-        let limits = |sleep| Settings { sleep, ..Settings::default() }.limits();
+        let limits = |sleep| Settings { sleep, ..Settings::default() }.limits(false);
         assert_eq!(limits(5).release, Duration::from_secs(30 * 60));
         assert_eq!((limits(0).sleep, limits(0).release), (Duration::MAX, Duration::MAX));
+    }
+
+    #[test]
+    fn a_strained_computer_waits_less() {
+        let sleep =
+            |sleep, smart_sleep| Settings { sleep, smart_sleep, ..Settings::default() }.limits(true).sleep;
+        assert_eq!(sleep(15, true), Duration::from_secs(3 * 60));
+        assert_eq!(sleep(2, true), Duration::from_secs(60));
+        assert_eq!(sleep(15, false), Duration::from_secs(15 * 60));
+        assert_eq!(sleep(0, true), Duration::MAX);
     }
 }

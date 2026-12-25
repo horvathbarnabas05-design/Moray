@@ -42,7 +42,8 @@
   /* The row of tabs is one piece: with one for each tab and its buttons the engine slowed down, and once hung. */
   #strip > button, #app button, #bar > button, #bar > div > button, #field, #tabs, #top-edge, #window { app-region: no-drag }
   #top-edge { position: absolute; z-index: 2; inset: 0 0 auto; height: 4px; cursor: ns-resize }
-  .maximised #top-edge { display: none }
+  .maximised #top-edge, .bare #top-edge { display: none }
+  .bare :is(#bar, #strip) { app-region: no-drag } /* the window fills the screen */
   #window { position: absolute; z-index: 1; top: 0; right: 0; display: flex; height: 46px }
   .app #window { height: 40px }
   #window button { width: 46px; padding: 0; border-radius: 0 }
@@ -542,6 +543,7 @@
           <option value="60">1 óra után</option>
           <option value="0">soha</option>
         </select></label>
+        <label class="row"><span>Okos altatás<small>Ha fogy a memória, vagy a gép akkumulátorról megy, ötödannyi idő után altat.</small></span><input type="checkbox" id="smart_sleep"></label>
         <div class="row"><span>Memóriahasználat<small>Megmutatja, melyik lap mennyit használ.</small></span><button id="show-memory">Megnyitás</button></div>
       </section>
       <section id="topic-keys" hidden>
@@ -884,6 +886,7 @@
       $('app-back').disabled = !state.canBack
     }
     document.documentElement.classList.toggle('maximised', state.maximised)
+    document.documentElement.classList.toggle('bare', bare = state.bare)
     $('maximise').title = state.maximised ? t`Előző méret` : t`Teljes méret`
     $('maximise').setAttribute('aria-label', $('maximise').title)
     $('maximise').querySelector('use').setAttribute('href', state.maximised ? '#i-restore' : '#i-maximise')
@@ -1455,7 +1458,7 @@
   const ACTIONS = {
     new_tab: t`Új lap`, close_tab: t`Lap bezárása`, reopen_tab: t`Bezárt lap visszahozása`, private_window: t`Privát ablak`,
     overview: t`Összes lap`, address: t`Ugrás a címsorba`, bookmark: t`Könyvjelző hozzáadása vagy törlése`, bookmarks: t`Könyvjelzők`,
-    history: t`Előzmények`, downloads: t`Letöltések`, reader: t`Olvasó nézet`, split: t`Osztott nézet`, settings: t`Beállítások`,
+    history: t`Előzmények`, downloads: t`Letöltések`, reader: t`Olvasó nézet`, split: t`Osztott nézet`, bare: t`Zavartalan nézet`, settings: t`Beállítások`,
   }
   let catching = null
   window.showKeys = (list, action, outcome) => {
@@ -1527,7 +1530,7 @@
   }
   $('settings').onchange = event => {
     if (event.target.id === 'picture') return
-    const names = ['language', 'search', 'theme', 'layout', 'block_cookies', 'hide_notices', 'tint', 'ask_where']
+    const names = ['language', 'search', 'theme', 'layout', 'block_cookies', 'hide_notices', 'tint', 'ask_where', 'smart_sleep']
     const chosen = { ...Object.fromEntries(names.map(name => [name, choice(name)])), sleep: Number(choice('sleep')) }
     const id = event.target.id || event.target.name // a radio button has only the name
     wanted.set(id, chosen[id])
@@ -1715,6 +1718,12 @@
     const step = { ArrowLeft: -0.05, ArrowRight: 0.05 }[event.key]
     if (step) splitAt(share + step)
   }
+  // While only the page shows, the bar comes with the mouse, and stays as long as somebody types in it.
+  let bare = false
+  const whole = document.documentElement
+  const leave = () => { if (bare && document.activeElement !== address && !whole.matches(':hover')) send('peek', { on: false }) }
+  whole.addEventListener('mousemove', event => { if (bare && event.clientY < 6 && innerHeight < 20) send('peek', { on: true }) })
+  whole.addEventListener('mouseleave', leave)
   $('top-edge').onpointerdown = event => { if (event.button === 0) send('resize_top') }
   $('new').onclick = () => send('new_tab')
   $('new').oncontextmenu = event => { event.preventDefault(); send('reopen_tab') }
@@ -1722,7 +1731,7 @@
 
   address.oninput = () => { editing = true; find(address.value) }
   address.onfocus = () => { offer(); setTimeout(() => address.select()) }
-  address.onblur = () => { closeList(); if (!editing) address.value = url; showSite() }
+  address.onblur = () => { closeList(); if (!editing) address.value = url; showSite(); leave() }
   address.onkeydown = event => {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
