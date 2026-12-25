@@ -81,6 +81,7 @@ use webview2_com::{
         COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
         COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, COREWEBVIEW2_KEY_EVENT_KIND,
         COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE,
@@ -88,8 +89,9 @@ use webview2_com::{
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
         COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, ICoreWebView2, ICoreWebView2_2, ICoreWebView2_3,
-        ICoreWebView2_8, ICoreWebView2_11, ICoreWebView2_15, ICoreWebView2_20, ICoreWebView2_22,
-        ICoreWebView2_28, ICoreWebView2Environment, ICoreWebView2Environment9, ICoreWebView2Environment15,
+        ICoreWebView2_8, ICoreWebView2_11, ICoreWebView2_15, ICoreWebView2_19, ICoreWebView2_20,
+        ICoreWebView2_22, ICoreWebView2_28, ICoreWebView2Environment, ICoreWebView2Environment9,
+        ICoreWebView2Environment15,
     },
     NewWindowRequestedEventHandler, SourceChangedEventHandler, TrySuspendCompletedHandler,
     WebMessageReceivedEventHandler, WebResourceRequestedEventHandler, ZoomFactorChangedEventHandler,
@@ -3210,6 +3212,13 @@ impl Browser {
                 continue;
             }
             let Some(view) = self.views.get(&id) else { continue };
+            if step == Step::Lean {
+                set_lean(view, true)?;
+                if let Some(tab) = self.tabs.get_mut(id) {
+                    tab.lean = true;
+                }
+                continue;
+            }
             if step == Step::Sleep {
                 // A sleeping page cannot answer, so ask first; `suspend` follows.
                 let proxy = self.proxy.clone();
@@ -3291,8 +3300,13 @@ impl Browser {
             for id in &panes {
                 let Some(tab) = self.tabs.get_mut(*id) else { continue };
                 (tab.rest, tab.hidden_since, tab.typed) = (Rest::Awake, None, false);
+                let was_lean = std::mem::take(&mut tab.lean);
                 let url = tab.url.clone();
-                if !self.views.contains_key(id) {
+                if let Some(view) = self.views.get(id) {
+                    if was_lean {
+                        set_lean(view, false)?;
+                    }
+                } else {
                     let view = self.build_view(*id, &url)?;
                     self.views.insert(*id, view);
                 }
@@ -3654,6 +3668,18 @@ fn file_name(title: &str) -> String {
 /// Characters that could make a name look like another one.
 fn is_invisible(c: char) -> bool {
     matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+}
+
+/// A lean page drops what it can load or compute again, but goes on running.
+fn set_lean(view: &WebView, lean: bool) -> Result<()> {
+    let level = if lean {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+    } else {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+    };
+    // SAFETY: `view` is alive and we are on its thread.
+    unsafe { view.webview().cast::<ICoreWebView2_19>()?.SetMemoryUsageTargetLevel(level)? };
+    Ok(())
 }
 
 /// Calls a method of the engine's DevTools protocol; `None` means that it failed.

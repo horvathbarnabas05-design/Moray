@@ -21,9 +21,14 @@ pub enum Rest {
     Released,
 }
 
+/// A tab becomes lean after this part of the time it takes to fall asleep: 1 minute of 5.
+const LEAN: u32 = 5;
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Step {
     Wait,
+    /// Keep running with less memory.
+    Lean,
     Sleep,
     Release,
 }
@@ -45,6 +50,8 @@ pub struct Tab {
     pub rest: Rest,
     /// When the tab went to the background; `None` while it is shown.
     pub hidden_since: Option<Instant>,
+    /// The engine was told to keep less in memory for it.
+    pub lean: bool,
     /// Holds typed text that a reload would lose.
     pub typed: bool,
     /// Where to go when a released tab is shown again.
@@ -88,6 +95,7 @@ impl Tab {
             fullscreen: false,
             rest: Rest::Awake,
             hidden_since: None,
+            lean: false,
             typed: false,
             url: String::new(),
             icon: None,
@@ -118,6 +126,7 @@ impl Tab {
         let hidden = now.saturating_duration_since(since);
         match self.rest {
             Rest::Awake if hidden >= limits.sleep => Step::Sleep,
+            Rest::Awake if hidden >= limits.sleep / LEAN && !self.lean => Step::Lean,
             // Only from sleep: a page that refuses to sleep, such as a call, is in use.
             Rest::Asleep if hidden >= limits.release && !self.typed => Step::Release,
             _ => Step::Wait,
@@ -479,7 +488,10 @@ mod tests {
 
         assert_eq!(tab.next_step(after(99), limits), Step::Wait, "shown");
         tab.hidden_since = Some(start);
-        assert_eq!(tab.next_step(after(4), limits), Step::Wait);
+        assert_eq!(tab.next_step(after(0), limits), Step::Wait);
+        assert_eq!(tab.next_step(after(1), limits), Step::Lean);
+        tab.lean = true;
+        assert_eq!(tab.next_step(after(4), limits), Step::Wait, "told once");
         assert_eq!(tab.next_step(after(5), limits), Step::Sleep);
         assert_eq!(tab.next_step(after(99), limits), Step::Sleep, "never released while awake");
         tab.rest = Rest::Asleep;

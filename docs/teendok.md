@@ -78,3 +78,5 @@ Nyitott: nincs digitális aláírás. Egy megnyitott helyi HTML-fájl képei és
 60. ~~Gyorskeresés kettős Ctrl-ra: lapok, könyvjelzők, előzmények, parancsok~~ ✔ (kikapcsolható; saját billentyű is adható neki)
 61. ~~Gyorsnézet: Shift+kattintásra lebegő oldal~~ ✔ (egyszerre egy; lapváltáskor bezárul)
 62. ~~Kiemelés és jegyzet~~ ✔ (a szavai alapján találja meg; beágyazott keretben nem megy, privát ablakban szándékosan nincs)
+63. ~~Gyorsabb indulás: a motor a régebbi rajzolójával (Skia Graphite nélkül) 0,1 mp-cel hamarabb indul, 17 MB-tal kevesebbel~~ ✔ (510 → 400 ms; a görgetés ugyanolyan sima. NVIDIA kártyán mérve)
+64. ~~A háttérlapok 1–2 perc után visszaadják a RAM nagy részét, de futnak tovább~~ ✔ (5 valódi oldal: 1050 → 340 MB RAM; a lefoglalt memória nem csökken, a visszaváltás kb. 8 ms-mal hosszabb)

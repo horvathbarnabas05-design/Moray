@@ -10,7 +10,7 @@ The interface speaks English and Hungarian. It follows the language of Windows, 
 
 **Tabs and windows**
 
-- **Sleeping tabs:** a background tab falls asleep after 5 minutes (adjustable). After 30 minutes it gives its memory back, and reloads when you click it. Tabs that play sound, run a download or hold typed text are left alone. Minimise the window and the visible tab sleeps too. On battery, or when the computer runs short of memory, tabs fall asleep sooner; a switch in the settings turns that off.
+- **Sleeping tabs:** after a minute or two in the background a tab hands most of its memory back to Windows while it goes on running. It falls asleep after 5 minutes (adjustable). After 30 minutes it gives its memory back, and reloads when you click it. Tabs that play sound, run a download or hold typed text are left alone. Minimise the window and the visible tab sleeps too. On battery, or when the computer runs short of memory, tabs fall asleep sooner; a switch in the settings turns that off.
 - **Two layouts:** *Separate* keeps the tabs in a row of their own under the address. *Compact* puts everything in one row, where the active tab is the address bar.
 - **Several windows:** drag a tab out of the strip to give it its own window, or onto the strip of another window to move it there. The page does not reload.
 - **Windows come back:** after a restart each window has its tabs, place and size again. To close them all at once, choose Exit in the … menu; if you close them one by one, only the last one returns.
