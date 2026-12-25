@@ -170,8 +170,9 @@ const MAX_SHOT: usize = 16 * 1024 * 1024;
 const MAX_APP_ICON: usize = 1024 * 1024;
 const MAX_BACKGROUND: usize = 8 * 1024 * 1024;
 /// Replaces wry's defaults, which switch SmartScreen off and let pages start sound on their own.
-/// These two only keep Edge's own menus off web pages.
-const ENGINE_SWITCHES: &str = "--disable-features=msWebOOUI,msPdfOOUI";
+/// The first two only keep Edge's own menus off web pages. The last is a newer way of drawing, which
+/// took 17 MB more and twice the processor time at the start.
+const ENGINE_SWITCHES: &str = "--disable-features=msWebOOUI,msPdfOOUI,SkiaGraphite";
 /// Command line switch of a private window.
 const PRIVATE: &str = "--private";
 /// Command line switches that add Moray to Windows' list of browsers and remove it.
