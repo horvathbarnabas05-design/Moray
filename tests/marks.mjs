@@ -40,6 +40,7 @@ try {
   step('what is selected is highlighted, and a note can be added')
 
   await browser.ui.run(`send('toggle_marks')`)
+  await until('closed, and so the note was taken before', () => browser.ui.run(`$('marks').hidden`)) // stop() kills it
   await browser.stop(true)
   browser = await start(profile)
   await strip()

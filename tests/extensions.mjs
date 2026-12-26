@@ -59,6 +59,7 @@ try {
     await until('loaded', () => page.run(`document.title === 'Page' && document.readyState === 'complete'`))
     await page.call('Page.reload')
     await sleep(700)
+    await until('loaded again', () => page.run(`document.title === 'Page' && document.readyState === 'complete'`))
     const found = await page.run('document.documentElement.dataset.trial')
     page.close()
     return found
