@@ -153,6 +153,7 @@
   #site { display: none; position: absolute; inset: 0; padding: 0 12px; pointer-events: none; line-height: 30px; font-size: 14px;
     text-align: center; direction: rtl; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
   .short:not(:focus) { color: transparent !important }
+  .short:not(:focus)::selection { background: none; color: transparent } /* it stays selected after a click into the page */
   .short:not(:focus) + #site { display: block }
   #bar #reload { width: 30px; height: 28px; margin-right: 1px }
   #reload svg { width: 16px; height: 16px }

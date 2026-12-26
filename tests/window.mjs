@@ -2,6 +2,8 @@
 // Usage: node tests/window.mjs [path to moray.exe]
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { choose, launch, menuShares, serve, sleep, step, until, windowOf } from './driver.mjs'
 
 const { base, close } = await serve((request, response) => response.end('<title>page</title>'))
@@ -68,6 +70,28 @@ try {
   assert.match(await ui.run('address.value'), /^http:.*evil/)
   await ui.run('address.blur()')
   await until('site again', async () => (await site()) !== null)
+  // What was selected must not shine through the name: it looks the same as with nothing selected.
+  // Without the line below, which the engine never draws quite the same.
+  const bar = async () => (await ui.call('Page.captureScreenshot', { clip: { ...await ui.run(`(({ x, y, width, height }) => ({ x, y: y + 4, width, height: height - 8 }))($('field').getBoundingClientRect())`), scale: 1 } })).data
+  for (const layout of ['compact', 'separate']) {
+    await ui.run(`setChoice('layout', '${layout}'); document.querySelector('[name=layout]:checked').dispatchEvent(new Event('change', { bubbles: true }))`)
+    await until(layout, () => ui.run(`!!document.querySelector('.compact') === ${layout === 'compact'}`))
+    await ui.run('address.focus()')
+    await until('all selected', () => ui.run('address.selectionEnd - address.selectionStart > 9'))
+    // A click into the page: the whole bar loses the focus, and the address stays the active element in it.
+    await ui.call('Emulation.setFocusEmulationEnabled', { enabled: false })
+    await until('the name', async () => (await site()) !== null)
+    await sleep(400)
+    assert.equal(await ui.run('document.activeElement.id'), 'address')
+    assert.ok(await ui.run('address.selectionEnd > address.selectionStart'))
+    const seen = await bar()
+    if (process.argv[3]) writeFileSync(join(process.argv[3], `selected-${layout}.png`), Buffer.from(seen, 'base64'))
+    await ui.run('address.setSelectionRange(0, 0)')
+    await sleep(200)
+    assert.ok(seen === await bar(), `${layout}: the selected address shows behind the name`)
+    await ui.run('address.blur()')
+    await ui.call('Emulation.setFocusEmulationEnabled', { enabled: true })
+  }
   step('only the real name of the site shows until the address is clicked')
 
   await ui.run(`$('more').click()`)
