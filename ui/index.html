@@ -574,6 +574,7 @@
       </section>
       <section id="topic-speed" hidden>
         <h2>Teljesítmény</h2>
+        <label class="row"><span>Takarékos mód<small>A háttérlapok 3 perc után elengedik a memóriát, és kattintásra újratöltenek; a görgetés helye és a „vissza” ilyenkor elvész. Ahol szól valami, letöltés fut, vagy elkezdtél írni, az a lap marad. Amíg be van kapcsolva, az alábbi két beállítás nem számít.</small></span><input type="checkbox" id="saver"></label>
         <label class="row"><span>Háttérlapok altatása<small>Az alvó lap nem terheli a gépet, és hatszor ennyi idő után a memóriát is elengedi. Kattintásra folytatódik.</small></span><select id="sleep">
           <option value="2">2 perc után</option>
           <option value="5">5 perc után</option>
@@ -1658,7 +1659,7 @@
   }
   $('settings').onchange = event => {
     if (event.target.id === 'picture') return
-    const names = ['language', 'search', 'theme', 'layout', 'block_cookies', 'hide_notices', 'dark_pages', 'tint', 'ask_where', 'smart_sleep', 'double_ctrl']
+    const names = ['language', 'search', 'theme', 'layout', 'block_cookies', 'hide_notices', 'dark_pages', 'tint', 'ask_where', 'smart_sleep', 'saver', 'double_ctrl']
     const chosen = { ...Object.fromEntries(names.map(name => [name, choice(name)])), sleep: Number(choice('sleep')) }
     const id = event.target.id || event.target.name // a radio button has only the name
     wanted.set(id, chosen[id])
@@ -1916,7 +1917,7 @@
       [onPage && t`Mentés későbbre`, 'save_later', { id: wares.active }],
       [onPage && !wares.private && t`Kijelölt szöveg kiemelése`, 'mark', { note: false }],
       [t`Előzmények`, 'toggle_history', , 'history'], [t`Könyvjelzők`, 'toggle_bookmarks', , 'bookmarks'], [t`Kiemelések és jegyzetek`, 'toggle_marks'], [t`Letöltések`, 'toggle_downloads', , 'downloads'],
-      [t`Jelszavak`, 'passwords', { action: 'toggle' }], [t`Memóriahasználat`, 'toggle_memory'], [t`Beállítások`, 'toggle_settings', , 'settings'],
+      [t`Jelszavak`, 'passwords', { action: 'toggle' }], [t`Memóriahasználat`, 'toggle_memory'], [t`Takarékos mód`, 'toggle_saver'], [t`Beállítások`, 'toggle_settings', , 'settings'],
       [t`Kilépés (minden ablak)`, 'quit'],
     ].filter(([text]) => text)
   }

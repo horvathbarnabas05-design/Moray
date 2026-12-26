@@ -506,6 +506,8 @@ enum UiCommand {
     MuteAll {
         on: bool,
     },
+    /// Background tabs give their memory back sooner, or as usual again.
+    ToggleSaver,
     /// Hides our bar, or brings it back.
     ToggleBare,
     /// The mouse came to the hidden bar, or left it.
@@ -1955,6 +1957,10 @@ impl Browser {
                 return Ok(true);
             }
             // Other open windows take the change over when they next start.
+            UserEvent::Ui(UiCommand::ToggleSaver) => {
+                let settings = self.common.settings;
+                self.change_settings(Settings { saver: !settings.saver, ..settings })?;
+            }
             UserEvent::Ui(UiCommand::Settings(settings)) => {
                 self.change_settings(Settings { start: self.common.settings.start, ..settings })?;
             }
@@ -2548,6 +2554,11 @@ impl Browser {
                 &tr!("Memó&riahasználat", "&Memory use"),
                 bar(ExtraBar::Memory),
                 Some(UiCommand::ToggleMemory),
+            ),
+            row(
+                &tr!("&Takarékos mód", "Memory sa&ver"),
+                if self.common.settings.saver { MF_CHECKED } else { MF_STRING },
+                Some(UiCommand::ToggleSaver),
             ),
             row(
                 &with_key(tr!("Beá&llítások", "Se&ttings"), Shortcut::Settings),

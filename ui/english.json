@@ -276,6 +276,8 @@
   "Előző": "Previous",
   "Következő": "Next",
   "Lejátszás": "Play",
+  "Takarékos mód": "Memory saver",
+  "A háttérlapok 3 perc után elengedik a memóriát, és kattintásra újratöltenek; a görgetés helye és a „vissza” ilyenkor elvész. Ahol szól valami, letöltés fut, vagy elkezdtél írni, az a lap marad. Amíg be van kapcsolva, az alábbi két beállítás nem számít.": "Background tabs give their memory back after 3 minutes and reload when you click them; the scroll position and the way back are lost then. Tabs that play sound, run a download or hold text you typed stay as they are. While this is on, the two settings below do not count.",
   "Okos altatás": "Smart sleep",
   "Ha fogy a memória, vagy a gép akkumulátorról megy, ötödannyi idő után altat.": "When memory runs short or the computer is on battery, tabs sleep after a fifth of that time.",
   "Bővítmények": "Extensions",

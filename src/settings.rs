@@ -76,6 +76,8 @@ pub struct Settings {
     pub sleep: u32,
     /// They sleep sooner while memory is short or the computer runs on battery.
     pub smart_sleep: bool,
+    /// Background tabs give their memory back within minutes, whatever the two above say.
+    pub saver: bool,
     /// Other sites' cookies are kept away; see `cookies.rs`.
     pub block_cookies: bool,
     /// The windows that ask about cookies stay out of sight.
@@ -100,6 +102,7 @@ impl Default for Settings {
             layout: Layout::default(),
             sleep: 5,
             smart_sleep: true,
+            saver: false,
             block_cookies: true,
             hide_notices: true,
             dark_pages: false,
@@ -133,6 +136,9 @@ impl Settings {
             Some(Limits { sleep: seconds(sleep)?, release: seconds(release)? })
         });
         custom.unwrap_or_else(|| {
+            if self.saver {
+                return Limits { sleep: Duration::from_secs(60), release: Duration::from_secs(3 * 60) };
+            }
             let sleep = match self.sleep {
                 0 => Duration::MAX,
                 minutes if strained && self.smart_sleep => {
@@ -160,6 +166,7 @@ mod tests {
             layout: Layout::Compact,
             sleep: 0,
             smart_sleep: false,
+            saver: true,
             block_cookies: false,
             hide_notices: false,
             dark_pages: true,
@@ -182,6 +189,14 @@ mod tests {
         let limits = |sleep| Settings { sleep, ..Settings::default() }.limits(false);
         assert_eq!(limits(5).release, Duration::from_secs(30 * 60));
         assert_eq!((limits(0).sleep, limits(0).release), (Duration::MAX, Duration::MAX));
+    }
+
+    #[test]
+    fn the_saver_beats_the_other_choices() {
+        for (sleep, strained) in [(0, false), (60, true)] {
+            let limits = Settings { sleep, saver: true, ..Settings::default() }.limits(strained);
+            assert_eq!((limits.sleep, limits.release), (Duration::from_secs(60), Duration::from_secs(180)));
+        }
     }
 
     #[test]

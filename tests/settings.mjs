@@ -71,6 +71,15 @@ try {
     const { search, theme, sleep, block_cookies } = saved()
     return search === 'duckduckgo' && theme === 'dark' && sleep === 0 && !block_cookies
   })
+  // The menu and the quick search send this one, so the switch in the settings has to follow.
+  for (const on of [true, false, true]) {
+    await ui.run(`send('toggle_saver')`)
+    await until('saver ' + on, async () => saved().saver === on && (await ui.run(`choice('saver')`)) === on)
+  }
+  await pick(ui, 'tint', false)
+  await until('the others leave it alone', () => saved().tint === false && saved().saver === true)
+  await pick(ui, 'tint', true)
+  await until('tint', () => saved().tint === true)
   await browser.stop(true)
   await sleep(500)
   browser = await start(profile)
