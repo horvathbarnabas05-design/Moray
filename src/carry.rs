@@ -26,7 +26,7 @@ struct Carried {
 }
 
 /// What the other windows have to do after one has handled an event.
-type Spread = Box<dyn Fn(&Browser) -> Result<()>>;
+type Spread = Box<dyn Fn(&mut Browser) -> Result<()>>;
 
 pub struct Windows {
     /// The one used last comes last.
@@ -109,9 +109,17 @@ impl Windows {
                 self.list[at].handle(event)?;
                 return self.list.iter().try_for_each(Browser::show_downloads);
             }
-            UserEvent::Ui(UiCommand::Background { .. }) => Some(Box::new(Browser::send_background)),
-            UserEvent::Ui(UiCommand::ToggleBlocking) => Some(Box::new(Browser::set_youtube_scripts)),
-            UserEvent::Ui(UiCommand::ToggleLight) => Some(Box::new(Browser::darken_all)),
+            UserEvent::Ui(UiCommand::Background { .. }) => Some(Box::new(|other| other.send_background())),
+            UserEvent::Forget(page) => {
+                let page = page.clone();
+                Some(Box::new(move |other| other.leave_site(&page)))
+            }
+            UserEvent::Forgotten(_) => Some(Box::new(|other| {
+                other.return_to_site();
+                other.sync()
+            })),
+            UserEvent::Ui(UiCommand::ToggleBlocking) => Some(Box::new(|other| other.set_youtube_scripts())),
+            UserEvent::Ui(UiCommand::ToggleLight) => Some(Box::new(|other| other.darken_all())),
             UserEvent::KeyCaught(_) | UserEvent::Ui(UiCommand::DropKey { .. } | UiCommand::ResetKeys) => {
                 Some(Box::new(|other| other.send_keys("")))
             }

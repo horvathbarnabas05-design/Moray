@@ -564,6 +564,7 @@
         <label class="row"><span>Más webhelyek sütijeinek tiltása<small>A következő indításkor lép életbe. Ha egy oldalon emiatt nem megy a belépés, ott elég a pajzsot kikapcsolni.</small></span><input type="checkbox" id="block_cookies"></label>
         <label class="row"><span>Sütiablakok elrejtése<small>Nem fogad el semmit, csak eltünteti a kérdést. Ha egy oldal emiatt nem működik, ott elég a pajzsot kikapcsolni.</small></span><input type="checkbox" id="hide_notices"></label>
         <div class="row"><span>Előzmények<small>A könyvjelzők, az olvasólista és a bejelentkezéseid megmaradnak.</small></span><button id="clear-history">Összes törlése…</button></div>
+        <div class="row"><span>A megnyitott webhely adatai<small>Ha egy oldal üres marad vagy hibás, ez segíthet. Csak erről a webhelyről jelentkeztet ki.</small></span><button id="forget-site">Törlés…</button></div>
         <h3>Webhelyek engedélyei</h3>
         <p id="no-permissions"></p>
         <div id="permissions"></div>
@@ -1038,6 +1039,7 @@
     if (opened) wanted.clear()
     if (opened) $('topics').querySelector('[aria-current=true]').focus()
     if (state.settings) {
+      $('forget-site').disabled = !/^https?:/.test(state.url)
       const { start, ...rest } = state.settings, { version, engine, folder, notice } = state.about
       for (const [id, value] of Object.entries(rest)) if (isSettled(id, value)) setChoice(id, value)
       for (const box of $('parts').querySelectorAll('input')) if (isSettled(box.name, start[box.name])) box.checked = start[box.name]
@@ -1649,6 +1651,7 @@
   }))
   $('add-extension').onclick = () => extensions('add')
   $('clear-history').onclick = () => send('clear_history')
+  $('forget-site').onclick = () => send('forget_site')
   $('make-default').onclick = () => send('default_browser')
   $('folder').onclick = () => send('choose_folder')
   $('show-memory').onclick = () => send('toggle_memory')
@@ -1913,6 +1916,7 @@
       [t`Összes lap`, 'toggle_overview', , 'overview'],
       [onPage && (wares.bookmarked ? t`Könyvjelző törlése` : t`Könyvjelző hozzáadása`), 'toggle_bookmark', , 'bookmark'],
       [onPage && t`Olvasó nézet`, 'toggle_reader', , 'reader'], [onPage && t`Osztott nézet`, 'toggle_split', , 'split'],
+      [onPage && t`Webhely adatainak törlése…`, 'forget_site'],
       [t`Zavartalan nézet`, 'toggle_bare', , 'bare'], [onPage && t`Kép a képben`, 'picture_in_picture'],
       [onPage && t`Képernyőkép az egész oldalról`, 'save_whole_page'], [onPage && t`Zavaró elem elrejtése`, 'toggle_hiding'],
       [onPage && t`Mentés későbbre`, 'save_later', { id: wares.active }],

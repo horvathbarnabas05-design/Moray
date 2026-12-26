@@ -33,7 +33,7 @@ mod update;
 
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     error::Error,
     fs::File,
     hash::{BuildHasher, RandomState},
@@ -239,6 +239,10 @@ enum UserEvent {
     Marked(TabId, String, bool, store::Passage),
     /// Escape was pressed in this page.
     Escape(TabId),
+    /// The user wants what the site of this page has stored gone.
+    Forget(String),
+    /// That is done, or it failed.
+    Forgotten(bool),
     /// Another program opened a link while this window was running.
     OpenLink(String),
     Title(TabId, String),
@@ -415,6 +419,8 @@ enum UiCommand {
         text: String,
     },
     ClearHistory,
+    /// Delete what the site in front has stored.
+    ForgetSite,
     ToggleHistory,
     /// Show the visited pages that match.
     History {
@@ -2008,6 +2014,22 @@ impl Browser {
                     self.ui.evaluate_script("window.askHistory?.()")?;
                 }
             }
+            UserEvent::Ui(UiCommand::ForgetSite) => self.ask_to_forget()?,
+            UserEvent::Forget(page) => {
+                self.extra_bar = None; // so one sees the site start anew
+                self.layout()?;
+                self.leave_site(&page)?;
+                forget_site(&self.ui.webview(), &page, self.proxy.clone())?;
+            }
+            UserEvent::Forgotten(done) => {
+                self.return_to_site();
+                if !done {
+                    self.inform(&tr!(
+                        "Nem sikerült minden adatot törölni. Próbáld újra.",
+                        "Some of the data could not be deleted. Try again."
+                    ));
+                }
+            }
             UserEvent::Ui(UiCommand::NewTab) | UserEvent::Shortcut(Shortcut::NewTab) => {
                 self.open_tab(BLANK)?;
             }
@@ -2700,6 +2722,46 @@ impl Browser {
                 post(&proxy, UserEvent::Free(id, typed != "false"));
             }
         })?)
+    }
+
+    fn ask_to_forget(&self) -> Result<()> {
+        let page = self.tabs.active().map(|tab| tab.url.clone()).filter(|url| store::is_web(url));
+        let Some((page, host)) = page.and_then(|page| block::host(&page).map(|host| (page, host))) else {
+            return Ok(());
+        };
+        if self.common.downloads.borrow().is_running() {
+            self.inform(&tr!(
+                "Előbb várd meg, amíg a letöltés befejeződik.",
+                "Wait for the download to finish first."
+            ));
+            return Ok(());
+        }
+        let question = tr!(
+            "Törlöd, amit ez a webhely a gépeden tárol?\n\n{host}\n\nItt kijelentkezel, és a webhely nyitott lapjai újratöltődnek. A többi webhelyen bejelentkezve maradsz. Az elmentett jelszavak, a könyvjelzők és az előzmények megmaradnak.",
+            "Delete what this site has stored on your computer?\n\n{host}\n\nYou will be logged out of it, and its open tabs will load again. You stay logged in to other sites. Saved passwords, bookmarks and history stay."
+        );
+        if self.confirm(&question) {
+            post(&self.proxy, UserEvent::Forget(page));
+        }
+        Ok(())
+    }
+
+    /// Drops every page of a site: an open one could store its data again.
+    fn leave_site(&mut self, page: &str) -> Result<()> {
+        let same = |url: &str| block::host(url).is_some_and(|host| block::same_site(page, &host));
+        if self.quick.as_ref().is_some_and(|tab| same(&tab.url)) {
+            self.close_quick()?;
+        }
+        let ids: Vec<_> = self.tabs.iter().filter(|tab| same(&tab.url)).map(|tab| tab.id).collect();
+        ids.into_iter().for_each(|id| self.release(id));
+        Ok(())
+    }
+
+    /// The next `sync` builds the visible pages that are gone; the others wait until they are shown.
+    fn return_to_site(&mut self) {
+        if self.shown.iter().any(|id| !self.views.contains_key(id)) {
+            self.shown.clear();
+        }
     }
 
     fn release(&mut self, id: TabId) {
@@ -3789,6 +3851,59 @@ fn devtools(
     ));
     // SAFETY: the webview is live, we are on its thread, and the strings outlive the call.
     unsafe { webview.CallDevToolsProtocolMethod(method, &HSTRING::from(params.to_string()), &handler) }
+}
+
+/// Deletes the cookies and stored data of the page's site. `Forgotten` tells when.
+// ponytail: only this address and those with a cookie; another part of the site that stored something
+// without one keeps it until the user does this there.
+fn forget_site(ui: &ICoreWebView2, page: &str, proxy: Sender) -> Result<()> {
+    let (webview, page) = (ui.clone(), url::Url::parse(page)?);
+    let go_on = move |answer: Option<serde_json::Value>| {
+        let cookies = answer.as_ref().and_then(|answer| answer["cookies"].as_array());
+        let mut origins = BTreeSet::from([page.origin().ascii_serialization()]);
+        let mut calls = Vec::new();
+        for cookie in cookies.into_iter().flatten() {
+            let host = cookie["domain"].as_str().unwrap_or_default().trim_start_matches('.');
+            let own = block::same_site(page.as_str(), host);
+            // One that another site left within this one.
+            let within = cookie["partitionKey"]["topLevelSite"].as_str().and_then(block::host);
+            if !own && !within.is_some_and(|top| block::same_site(page.as_str(), &top)) {
+                continue;
+            }
+            if own {
+                origins.insert(format!("https://{host}"));
+            }
+            let mut one = serde_json::Map::new();
+            for key in ["name", "domain", "path", "partitionKey"] {
+                if let Some(value) = cookie.get(key) {
+                    one.insert(key.into(), value.clone());
+                }
+            }
+            calls.push((w!("Network.deleteCookies"), one.into()));
+        }
+        for origin in origins {
+            let what = serde_json::json!({ "origin": origin, "storageTypes": "all" });
+            calls.push((w!("Storage.clearDataForOrigin"), what));
+        }
+        // It cannot be emptied for one site; the others only load their pictures again.
+        calls.push((w!("Network.clearBrowserCache"), serde_json::json!({})));
+        let state = Rc::new(Cell::new((calls.len(), cookies.is_some())));
+        for (method, params) in calls {
+            let (state, proxy) = (state.clone(), proxy.clone());
+            let count = move |fine: bool| {
+                let (left, all) = state.get();
+                state.set((left - 1, all && fine));
+                if left == 1 {
+                    post(&proxy, UserEvent::Forgotten(all && fine));
+                }
+            };
+            let done = count.clone();
+            if devtools(&webview, method, &params, move |answer| done(answer.is_some())).is_err() {
+                count(false);
+            }
+        }
+    };
+    Ok(devtools(ui, w!("Storage.getCookies"), &serde_json::json!({}), go_on)?)
 }
 
 /// Runs a script with the rights of a click, and waits for its promise.

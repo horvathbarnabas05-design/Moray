@@ -40,6 +40,7 @@ The interface speaks English and Hungarian. It follows the language of Windows, 
 - **Tracking protection:** other sites embedded in a page neither get nor leave cookies, and tracking codes (`utm_…`, `fbclid`, `gclid` and the like) are cut from links.
 - **Privacy report:** what was stopped on this page and which company it belonged to, with a 30-day summary on the start page.
 - **Private window:** keeps no history, and forgets cookies and logins when closed. Ad blocking works there too.
+- **Forget one site:** if a page stays empty or broken, delete what that site has stored. You stay logged in everywhere else.
 - **Element hiding:** click an annoying box and it stays away from that site. You can bring it back at any time.
 - **Site permissions:** the settings list which sites may use the camera, the microphone, your location or notifications, and take it back with a click.
 - **No pop-ups:** a new window opens only after a click.

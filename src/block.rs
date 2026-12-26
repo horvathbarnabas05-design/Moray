@@ -133,6 +133,12 @@ pub fn host(page: &str) -> Option<String> {
     Url::parse(page).ok()?.host_str().map(str::to_owned)
 }
 
+/// Whether both belong to the same registered site, such as `m.news.co.uk` and `www.news.co.uk`.
+pub fn same_site(page: &str, host: &str) -> bool {
+    Request::new(&format!("https://{host}/"), page, "other", "get")
+        .is_ok_and(|request| !request.is_third_party)
+}
+
 /// Calls `ready` with an engine from the stored lists, then again after each update.
 /// `hide_notices` adds the list against cookie notices; what is sent to the result changes that.
 pub fn keep_updated(
@@ -219,6 +225,19 @@ fn build(dir: &Path, hide_notices: bool) -> Option<Engine> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_site_is_what_somebody_registered() {
+        let page = "https://www.news.co.uk/a";
+        assert!(same_site(page, "news.co.uk") && same_site(page, "m.news.co.uk"));
+        assert!(
+            !same_site(page, "shop.co.uk") && !same_site(page, "co.uk") && !same_site(page, "badnews.co.uk")
+        );
+        assert!(
+            same_site("http://127.0.0.1:80/", "127.0.0.1") && !same_site("http://127.0.0.1/", "10.0.0.1")
+        );
+        assert!(!same_site(page, "") && !same_site("about:blank", "news.co.uk"));
+    }
 
     #[test]
     fn lists_decide_and_the_user_can_overrule_them() -> Result<(), Box<dyn Error>> {
