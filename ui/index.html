@@ -1137,6 +1137,7 @@
     $('passwords').hidden = !bar
     if (!bar) return
     $('suggestion').hidden = !bar.suggested
+    $('suggestion').textContent = bar.site ? t`Belépés mentett adatokkal (${bar.site}):` : t`Belépés mentett adatokkal:`
     $('save').hidden = bar.suggested
     $('notice').textContent = bar.notice || (bar.usernames.length ? '' : t`Ehhez az oldalhoz nincs mentett jelszó.`)
     $('logins').replaceChildren(...bar.usernames.flatMap(username => {

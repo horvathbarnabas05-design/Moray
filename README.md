@@ -45,7 +45,7 @@ The interface speaks English and Hungarian. It follows the language of Windows, 
 
 **Everyday use**
 
-- **Passwords:** offers to save a login, and offers it again on the site's login page. It fills in only when you click. All logins can be viewed, searched and deleted in the settings. Imports and exports the CSV format of Chrome, Edge and Firefox.
+- **Passwords:** offers to save a login, and offers it again on the site's login page, also when the form is in an embedded frame; the bar then names the site that gets it. It fills in only when you click. All logins can be viewed, searched and deleted in the settings. Imports and exports the CSV format of Chrome, Edge and Firefox.
 - **Downloads:** a button with the progress, and a list to pause, resume, stop, open or show a file. Downloads go on after their tab is closed.
 - **Bookmarks and history:** searched from the address bar, each with a page of its own. Bookmarks go into folders, in the order and with the names you like. Chrome's bookmarks can be brought over with one click. History is kept for 90 days.
 - **Highlights and notes:** select text on a page, right-click and choose Highlight. The colour is there again when you return, and a page of its own lists every passage with your notes. They are stored on your computer only.
@@ -151,7 +151,7 @@ Passwords are encrypted by Windows for your user account (DPAPI). Anyone who can
 - When YouTube changes its ads, the filter has to follow. Paid content that looks like an article is not always hidden.
 - Blocking the cookies of embedded sites relies on an undocumented WebView2 setting. If an engine update changes it, `node tests/privacy.mjs` will tell.
 - Separate pop-up windows have no ad blocking.
-- Logins inside embedded frames are not recognised.
+- Login forms in a frame within another frame are not recognised, nor those that a site hides in its own components (shadow DOM).
 
 ## Licence
 

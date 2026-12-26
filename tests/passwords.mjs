@@ -11,6 +11,11 @@ const { base, close } = await serve((request, response) => response.end({
   '/steps': '<title>steps</title><input id=u type=email name=identifier>', // the password comes on the next page
   '/late': '<title>late</title><script>setTimeout(() => document.body.innerHTML = "<input id=u name=user><input id=p type=password>", 300)</script>x',
   '/register': '<title>register</title><input id=p type=password autocomplete=new-password>',
+  '/framed': `<title>framed</title><iframe src="${base}/login" width=400 height=200></iframe>`,
+  // Without an origin of its own, a frame could be anybody's text on that site.
+  '/boxed': `<title>boxed</title><iframe sandbox=allow-scripts src="${base}/forger"></iframe>`,
+  '/forger': `<title>forger</title><input id=u type=email><input id=p type=password><script>
+    for (const key of [undefined, '', 'KEY']) chrome.webview.postMessage({ form: true, key }); p.focus()</script>`,
   '/news': '<title>news</title><input id=u type=email name=email>',
 }[request.url] ?? `<title>${request.url.slice(1)}</title>x`))
 const other = base.replace('127.0.0.1', 'other.localhost')
@@ -113,6 +118,33 @@ try {
     await quiet(path + ' on ' + site)
   }
   step('other forms and other sites are left alone')
+
+  const inside = async path => browser.connect(await until('frame ' + path, async () =>
+    (await (await fetch('http://127.0.0.1:9471/json')).json()).find(t => t.type === 'iframe' && t.url === base + path)))
+  await visit('boxed', other)
+  assert.equal(await (await inside('/forger')).run(`origin + location.origin + typeof chrome.webview`), 'null' + base + 'object')
+  await quiet('a frame without an origin')
+  const outer = await visit('framed', other)
+  await until('offered', async () => (await bar()) === 'anna,bela')
+  assert.equal(await ui.run(`$('suggestion').textContent`), 'Belépés mentett adatokkal (127.0.0.1):')
+  await shoot('frame')
+  const form = await inside('/login')
+  assert.equal(await form.run('u.value + p.value'), '')
+  await ui.run(`[...document.querySelectorAll('#logins button')].find(b => b.textContent === 'anna').click()`)
+  await until('filled', () => form.run(`u.value === 'anna' && p.value === 'titok-egy'`))
+  await until('done', async () => (await bar()) === null)
+  step('a form in a frame is offered what is saved for the site of the frame, and no other')
+
+  // What is sent there belongs to the site of the frame, too. An ad pressing its own button is not asked about.
+  await form.run(`document.body.innerHTML = '<input id=u name=user value=dora><input id=p type=password value=uj-titok><button style="position:fixed;left:0;top:100px;width:200px;height:50px" onclick="setTimeout(() => p.remove(), 100)">ok</button>'`)
+  const press = type => outer.call('Input.dispatchMouseEvent', { type, x: 60, y: 135, button: 'left', clickCount: 1 })
+  await form.run(`{ const old = document.querySelector('button').onclick; document.querySelector('button').onclick = null; document.querySelector('button').click(); document.querySelector('button').onclick = old }`)
+  await sleep(700)
+  assert.equal(await ui.run(`$('offer').hidden`), true)
+  await press('mousePressed'); await press('mouseReleased')
+  await until('save?', () => ui.run(`!$('offer').hidden`))
+  assert.equal(await ui.run(`$('question').textContent`), 'Elmentsem a jelszót? dora – 127.0.0.1')
+  step('a login used in a frame can be saved, after a real click only')
 } finally {
   await browser.stop()
   close()

@@ -36,6 +36,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     error::Error,
     fs::File,
+    hash::{BuildHasher, RandomState},
     os::windows::ffi::OsStringExt,
     path::{Path, PathBuf},
     rc::Rc,
@@ -75,8 +76,10 @@ use webview2_com::{
     AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
     CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler,
     ContainsFullScreenElementChangedEventHandler, ContextMenuRequestedEventHandler,
-    CustomItemSelectedEventHandler, FaviconChangedEventHandler, FindStartCompletedHandler,
-    FocusChangedEventHandler, GetFaviconCompletedHandler, IsDocumentPlayingAudioChangedEventHandler,
+    CustomItemSelectedEventHandler, ExecuteScriptCompletedHandler, FaviconChangedEventHandler,
+    FindStartCompletedHandler, FocusChangedEventHandler, FrameCreatedEventHandler,
+    FrameWebMessageReceivedEventHandler, GetFaviconCompletedHandler,
+    IsDocumentPlayingAudioChangedEventHandler,
     Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
         COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, COREWEBVIEW2_KEY_EVENT_KIND,
@@ -91,9 +94,9 @@ use webview2_com::{
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
         COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, ICoreWebView2, ICoreWebView2_2, ICoreWebView2_3,
-        ICoreWebView2_8, ICoreWebView2_11, ICoreWebView2_15, ICoreWebView2_19, ICoreWebView2_20,
-        ICoreWebView2_22, ICoreWebView2_28, ICoreWebView2Environment, ICoreWebView2Environment9,
-        ICoreWebView2Environment15,
+        ICoreWebView2_4, ICoreWebView2_8, ICoreWebView2_11, ICoreWebView2_15, ICoreWebView2_19,
+        ICoreWebView2_20, ICoreWebView2_22, ICoreWebView2_28, ICoreWebView2Environment,
+        ICoreWebView2Environment9, ICoreWebView2Environment15, ICoreWebView2Frame2,
     },
     NewWindowRequestedEventHandler, ProcessFailedEventHandler, SourceChangedEventHandler,
     TrySuspendCompletedHandler, WebMessageReceivedEventHandler, WebResourceRequestedEventHandler,
@@ -280,6 +283,8 @@ enum UserEvent {
     /// Classes and ids on a loaded page, or what `picker.js` found, as JSON.
     /// The tab, the address of the page that spoke, and what it said.
     PageNames(TabId, String, String),
+    /// The same from `offer.js` in a frame of the page, with the address of the frame.
+    FrameLogin(TabId, String, String),
     Zoomed(TabId, String, f64),
     /// Chosen in the menu of a tab.
     Tab(TabId, TabAction),
@@ -750,6 +755,8 @@ struct UiMemory<'a> {
 struct PasswordBar<'a> {
     /// It opened by itself, because the page asks for a login.
     suggested: bool,
+    /// Whose login it is, if the form is in a frame of the page.
+    site: Option<String>,
     usernames: Vec<String>,
     notice: &'a str,
 }
@@ -797,6 +804,8 @@ struct Common {
     downloads: Shared<Downloads>,
     /// What to remove from each view when the user switches blocking on or off.
     youtube_scripts: Rc<RefCell<HashMap<TabId, String>>>,
+    /// The last frame that spoke of a login form, and its address then.
+    login_frame: Rc<RefCell<Option<LoginFrame>>>,
     blocker: Rc<Blocker>,
     report: Rc<RefCell<Report>>,
     hidden: Rc<RefCell<Hidden>>,
@@ -862,6 +871,8 @@ struct Browser {
     offer: Option<(Login, bool)>,
     /// The tab for which the password bar opened by itself.
     suggested: Option<TabId>,
+    /// Where the form of that suggestion is, if it is in a frame.
+    suggested_frame: Option<LoginFrame>,
     extra_bar: Option<ExtraBar>,
     notice: String,
     /// Lines shown under the address bar.
@@ -937,6 +948,7 @@ impl Browser {
             downloads: Rc::default(),
             ask_where: Rc::new(Cell::new(settings.ask_where)),
             youtube_scripts: Rc::default(),
+            login_frame: Rc::default(),
             blocker,
             report: Rc::default(),
             hidden: Rc::new(RefCell::new(hidden)),
@@ -1028,6 +1040,7 @@ impl Browser {
             picking: None,
             offer: None,
             suggested: None,
+            suggested_frame: None,
             extra_bar: None,
             notice: String::new(),
             rows: 0,
@@ -1101,6 +1114,7 @@ impl Browser {
         self.extra_bar = if self.extra_bar == Some(bar) { None } else { Some(bar) };
         self.offer = None;
         self.suggested = None;
+        self.suggested_frame = None;
         self.stop_picking()?;
         self.layout()
     }
@@ -1257,7 +1271,9 @@ impl Browser {
         let offer_script = if self.common.private {
             String::new()
         } else {
-            include_str!("../ui/offer.js").replace("LOGIN", include_str!("../ui/login.js").trim_end())
+            include_str!("../ui/offer.js")
+                .replace("KEY", &format!("'{}'", frame_key()))
+                .replace("LOGIN", include_str!("../ui/login.js").trim_end())
         };
         let view = WebViewBuilder::new()
             .with_navigation_handler(move |url| {
@@ -1272,7 +1288,7 @@ impl Browser {
             .with_initialization_script(include_str!("../ui/typed.js"))
             .with_initialization_script(include_str!("../ui/names.js"))
             .with_initialization_script(include_str!("../ui/media.js"))
-            .with_initialization_script(offer_script)
+            .with_initialization_script_for_main_only(offer_script, false)
             .with_visible(false)
             .with_focused(false)
             .with_hotkeys_zoom(true)
@@ -1285,6 +1301,9 @@ impl Browser {
         attach_shortcuts(&view, &sender, Some(id))?;
         attach_page_events(&view, id, &sender)?;
         attach_page_names(&view, id, &sender)?;
+        if !self.common.private {
+            attach_login_frames(&view, id, &sender, &self.common.login_frame)?;
+        }
         attach_zoom(&view, id, &sender)?;
         attach_icon_and_sound(&view, id, &sender)?;
         if self.tabs.get(id).is_some_and(|tab| tab.muted) {
@@ -1563,7 +1582,11 @@ impl Browser {
             }
             // Any page could send this while the user picks, but it only ever changes that page's site.
             UserEvent::PageNames(id, source, text) if text.starts_with('{') => {
-                self.offer_login(id, &source, &text)?;
+                self.offer_login(id, &source, &text, None)?;
+            }
+            UserEvent::FrameLogin(id, source, text) => {
+                let frame = self.common.login_frame.take().filter(|frame| frame.page == source);
+                self.offer_login(id, &source, &text, frame)?;
             }
             UserEvent::Zoomed(id, page, zoom) => {
                 if let (Some(tab), Some(view)) = (self.tabs.get(id), self.views.get(&id))
@@ -3018,10 +3041,16 @@ impl Browser {
                 String::new()
             }
             PasswordCommand::Fill { username } => {
-                let logins = passwords::for_page(passwords::load(file)?, &page);
+                let frame = self.suggested_frame.take();
+                let form = frame.as_ref().map_or(&page, |frame| &frame.page);
+                let logins = passwords::for_page(passwords::load(file)?, form);
                 let login = logins.iter().find(|login| login.username == username);
                 if let (Some(login), Some(view)) = (login, self.active_view()) {
-                    view.evaluate_script(&login_script(&site_of_page, Some(login))?)?;
+                    let script = login_script(&passwords::site(form), Some(login))?;
+                    match &frame {
+                        Some(frame) => log(frame.run(&script)), // it may be gone by now
+                        None => view.evaluate_script(&script)?,
+                    }
                     view.focus()?;
                 }
                 self.end_suggestion()?;
@@ -3096,7 +3125,7 @@ impl Browser {
 
     /// Opens the password bar on a page with a login form, if a login is saved for it. Filling it
     /// in takes a click, so a page can never collect passwords by itself.
-    fn suggest_login(&mut self, id: TabId, page: &str) -> Result<()> {
+    fn suggest_login(&mut self, id: TabId, page: &str, frame: Option<LoginFrame>) -> Result<()> {
         let shown = self.tabs.active().is_some_and(|tab| tab.id == id);
         if !shown || self.extra_bar.is_some() || self.is_covered() || !page.starts_with("http") {
             return Ok(());
@@ -3107,10 +3136,12 @@ impl Browser {
         self.notice.clear();
         self.extra_bar = Some(ExtraBar::Passwords);
         self.suggested = Some(id);
+        self.suggested_frame = frame;
         self.layout()
     }
 
     fn end_suggestion(&mut self) -> Result<()> {
+        self.suggested_frame = None;
         if self.suggested.take().is_none() || self.extra_bar != Some(ExtraBar::Passwords) {
             return Ok(());
         }
@@ -3119,18 +3150,21 @@ impl Browser {
     }
 
     /// Asks whether to keep a login that was just used, unless it is stored already.
-    fn offer_login(&mut self, id: TabId, page: &str, said: &str) -> Result<()> {
+    fn offer_login(&mut self, id: TabId, page: &str, said: &str, frame: Option<LoginFrame>) -> Result<()> {
         #[derive(Deserialize)]
         struct Said {
-            login: (String, String),
+            #[serde(default)]
+            form: bool,
+            login: Option<(String, String)>,
         }
         // Any page can say these, but only about itself, and the user decides.
-        if said == r#"{"form":true}"# {
-            return self.suggest_login(id, page);
-        }
-        let Ok(Said { login: (mut username, password) }) = serde_json::from_str(said) else {
+        let Ok(Said { form, login }) = serde_json::from_str(said) else {
             return Ok(()); // the error could quote a password
         };
+        if form {
+            return self.suggest_login(id, page, frame);
+        }
+        let Some((mut username, password)) = login else { return Ok(()) };
         let site = passwords::site(page);
         let shown = self.tabs.active().is_some_and(|tab| tab.id == id);
         if self.common.private || !shown || password.is_empty() || username.len() + password.len() > 2000 {
@@ -3150,6 +3184,7 @@ impl Browser {
         }
         let known = known.is_some();
         self.suggested = None;
+        self.suggested_frame = None;
         self.extra_bar = Some(ExtraBar::Offer);
         self.offer = Some((new_login(page, username, password)?, known));
         self.stop_picking()?;
@@ -3400,9 +3435,11 @@ impl Browser {
         let passwords = (self.extra_bar == Some(ExtraBar::Passwords)).then(|| {
             // A damaged file already reports its error on every action.
             let logins = passwords::load(&self.common.password_file).unwrap_or_default();
-            let here = passwords::for_page(logins, &url).into_iter();
+            let frame = self.suggested_frame.as_ref().map(|frame| frame.page.as_str());
+            let here = passwords::for_page(logins, frame.unwrap_or(&url)).into_iter();
             PasswordBar {
                 suggested: self.suggested.is_some(),
+                site: frame.and_then(block::host),
                 usernames: here.map(|login| login.username).collect(),
                 notice: &self.notice,
             }
@@ -4182,6 +4219,69 @@ fn attach_page_names(view: &WebView, id: TabId, proxy: &Sender) -> Result<()> {
     }));
     // SAFETY: the webview is live and we are on its thread.
     unsafe { view.webview().add_WebMessageReceived(&handler, &mut 0)? };
+    Ok(())
+}
+
+/// A frame of a page with a login form in it, and its address when it said so.
+struct LoginFrame {
+    frame: ICoreWebView2Frame2,
+    page: String,
+}
+
+impl LoginFrame {
+    fn run(&self, script: &str) -> Result<()> {
+        let done = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
+        // SAFETY: we are on the thread of the frame, and the string outlives the call.
+        unsafe { self.frame.ExecuteScript(&HSTRING::from(script), &done)? };
+        Ok(())
+    }
+}
+
+/// Known to our own script only; see `offer.js`.
+fn frame_key() -> &'static str {
+    static KEY: OnceLock<String> = OnceLock::new();
+    KEY.get_or_init(|| {
+        format!("{:016x}{:016x}", RandomState::new().hash_one(1), RandomState::new().hash_one(2))
+    })
+}
+
+/// Listens to `offer.js` in the frames of a page.
+fn attach_login_frames(
+    view: &WebView,
+    id: TabId,
+    proxy: &Sender,
+    last: &Rc<RefCell<Option<LoginFrame>>>,
+) -> Result<()> {
+    let (proxy, last) = (proxy.clone(), last.clone());
+    let created = FrameCreatedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        // SAFETY: `args` lives for this call.
+        let frame = unsafe { args.Frame()? }.cast::<ICoreWebView2Frame2>()?;
+        let (proxy, last) = (proxy.clone(), last.clone());
+        let said = FrameWebMessageReceivedEventHandler::create(Box::new(move |frame, args| {
+            let (Some(frame), Some(args)) = (frame, args) else { return Ok(()) };
+            let (mut text, mut page) = (PWSTR::null(), PWSTR::null());
+            // SAFETY: the out-pointers are valid locals; `take_pwstr` frees each string once.
+            let (page, text) = unsafe {
+                args.Source(&mut page)?;
+                args.WebMessageAsJson(&mut text)?;
+                (take_pwstr(page), take_pwstr(text))
+            };
+            #[derive(Deserialize)]
+            struct Signed {
+                key: String,
+            }
+            if serde_json::from_str::<Signed>(&text).is_ok_and(|said| said.key == frame_key()) {
+                *last.borrow_mut() = Some(LoginFrame { frame: frame.cast()?, page: page.clone() });
+                post(&proxy, UserEvent::FrameLogin(id, page, text));
+            }
+            Ok(())
+        }));
+        // SAFETY: the frame is live and we are on its thread.
+        unsafe { frame.add_WebMessageReceived(&said, &mut 0) }
+    }));
+    // SAFETY: the webview is live and we are on its thread.
+    unsafe { view.webview().cast::<ICoreWebView2_4>()?.add_FrameCreated(&created, &mut 0)? };
     Ok(())
 }
 

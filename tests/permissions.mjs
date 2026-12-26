@@ -21,6 +21,7 @@ try {
   const state = () => page.run(`navigator.permissions.query({ name: 'notifications' }).then(({ state }) => state)`)
   const rows = () => ui.run(`[...$('permissions').children].map(row => row.firstChild.textContent).join('|')`)
   await until('strip', () => ui.run(`!!document.querySelector('.tab')`))
+  await until('the page itself', () => page.run(`location.origin === '${base}'`)) // until then it is an empty one
   assert.equal(await state(), 'granted')
   await ui.run(`send('toggle_settings')`)
   await until('list', async () => (await rows()).split('|').length === 2)

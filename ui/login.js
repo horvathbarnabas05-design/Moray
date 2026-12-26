@@ -1,5 +1,5 @@
 // Runs inside a web page, only after a click on our own password bar.
-// ponytail: main document only; login forms in iframes or shadow roots are not found.
+// ponytail: one document only, the page or a frame directly in it; forms in shadow roots or deeper frames are not found.
 (origin, fill) => {
   if (location.origin !== origin) return null // the page changed since the click
   const inputs = [...document.querySelectorAll('input')]

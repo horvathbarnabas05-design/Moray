@@ -27,7 +27,7 @@ try {
 
   let day = await page(`${base}/day`)
   await until('strip', () => browser.ui.run(`!!document.querySelector('.tab')`))
-  assert.ok(await light(day) > 240)
+  await until('drawn', async () => await light(day) > 240) // the first page takes a moment after a start
   await browser.ui.run(`send('toggle_settings')`)
   await until('settings', () => browser.ui.run(`!$('settings').hidden`))
   await set(true)
