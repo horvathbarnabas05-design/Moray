@@ -149,6 +149,7 @@ try {
   await shows('three,two,four', 'one')
   // A move is only saved with the next change, or within a minute.
   for (const strip of await strips()) for (let i = 0; i < 2; i++) await strip.run(`send('toggle_settings')`)
+  await until('settings closed again', async () => (await state()).every(window => window[5] < 100))
   await sleep(500)
   let before = await state()
   await browser.stop(true) // as if it crashed

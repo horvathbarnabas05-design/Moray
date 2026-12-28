@@ -94,6 +94,28 @@
   #private, #update { flex: none; margin: auto 4px; padding: 4px 12px; border-radius: 10px; background: var(--mark); color: var(--face); font-weight: 600 }
   #update:hover:enabled { background: color-mix(in srgb, #fff 25%, var(--mark)) }
 
+  /* In a column on the left, with icons only or with titles; Rust leaves it as much room. */
+  #side { display: none }
+  .vertical { --side: 52px }
+  .vertical.wide { --side: 220px }
+  .vertical #strip { display: contents }
+  .vertical #side { position: fixed; inset: 46px auto 0 0; width: var(--side); display: flex; flex-direction: column; gap: 6px; padding: 2px 8px 8px; background: var(--face) }
+  .vertical :is(main, .extra, #stopped, #memory, #media, #files) { margin-left: var(--side) }
+  .vertical #group { align-self: stretch; max-width: none; margin: 0; padding: 0 4px }
+  .vertical #tabs { flex: 1; min-height: 0; flex-direction: column; overflow: hidden auto; scrollbar-width: none }
+  .vertical .tab, .vertical .tab.pinned { flex: none; width: 100%; min-width: 0; height: 36px; padding: 0 30px 0 10px; justify-content: flex-start }
+  .vertical .tab::before, .vertical .tab.active::after { display: none }
+  .vertical .pinned .favicon { position: static }
+  .vertical .name { flex: 1; text-align: left }
+  .vertical.wide .pinned .name { color: inherit; padding-left: 8px }
+  .vertical:not(.wide) :is(.tab, .tab.pinned) { justify-content: center; padding: 0; border-radius: 50% }
+  .vertical:not(.wide) .name { position: absolute; inset: 0; color: transparent }
+  .vertical:not(.wide) .name::after { border-radius: 50% }
+  .vertical:not(.wide) .close { display: none }
+  .vertical:not(.wide) .sound { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px }
+  .vertical:not(.wide) .sound svg { width: 12px; height: 12px }
+  #widen { flex: none; height: 32px; padding: 0 }
+
   /* The address is in the middle of the window, whatever stands beside it. */
   #bar { flex: none; display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, 560px) minmax(max-content, 1fr);
     align-items: center; gap: 12px; height: 46px; padding: 0 0 0 8px; background: var(--face); app-region: drag }
@@ -409,6 +431,7 @@
   .pictured #commands { background: color-mix(in srgb, var(--face) 90%, transparent) }
 </style>
 <svg hidden aria-hidden="true">
+  <symbol id="i-widen" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M9 4.5v15"/></symbol>
   <symbol id="i-back" viewBox="0 0 20 20"><path d="M16 10H4.5M9.5 4.5 4 10l5.5 5.5"/></symbol>
   <symbol id="i-forward" viewBox="0 0 20 20"><path d="M4 10h11.500M10.500 4.500 16 10l-5.500 5.500"/></symbol>
   <symbol id="i-reload" viewBox="0 0 20 20"><path d="M16 10a6 6 0 1 1-1.800-4.300M16 3v3.700h-3.700"/></symbol>
@@ -472,6 +495,7 @@
     <button id="close" title="Bezárás" aria-label="Bezárás"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
   </div>
 </div>
+<div id="side"><button id="widen"><svg aria-hidden="true"><use href="#i-widen"/></svg></button></div>
 <div id="top-edge"></div>
 <div id="passwords" class="extra" hidden>
   <span id="suggestion">Belépés mentett adatokkal:</span>
@@ -518,12 +542,14 @@
     <div>
       <section id="topic-look" hidden>
         <h2>Megjelenés</h2>
-        <div class="row"><span>Lapok elrendezése<small>Külön: a lapok a cím alatt, saját sorban. Tömör: minden egy sorban, így több hely jut az oldalnak.</small></span>
+        <div class="row"><span>Lapok elrendezése<small>Külön: a lapok a cím alatt, saját sorban. Tömör: minden egy sorban, így több hely jut az oldalnak. Függőleges: a lapok bal oldalt, egymás alatt.</small></span>
           <fieldset id="layout" aria-label="Lapok elrendezése">
             <label title="Fent a cím, alatta végig a lapok"><input type="radio" name="layout" value="separate">
               <svg viewBox="0 0 68 42" aria-hidden="true"><path fill="var(--raised)" d="M0 0h68v42H0z"/><path fill="var(--field)" d="M0 0h68v21H0z"/><rect x="18" y="4" width="32" height="5" rx="2.5" fill="var(--dim)"/><rect x="4" y="13" width="19" height="5" rx="2" fill="var(--accent)"/><path fill="var(--edge)" d="M25 13h19v5H25zM46 13h18v5H46z"/></svg>Külön</label>
             <label title="Egy sor: az aktív lap maga a címsor, több hely jut az oldalnak"><input type="radio" name="layout" value="compact">
               <svg viewBox="0 0 68 42" aria-hidden="true"><path fill="var(--raised)" d="M0 0h68v42H0z"/><path fill="var(--field)" d="M0 0h68v13H0z"/><rect x="19" y="4" width="30" height="5" rx="2" fill="var(--accent)"/><path fill="var(--edge)" d="M6 4h11v5H6zM51 4h11v5H51z"/></svg>Tömör</label>
+            <label title="Bal oldalt a lapok, fent a cím. Az oszlop alján lévő gombbal szélesíthető"><input type="radio" name="layout" value="vertical">
+              <svg viewBox="0 0 68 42" aria-hidden="true"><path fill="var(--raised)" d="M0 0h68v42H0z"/><path fill="var(--field)" d="M0 0h68v13H12v29H0z"/><rect x="18" y="4" width="32" height="5" rx="2.5" fill="var(--dim)"/><circle cx="6" cy="18" r="3" fill="var(--accent)"/><path fill="var(--edge)" d="M3 24h6v5H3zM3 32h6v5H3z"/></svg>Függőleges</label>
           </fieldset></div>
         <div class="row"><span>Téma<small>A weboldalaknak is szól; amelyiknek van sötét változata, átvált rá.</small></span>
           <fieldset id="theme" aria-label="Téma">
@@ -817,6 +843,7 @@
     if (event.key === 'Escape') $('naming').hidden ? send('toggle_overview') : $('naming').hidden = true
     if (event.key === 'Enter' && event.target === $('lookup')) $('tiles').querySelector('.show')?.click()
   }
+  $('widen').onclick = () => send('toggle_side')
   $('group').onclick = $('all-tabs').onclick = () => send('toggle_overview')
 
   onresize = () => $('tabs').querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -825,19 +852,27 @@
   // it goes on in a window of its own: Rust moves that, but the mouse stays ours until it is let go.
   let drag = null, carried = null
   const carry = event => send('carry_tab', { id: carried, x: event.clientX, y: event.clientY })
+  const inColumn = () => document.documentElement.classList.contains('vertical')
+  // Where a box begins along the row or column, and how long it is.
+  const along = box => { const { left, top, width, height } = box.getBoundingClientRect(); return inColumn() ? [top, height] : [left, width] }
   const isOutside = ({ clientX: x, clientY: y }) => {
     const strip = $('tabs').getBoundingClientRect()
+    if (inColumn()) return x < -24 || x > strip.right + 24 || y < strip.top - 24 || y > innerHeight + 24
     return y < strip.top - 24 || y > strip.bottom + 24 || x < -24 || x > innerWidth + 24
   }
-  // A tab of another window is held over the strip at `x`, or gone again.
+  // A tab of another window is held over the strip here, or gone again.
   let marked = 0
-  window.markPlace = x => {
+  window.markPlace = (x, y) => {
     $('mark').hidden = x === null
     if (x === null) return
     const boxes = [...$('tabs').children].map(box => box.getBoundingClientRect()), strip = $('tabs').getBoundingClientRect()
-    marked = boxes.filter(({ left, width }) => left + width / 2 < x).length
+    marked = [...$('tabs').children].map(along).filter(([start, size]) => start + size / 2 < (inColumn() ? y : x)).length
+    if (inColumn()) {
+      const edge = marked ? boxes[marked - 1].bottom : strip.top
+      return Object.assign($('mark').style, { left: strip.left + 2 + 'px', top: Math.min(Math.max(edge, strip.top), strip.bottom) + 'px', width: strip.width + 'px', height: '3px' })
+    }
     const edge = marked ? boxes[marked - 1].right : strip.left
-    Object.assign($('mark').style, { left: Math.min(Math.max(edge, strip.left), strip.right) + 'px', top: strip.top + 'px', height: strip.height + 'px' })
+    Object.assign($('mark').style, { left: Math.min(Math.max(edge, strip.left), strip.right) + 'px', top: strip.top + 'px', width: '', height: strip.height + 'px' })
   }
   window.dropTab = id => {
     send('move_tab', { id, index: marked })
@@ -845,18 +880,18 @@
   }
   $('tabs').onpointerdown = event => {
     const box = event.target.closest('.tab')
-    if (box && event.button === 0 && !event.target.closest('.close, .sound')) drag = { box, x: event.clientX, alone }
+    if (box && event.button === 0 && !event.target.closest('.close, .sound')) drag = { box, from: inColumn() ? event.clientY : event.clientX, alone }
   }
   onpointermove = event => { // of the whole window: beside the open tab the address may be under the mouse
     if (carried !== null) return carry(event)
     if (!drag) return
-    const dx = event.clientX - drag.x
+    const way = (inColumn() ? event.clientY : event.clientX) - drag.from
     if (!drag.moved) {
-      if (Math.abs(dx) < 6 && !isOutside(event)) return
+      if (Math.abs(way) < 6 && !isOutside(event)) return
       drag.box = $('tabs').querySelector(`[data-id="${drag.box.dataset.id}"]`) // the strip may have been drawn anew since
       if (!drag.box || !event.buttons) return drag = null
       const boxes = [...$('tabs').children]
-      Object.assign(drag, { moved: true, boxes, from: boxes.indexOf(drag.box), rects: boxes.map(box => box.getBoundingClientRect()) })
+      Object.assign(drag, { moved: true, boxes, place: boxes.indexOf(drag.box), sizes: boxes.map(along) })
       drag.box.classList.add('dragged')
       $('tabs').setPointerCapture(event.pointerId)
     }
@@ -868,16 +903,16 @@
       drawn = ''
       return carry(event)
     }
-    const { box, boxes, from, rects } = drag
-    const middle = index => rects[index].left + rects[index].width / 2
+    const { box, boxes, place: from, sizes } = drag
+    const middle = index => sizes[index][0] + sizes[index][1] / 2
     const same = index => boxes[index].classList.contains('pinned') === box.classList.contains('pinned')
     drag.to = from
-    while (drag.to > 0 && same(drag.to - 1) && middle(from) + dx < middle(drag.to - 1)) drag.to--
-    while (drag.to < boxes.length - 1 && same(drag.to + 1) && middle(from) + dx > middle(drag.to + 1)) drag.to++
+    while (drag.to > 0 && same(drag.to - 1) && middle(from) + way < middle(drag.to - 1)) drag.to--
+    while (drag.to < boxes.length - 1 && same(drag.to + 1) && middle(from) + way > middle(drag.to + 1)) drag.to++
     boxes.forEach((other, index) => {
-      const left = index > from && index <= drag.to, right = index < from && index >= drag.to
-      const shift = other === box ? dx : (right - left) * (rects[from].width + 2)
-      other.style.transform = shift ? `translateX(${shift}px)` : ''
+      const back = index > from && index <= drag.to, on = index < from && index >= drag.to
+      const shift = other === box ? way : (on - back) * (sizes[from][1] + 2)
+      other.style.transform = shift ? `translate${inColumn() ? 'Y' : 'X'}(${shift}px)` : ''
     })
   }
   onpointerup = onpointercancel = () => {
@@ -933,9 +968,18 @@
     $('private').hidden = !state.private
     document.documentElement.classList.toggle('app', state.app)
     const compact = state.layout === 'compact' && !state.app
-    if (document.documentElement.classList.toggle('compact', compact) !== ($('tabs').parentNode === $('bar'))) {
-      const row = ['group', 'tabs', 'update', 'private'].map($)
-      compact ? $('field').before(...row) : $('window').before(...row)
+    const vertical = state.layout === 'vertical' && !state.app
+    document.documentElement.classList.toggle('compact', compact)
+    document.documentElement.classList.toggle('vertical', vertical)
+    document.documentElement.classList.toggle('wide', vertical && state.wideSide)
+    $('widen').ariaPressed = Boolean(state.wideSide)
+    $('widen').title = $('widen').ariaLabel = state.wideSide ? t`Csak az ikonok látsszanak` : t`A lapok címe is látsszon`
+    const home = $(compact ? 'bar' : vertical ? 'side' : 'strip')
+    if ($('tabs').parentNode !== home) {
+      const row = ['group', 'tabs'].map($), rest = ['update', 'private'].map($)
+      if (compact) $('field').before(...row, ...rest)
+      else if (vertical) { $('widen').before(...row); $('shield').before(...rest) }
+      else $('window').before(...row, ...rest)
       drawn = '' // brings the open tab into view
     }
     $('app').hidden = !state.app
@@ -957,7 +1001,7 @@
     alone = state.tabs.length === 1 && !state.app
     $('group').hidden = !state.group
     $('group').textContent = state.group
-    const strip = JSON.stringify([shown, state.active, state.split?.pair])
+    const strip = JSON.stringify([shown, state.active, state.split?.pair, state.wideSide])
     if (strip !== drawn && !drag?.moved) { // redrawing mid-click would swallow the click
       drawn = strip
       $('tabs').replaceChildren(...shown.map(tab => {
@@ -970,7 +1014,7 @@
         box.classList.toggle('pinned', tab.pinned)
         box.dataset.id = tab.id
         const favicon = part('span', 'favicon', '')
-        favicon.dataset.letter = tab.pinned ? (tab.title || '•')[0].toUpperCase() : ''
+        favicon.dataset.letter = tab.pinned || vertical && !state.wideSide ? (tab.title || '•')[0].toUpperCase() : ''
         showIcon(favicon, tab.id)
         const name = document.createElement('button')
         name.className = 'name'
@@ -1924,7 +1968,7 @@
     moved = true
   }
   $('divider').onpointerdown = event => { if (event.button === 0) $('divider').setPointerCapture(event.pointerId) }
-  $('divider').onpointermove = event => { if ($('divider').hasPointerCapture(event.pointerId)) splitAt((event.clientX - 4) / (innerWidth - 8)) }
+  $('divider').onpointermove = event => { if ($('divider').hasPointerCapture(event.pointerId)) { const { left, width } = $('split').getBoundingClientRect(); splitAt((event.clientX - left - 4) / (width - 8)) } }
   $('divider').ondblclick = () => splitAt(0.5)
   $('divider').onkeydown = event => {
     const step = { ArrowLeft: -0.05, ArrowRight: 0.05 }[event.key]
@@ -1937,7 +1981,7 @@
     send('palette_box', { x, y, width, height })
   }
   const placeQuick = () => {
-    whole.style.setProperty('--bars', $('strip').getBoundingClientRect().bottom + 'px')
+    whole.style.setProperty('--bars', document.querySelector('main').getBoundingClientRect().top + 'px')
     const { x, y, width, height } = $('quick').getBoundingClientRect()
     send('quick_box', { x, y, width, height })
   }

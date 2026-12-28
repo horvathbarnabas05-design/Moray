@@ -299,11 +299,11 @@ impl Windows {
         let Some(browser) = self.find(window).map(|at| &self.list[at]) else { return Ok(()) };
 
         // By the middle of its strip. The frame that Windows adds is not part of the view.
-        let scale = browser.window.scale_factor();
         let (outer, inner) = (browser.window.outer_position()?, browser.window.inner_position()?);
+        let (x, y) = browser.grip();
         browser.window.set_outer_position(PhysicalPosition::new(
-            point.x - (GRAB * scale) as i32 - (inner.x - outer.x),
-            point.y - browser.strip_middle() - (inner.y - outer.y),
+            point.x - x - (inner.x - outer.x),
+            point.y - y - (inner.y - outer.y),
         ));
 
         // ponytail: only knows our own windows; one that another program covers takes the tab too
@@ -345,9 +345,14 @@ impl Windows {
 }
 
 impl Browser {
-    /// From the top of the window to the middle of the tabs.
-    fn strip_middle(&self) -> i32 {
-        self.scaled(self.bars_height() - 22.0) as i32
+    /// Where on the window the mouse holds it: in the middle of its row or column of tabs.
+    fn grip(&self) -> (i32, i32) {
+        let (x, y) = if self.side() > 0.0 {
+            (self.side() / 2.0, self.bars_height() + 24.0)
+        } else {
+            (GRAB, self.bars_height() - 22.0)
+        };
+        (self.scaled(x) as i32, self.scaled(y) as i32)
     }
 
     fn covers(&self, point: POINT) -> bool {
@@ -360,12 +365,16 @@ impl Browser {
     }
 
     fn strip_covers(&self, point: POINT) -> bool {
-        let bottom = self.scaled(self.bars_height()) as i32;
-        !self.fullscreen && self.window.inner_position().is_ok_and(|corner| point.y - corner.y < bottom)
+        let (side, bottom) = (self.scaled(self.side()) as i32, self.scaled(self.bars_height()) as i32);
+        !self.fullscreen
+            && self.window.inner_position().is_ok_and(|corner| {
+                if side > 0 { point.x - corner.x < side } else { point.y - corner.y < bottom }
+            })
     }
 
     fn mark_place(&self, point: POINT) -> Result<()> {
-        let x = f64::from(point.x - self.window.inner_position()?.x) / self.window.scale_factor();
-        Ok(self.ui.evaluate_script(&format!("window.markPlace?.({x})"))?)
+        let (corner, scale) = (self.window.inner_position()?, self.window.scale_factor());
+        let (x, y) = (f64::from(point.x - corner.x) / scale, f64::from(point.y - corner.y) / scale);
+        Ok(self.ui.evaluate_script(&format!("window.markPlace?.({x}, {y})"))?)
     }
 }

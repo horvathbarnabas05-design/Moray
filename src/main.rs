@@ -143,6 +143,9 @@ const STRIP_HEIGHT: f64 = 40.0;
 const UI_HEIGHT: f64 = 84.0;
 /// Of both in one row.
 const COMPACT_HEIGHT: f64 = 46.0;
+/// Width of the column of tabs, with icons only and with titles.
+const SIDE_WIDTH: f64 = 52.0;
+const WIDE_SIDE_WIDTH: f64 = 220.0;
 /// Height of the password bar and its like.
 const EXTRA_BAR_HEIGHT: f64 = 44.0;
 /// The settings hold two pictures.
@@ -560,6 +563,8 @@ enum UiCommand {
     SaveWholePage,
     Print,
     ShowUpdate,
+    /// Make the column of tabs wide or narrow.
+    ToggleSide,
     Settings(Settings),
     /// The next key pressed goes to this action; without a name it goes on as usual.
     CatchKey {
@@ -730,6 +735,7 @@ struct UiState<'a> {
     /// The window belongs to one site.
     app: bool,
     layout: Layout,
+    wide_side: bool,
     tabs: Vec<UiTab<'a>>,
     active: Option<TabId>,
     split: Option<UiSplit>,
@@ -2070,6 +2076,10 @@ impl Browser {
                 return Ok(true);
             }
             // Other open windows take the change over when they next start.
+            UserEvent::Ui(UiCommand::ToggleSide) => {
+                let settings = self.common.settings;
+                self.change_settings(Settings { wide_side: !settings.wide_side, ..settings })?;
+            }
             UserEvent::Ui(UiCommand::ToggleSaver) => {
                 let settings = self.common.settings;
                 self.change_settings(Settings { saver: !settings.saver, ..settings })?;
@@ -2078,6 +2088,7 @@ impl Browser {
                 self.change_settings(Settings {
                     start: self.common.settings.start,
                     reader: self.common.settings.reader,
+                    wide_side: self.common.settings.wide_side,
                     ..settings
                 })?;
             }
@@ -2442,12 +2453,21 @@ impl Browser {
         if self.is_covered() {
             return shape(&self.ui, &[]);
         }
-        let bar =
-            if self.is_hidden() { EDGE } else { f64::from(self.ui_height()) / self.window.scale_factor() };
+        let rows = self.rows as f64 * ROW_HEIGHT;
+        let bar = if self.is_hidden() {
+            EDGE
+        } else {
+            f64::from(self.ui_height()) / self.window.scale_factor() + rows
+        };
         let width = f64::from(self.window.inner_size().width) / self.window.scale_factor();
         let bar = Area { width, height: bar, ..Area::default() };
         let scale = self.window.scale_factor();
-        let parts = [Some((bar, 0.0)), area.map(|area| (area, CORNER))];
+        let side = (!self.is_hidden() && self.side() > 0.0).then(|| Area {
+            width: self.side(),
+            height: f64::from(self.window.inner_size().height) / self.window.scale_factor(),
+            ..Area::default()
+        });
+        let parts = [Some((bar, 0.0)), side.map(|side| (side, 0.0)), area.map(|area| (area, CORNER))];
         let parts: Vec<_> = parts
             .into_iter()
             .flatten()
@@ -3734,6 +3754,7 @@ impl Browser {
         });
         let state = UiState {
             layout: self.common.settings.layout,
+            wide_side: self.common.settings.wide_side,
             start: if self.start { Some(self.start_page()?) } else { None },
             overview: self.overview,
             history: self.extra_bar == Some(ExtraBar::History),
@@ -3861,7 +3882,7 @@ impl Browser {
             position: PhysicalPosition::new(0, 0).into(),
             size: PhysicalSize::new(
                 size.width,
-                if self.is_covered() || behind || self.floats() {
+                if self.is_covered() || behind || self.floats() || self.side() > 0.0 && !self.is_hidden() {
                     size.height
                 } else if self.is_hidden() {
                     self.scaled(EDGE)
@@ -3871,6 +3892,10 @@ impl Browser {
             )
             .into(),
         })?;
+        // Over the page only the bar and the column of tabs may show.
+        if self.side() > 0.0 && !self.floats() {
+            if behind || self.is_hidden() { shape(&self.ui, &[])? } else { self.cut_out(None)? }
+        }
         self.raise_cover()?;
         self.place_pages()
     }
@@ -3885,9 +3910,21 @@ impl Browser {
         self.palette || self.quick.is_some()
     }
 
-    /// Two pages leave a gap between them, where our view shows.
+    /// Two pages leave a gap between them, where our view shows. So does the page beside a column of tabs.
     fn is_behind(&self) -> bool {
-        self.shown.len() == 2 && self.rows == 0 && !self.floats() && (!self.bare || self.is_hidden())
+        let apart = self.shown.len() == 2 && (!self.bare || self.is_hidden());
+        self.rows == 0 && !self.floats() && (apart || self.side() > 0.0 && !self.bare)
+    }
+
+    /// The width of the column of tabs.
+    fn side(&self) -> f64 {
+        let settings = &self.common.settings;
+        match settings.layout {
+            Layout::Vertical if self.common.app => 0.0,
+            Layout::Vertical if settings.wide_side => WIDE_SIDE_WIDTH,
+            Layout::Vertical => SIDE_WIDTH,
+            Layout::Separate | Layout::Compact => 0.0,
+        }
     }
 
     /// Only a thin line is left of our bar, which notices the mouse.
@@ -3903,10 +3940,10 @@ impl Browser {
 
     fn page_bounds(&self) -> Rect {
         let size = self.window.inner_size();
-        let top = if self.fullscreen { 0 } else { self.ui_height() };
+        let (left, top) = if self.fullscreen { (0, 0) } else { (self.scaled(self.side()), self.ui_height()) };
         Rect {
-            position: PhysicalPosition::new(0, top).into(),
-            size: PhysicalSize::new(size.width, size.height.saturating_sub(top)).into(),
+            position: PhysicalPosition::new(left, top).into(),
+            size: PhysicalSize::new(size.width.saturating_sub(left), size.height.saturating_sub(top)).into(),
         }
     }
 
@@ -3934,7 +3971,7 @@ impl Browser {
         match self.common.settings.layout {
             _ if self.common.app => STRIP_HEIGHT,
             Layout::Separate => UI_HEIGHT,
-            Layout::Compact => COMPACT_HEIGHT,
+            Layout::Compact | Layout::Vertical => COMPACT_HEIGHT,
         }
     }
 
@@ -3998,7 +4035,7 @@ impl Browser {
                 let free = size.width.saturating_sub(gap);
                 let first = (f64::from(free) * split.share).round() as u32;
                 [(0, first), (first + gap, free - first)].map(|(x, width)| Rect {
-                    position: PhysicalPosition::new(x, at.y + mark).into(),
+                    position: PhysicalPosition::new(at.x + x, at.y + mark).into(),
                     size: PhysicalSize::new(width, height).into(),
                 })
             }

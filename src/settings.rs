@@ -47,6 +47,8 @@ pub enum Layout {
     Separate,
     /// Beside the address, which lies on the open tab.
     Compact,
+    /// In a column on the left.
+    Vertical,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -138,6 +140,8 @@ pub struct Settings {
     pub ask_where: bool,
     pub start: StartParts,
     pub reader: Reader,
+    /// The column of tabs shows their titles too.
+    pub wide_side: bool,
 }
 
 impl Default for Settings {
@@ -159,6 +163,7 @@ impl Default for Settings {
             ask_where: false,
             start: StartParts::default(),
             reader: Reader::default(),
+            wide_side: false,
         }
     }
 }
@@ -225,6 +230,7 @@ mod tests {
             ask_where: true,
             start: StartParts { recent: false, ..StartParts::default() },
             reader: Reader { size: 26, font: Font::Sans, paper: Paper::Sepia },
+            wide_side: true,
         };
         chosen.save(&file).unwrap();
         assert_eq!(Settings::load(&file), chosen);
