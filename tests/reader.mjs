@@ -1,6 +1,8 @@
 // The reader view: only the article, nothing that could run, and no trace after closing.
 // Usage: node tests/reader.mjs [path to moray.exe]
 import assert from 'node:assert/strict'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { answer, launch, serve, step, until } from './driver.mjs'
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
@@ -50,6 +52,41 @@ try {
   await until('closed by the button', async () => !(await view()))
   assert.equal(await page.run('document.documentElement.style.overflow'), '')
   step('Escape and the button close it')
+
+  const shot = async name => process.argv[3] &&
+    writeFileSync(join(process.argv[3], name + '.png'), Buffer.from((await page.call('Page.captureScreenshot')).data, 'base64'))
+  // Clicks for real; where the button is only the debugger can see.
+  const press = async title => {
+    const { root } = await page.call('DOM.getDocument', { depth: -1, pierce: true })
+    const find = node => node.attributes?.includes(title) ? node
+      : [...node.shadowRoots ?? [], ...node.children ?? []].reduce((found, child) => found ?? find(child), undefined)
+    const [x, y, , , right, bottom] = (await page.call('DOM.getBoxModel', { nodeId: find(root).nodeId })).model.border
+    for (const type of ['mousePressed', 'mouseReleased'])
+      await page.call('Input.dispatchMouseEvent', { type, x: (x + right) / 2, y: (y + bottom) / 2, button: 'left', clickCount: 1 })
+  }
+  const saved = look => until(JSON.stringify(look), () => JSON.stringify(JSON.parse(readFileSync(join(browser.profile, 'settings.json'))).reader) === JSON.stringify(look))
+  await ui.run(`send('toggle_reader')`)
+  await until('open', view)
+  await shot('reader-first')
+  await press('Nagyobb betűk')
+  await saved({ size: 23, font: 'serif', paper: 'auto' })
+  await press('Talpatlan betűk')
+  await press('Szépia háttér')
+  await saved({ size: 23, font: 'sans', paper: 'sepia' })
+  await shot('reader-sepia')
+  await ui.run(`send('toggle_settings')`)
+  await until('settings', () => ui.run(`!$('settings').hidden`))
+  await ui.run(`$('tint').click()`)
+  await until('another choice', () => JSON.parse(readFileSync(join(browser.profile, 'settings.json'))).tint === false)
+  await saved({ size: 23, font: 'sans', paper: 'sepia' })
+  await ui.run(`send('toggle_settings')`)
+  await ui.run(`send('toggle_reader')`)
+  await until('closed', async () => !(await view()))
+  await ui.run(`send('toggle_reader')`)
+  assert.match(await until('open', view), /<main[^>]*class="sans sepia"[^>]*font-size: 23px/)
+  for (let i = 0; i < 4; i++) await press('Nagyobb betűk')
+  await saved({ size: 30, font: 'sans', paper: 'sepia' })
+  step('letters and background can be chosen, and stay')
 
   await ui.run(`address.value = '${base}/shop'; $('bar').requestSubmit()`)
   await until('shop', () => ui.run(`document.querySelector('.active .name').textContent === 'Bolt'`))

@@ -49,6 +49,49 @@ pub enum Layout {
     Compact,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Font {
+    #[default]
+    Serif,
+    Sans,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Paper {
+    /// Light or dark, as the theme is.
+    #[default]
+    Auto,
+    Light,
+    Sepia,
+    Dark,
+}
+
+/// How the reader view looks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Reader {
+    /// Of the letters, in pixels.
+    pub size: u8,
+    pub font: Font,
+    pub paper: Paper,
+}
+
+impl Default for Reader {
+    fn default() -> Self {
+        Self { size: 20, font: Font::default(), paper: Paper::default() }
+    }
+}
+
+impl Reader {
+    /// What a page says about it can be anything.
+    pub fn from_page(said: serde_json::Value) -> Option<Self> {
+        let look: Self = serde_json::from_value(said).ok()?;
+        Some(Self { size: look.size.clamp(16, 30), ..look })
+    }
+}
+
 /// Which parts of the start page show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
@@ -94,6 +137,7 @@ pub struct Settings {
     /// Ask for the place of every download.
     pub ask_where: bool,
     pub start: StartParts,
+    pub reader: Reader,
 }
 
 impl Default for Settings {
@@ -114,6 +158,7 @@ impl Default for Settings {
             double_ctrl: true,
             ask_where: false,
             start: StartParts::default(),
+            reader: Reader::default(),
         }
     }
 }
@@ -179,6 +224,7 @@ mod tests {
             double_ctrl: false,
             ask_where: true,
             start: StartParts { recent: false, ..StartParts::default() },
+            reader: Reader { size: 26, font: Font::Sans, paper: Paper::Sepia },
         };
         chosen.save(&file).unwrap();
         assert_eq!(Settings::load(&file), chosen);
@@ -187,6 +233,14 @@ mod tests {
         fs::write(&file, "damaged").unwrap();
         assert_eq!(Settings::load(&file), Settings::default());
         fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn a_page_cannot_make_the_reader_unreadable() {
+        let from = |said| Reader::from_page(said);
+        assert_eq!(from(serde_json::json!({ "size": 255 })), Some(Reader { size: 30, ..Reader::default() }));
+        assert_eq!(from(serde_json::json!({ "size": 20, "paper": "pink" })), None);
+        assert_eq!(from(serde_json::json!("closed")), None);
     }
 
     #[test]

@@ -62,7 +62,7 @@ use passwords::Login;
 use report::{Report, Summary};
 
 use serde::{Deserialize, Serialize};
-use settings::{Layout, Settings, StartParts, Theme};
+use settings::{Layout, Reader, Settings, StartParts, Theme};
 use sites::{Sites, same_zoom};
 use store::{Favourite, Page, Place, SavedTab, SavedWindow, Store};
 use tabs::{Media, Rest, Step, Tab, TabId, Tabs};
@@ -173,6 +173,8 @@ const SHIELD_ROWS: usize = 6;
 const START_FAVOURITES: usize = 12;
 const START_ROWS: usize = 8;
 const START_CLOSED: usize = 5;
+/// So many changes of its look a reader view can report; a page that makes them up gets no further.
+const READER_ANSWERS: u8 = 60;
 const START_REPORT_ROWS: usize = 5;
 /// Bytes of a site's icon, and of the picture of a page before the overview makes it small.
 const MAX_ICON: usize = 64 * 1024;
@@ -284,6 +286,8 @@ enum UserEvent {
     /// The user wants the memory of a tab back; and the same two about it.
     Free(TabId, bool, f64),
     NoArticle,
+    /// The look the user chose in the reader view of this tab, and how many more answers to wait for.
+    ReaderLook(TabId, Option<Reader>, u8),
     NoVideo,
     /// What the page with this address and icon says about itself as an app.
     AppFound(String, Option<String>, serde_json::Value),
@@ -1499,6 +1503,23 @@ impl Browser {
                     "There is no article on this page, so there is nothing to show in the reading view."
                 ));
             }
+            UserEvent::ReaderLook(id, look, left) => {
+                if let Some(reader) = look
+                    && reader != self.common.settings.reader
+                {
+                    self.change_settings(Settings { reader, ..self.common.settings })?;
+                }
+                // Moray asks, and the page answers once the user has changed something.
+                if let Some(view) = self.views.get(&id).filter(|_| left > 0) {
+                    let proxy = self.proxy.clone();
+                    ask_page(&view.webview(), "window.__morayReader?.look()", move |said| {
+                        if let Some(look) = said.and_then(Reader::from_page) {
+                            post(&proxy, UserEvent::ReaderLook(id, Some(look), left - 1));
+                        }
+                    })?;
+                }
+                return Ok(true);
+            }
             UserEvent::NoVideo => {
                 self.inform(&tr!("Ezen az oldalon nem találtam olyan videót, amit külön ablakba tehetek. Ha van rajta, előbb indítsd el.", "There is no video on this page that can go into its own window. If there is one, start it first."));
             }
@@ -1661,10 +1682,14 @@ impl Browser {
                 if let Some(view) = self.active_view() {
                     let proxy = self.proxy.clone();
                     let reader = include_str!("../ui/reader.js")
-                        .replace("CLOSE", &tr!("Bezárás (Esc)", "Close (Esc)"));
+                        .replace("LOOK", &serde_json::to_string(&self.common.settings.reader)?)
+                        .replace("TEXTS", &reader_texts()?);
+                    let id = self.tabs.active().map(|tab| tab.id);
                     view.evaluate_script_with_callback(&reader, move |found| {
                         if found == "false" {
                             post(&proxy, UserEvent::NoArticle);
+                        } else if let Some(id) = id {
+                            post(&proxy, UserEvent::ReaderLook(id, None, READER_ANSWERS));
                         }
                     })?;
                     view.focus()?;
@@ -2050,7 +2075,11 @@ impl Browser {
                 self.change_settings(Settings { saver: !settings.saver, ..settings })?;
             }
             UserEvent::Ui(UiCommand::Settings(settings)) => {
-                self.change_settings(Settings { start: self.common.settings.start, ..settings })?;
+                self.change_settings(Settings {
+                    start: self.common.settings.start,
+                    reader: self.common.settings.reader,
+                    ..settings
+                })?;
             }
             UserEvent::Ui(UiCommand::CatchKey { action }) => {
                 keys::catch(action.as_deref());
@@ -4121,6 +4150,21 @@ fn ask_page(
     devtools(webview, w!("Runtime.evaluate"), &params, |answer| {
         done(answer.and_then(|answer| answer.pointer("/result/value").cloned()));
     })
+}
+
+/// The words in the bar of `reader.js`, as JSON.
+fn reader_texts() -> Result<String> {
+    Ok(serde_json::to_string(&[
+        tr!("Kisebb betűk", "Smaller letters"),
+        tr!("Nagyobb betűk", "Larger letters"),
+        tr!("Talpas betűk", "Letters with serifs"),
+        tr!("Talpatlan betűk", "Letters without serifs"),
+        tr!("Háttér a téma szerint", "Background of the theme"),
+        tr!("Világos háttér", "Light background"),
+        tr!("Szépia háttér", "Sepia background"),
+        tr!("Sötét háttér", "Dark background"),
+        tr!("Bezárás (Esc)", "Close (Esc)"),
+    ])?)
 }
 
 /// Hands over a PNG, and whether the end of the page is missing.
