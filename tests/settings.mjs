@@ -36,7 +36,7 @@ try {
     if (process.argv[3]) writeFileSync(join(process.argv[3], `settings-${nth}.png`), Buffer.from((await ui.call('Page.captureScreenshot')).data, 'base64'))
   }
   assert.match(await ui.run(`$('folder-path').textContent`), /^[A-Z]:\\/)
-  assert.equal(await ui.run(`$('version').textContent`), '0.3.8')
+  assert.equal(await ui.run(`$('version').textContent`), '0.3.9')
   step('every topic opens, and the page fills the window')
 
   const report = () => ui.run(`$('report').value`)
