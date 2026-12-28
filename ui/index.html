@@ -1112,7 +1112,8 @@
     if (opened) $('topics').querySelector('[aria-current=true]').focus()
     if (state.settings) {
       $('forget-site').disabled = !/^https?:/.test(state.url)
-      const { start, ...rest } = state.settings, { version, engine, windows, folder, notice } = state.about
+      const { start, reader, wide_side, ...rest } = state.settings, { // these have no switch here
+         version, engine, windows, folder, notice } = state.about
       for (const [id, value] of Object.entries(rest)) if (isSettled(id, value)) setChoice(id, value)
       for (const box of $('parts').querySelectorAll('input')) if (isSettled(box.name, start[box.name])) box.checked = start[box.name]
       for (const topic of ['topic-start', 'topic-extensions', 'topic-backup']) $('topics').querySelector(`[data-topic=${topic}]`).hidden = state.private

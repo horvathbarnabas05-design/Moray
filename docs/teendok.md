@@ -90,3 +90,9 @@ Nyitott: nincs digitális aláírás. Egy megnyitott helyi HTML-fájl képei és
 72. ~~A memóriáját elengedő lap újratöltéskor ott folytatódik, ahol abbahagytad~~ ✔ (csak ha maga az oldal görög; a program újraindítása után a lap tetejéről indul)
 73. ~~Biztonsági mentés egyetlen, jelszóval védett fájlba, és visszatöltés (Beállítások → Biztonsági mentés)~~ ✔ (AES-256-GCM, PBKDF2; az előzmények, a nyitott lapok és a sütik nincsenek benne; üres könyvjelzőmappa kimarad)
 74. ~~Hiba jelentése (Beállítások → Névjegy): kitölthető, kimásolható szöveg a verziókkal~~ ✔ (magától semmit nem küld; statisztika szándékosan nincs)
+75. ~~Global Privacy Control: „ne adják el az adataimat” jelzés minden webhelynek~~ ✔ (Beállítások → Adatvédelem; az ezután nyitott lapokra érvényes)
+76. ~~Nemrég bezárt lapok a kezdőlapon; lapok rendezése webhely szerint (lap menüje, gyorskeresés)~~ ✔
+77. ~~Olvasó nézet beállításai: betűméret, betűtípus, háttér~~ ✔ (a választást a Moray kérdezi meg az oldaltól, az oldal nem kap parancscsatornát)
+78. ~~Függőleges lapok: harmadik elrendezés, keskeny vagy széles oszlop~~ ✔
+79. ~~Lehúzásra frissítés érintőpadon~~ ✔ (a motor nem jelzi az ujj felemelését, ezért rövid szünet számít annak; valódi érintőpadon még nem próbált)
+80. ~~Szólj, ha változik: egy oldal vagy egy része naponta megnézve~~ ✔ (csak amíg a Moray fut; a biztonsági mentésben nincs benne)

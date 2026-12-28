@@ -65,7 +65,7 @@ try {
   for (const name of ['closed', 'recent', 'report']) {
     await ui.run(`document.querySelector('#parts [name=${name}]').click()`)
   }
-  assert.equal(await ui.run(`[...$('parts').querySelectorAll('input')].map(box => box.checked).join()`), 'true,true,false,false,false') // quick clicks count too
+  assert.equal(await ui.run(`[...$('parts').querySelectorAll('input')].map(box => box.checked).join()`), 'true,true,true,false,false,false') // quick clicks count too
   await settings(false)
   await until('fewer parts', async () => (await parts()) === 'Könyvjelzők')
   step('parts can be switched off')

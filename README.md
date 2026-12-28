@@ -19,7 +19,7 @@ The interface speaks English and Hungarian. It follows the language of Windows, 
 
 - **Sleeping tabs:** after a minute or two in the background a tab hands most of its memory back to Windows while it goes on running. It falls asleep after 5 minutes (adjustable). After 30 minutes it gives its memory back, and reloads when you click it, at the place where you left it. Tabs that play sound, run a download or hold typed text are left alone. Minimise the window and the visible tab sleeps too. On battery, or when the computer runs short of memory, tabs fall asleep sooner; a switch in the settings turns that off.
 - **Memory saver:** one switch in the … menu. Background tabs give their memory back after 3 minutes instead of 30, and reload when you click them. A reloaded tab returns to where you were on the page, but loses the way back. Tabs that play sound, run a download or hold typed text are left alone.
-- **Two layouts:** *Separate* keeps the tabs in a row of their own under the address. *Compact* puts everything in one row, where the active tab is the address bar.
+- **Three layouts:** *Separate* keeps the tabs in a row of their own under the address. *Compact* puts everything in one row, where the active tab is the address bar. *Vertical* puts the tabs in a column on the left, with icons only or with titles.
 - **Several windows:** drag a tab out of the strip to give it its own window, or onto the strip of another window to move it there. The page does not reload.
 - **Windows come back:** after a restart each window has its tabs, place and size again. To close them all at once, choose Exit in the … menu; if you close them one by one, only the last one returns.
 - **Tab groups:** named groups, such as Work and School. The strip shows one group at a time.
@@ -28,7 +28,7 @@ The interface speaks English and Hungarian. It follows the language of Windows, 
 - **Quick search:** press Ctrl twice to find a tab, a bookmark, a visited page or a command, such as “mute all tabs”.
 - **Page only:** F11 hides the bar. It comes back while the mouse is at the top.
 - **Tab overview:** every tab as a small picture, with search (Ctrl+Shift+A).
-- **Tab tools:** pin, duplicate, mute, reorder, and close the others or those to the right.
+- **Tab tools:** pin, duplicate, mute, reorder, arrange by website, and close the others or those to the right.
 - **Memory list:** shows how much memory each tab uses, and puts one to sleep with a click.
 - **Sites as apps:** give a site its own window, icon and place in the Start menu.
 - **Session restore** after a restart or a crash. If the engine itself crashes, Moray starts again with your tabs.
@@ -39,6 +39,7 @@ The interface speaks English and Hungarian. It follows the language of Windows, 
 - **No cookie questions:** the windows that ask about cookies are hidden with the EasyList Cookie list; nothing is accepted. A switch in the settings brings them back. Sites that only let you in if you accept or pay still ask.
 - **Tracking protection:** other sites embedded in a page neither get nor leave cookies, and tracking codes (`utm_…`, `fbclid`, `gclid` and the like) are cut from links.
 - **Privacy report:** what was stopped on this page and which company it belonged to, with a 30-day summary on the start page.
+- **Global Privacy Control:** tells every site not to sell or share your data. Not every site obeys.
 - **Private window:** keeps no history, and forgets cookies and logins when closed. Ad blocking works there too.
 - **Forget one site:** if a page stays empty or broken, delete what that site has stored. You stay logged in everywhere else.
 - **Element hiding:** click an annoying box and it stays away from that site. You can bring it back at any time.
@@ -54,8 +55,11 @@ The interface speaks English and Hungarian. It follows the language of Windows, 
 - **Bookmarks and history:** searched from the address bar, each with a page of its own. Bookmarks go into folders, in the order and with the names you like. Chrome's bookmarks can be brought over with one click. History is kept for 90 days.
 - **Highlights and notes:** select text on a page, right-click and choose Highlight. The colour is there again when you return, and a page of its own lists every passage with your notes. They are stored on your computer only.
 - **Media control:** a button lists the tabs that play something, to pause, skip or mute them from anywhere.
-- **Reading list, reader view, picture in picture,** and **full-page screenshots.**
-- **Start page** with your own background, bookmarks and recent pages. You choose which parts are shown.
+- **Tell me when it changes:** click a price or any part of a page, or choose all of it. Moray looks at it once a day while it runs, and tells you when it is different. Nothing is sent anywhere else.
+- **Reader view** with the size and kind of letters and the background you like.
+- **Pull to refresh:** pull on with the touchpad at the top of a page to load it again. It can be switched off.
+- **Reading list, picture in picture,** and **full-page screenshots.**
+- **Start page** with your own background, bookmarks, watched pages, recently closed tabs and recent pages. You choose which parts are shown.
 - **Extensions:** add one from a .zip or .crx file in the settings. See the limits below.
 - **Search engines:** Google, DuckDuckGo, Bing or Brave.
 - **Shortcuts of your own:** change them in the settings.
@@ -140,7 +144,7 @@ The other tests in the `tests` folder run the same way. They drive the real brow
 
 ## Your data
 
-Everything stays on your computer, in `%LOCALAPPDATA%\Moray`. On its own, the browser downloads the filter lists and asks GitHub once a day whether there is a new version.
+Everything stays on your computer, in `%LOCALAPPDATA%\Moray`. On its own, the browser downloads the filter lists and asks GitHub once a day whether there is a new version. It also opens the pages you asked it to watch, once a day.
 
 Microsoft SmartScreen guards against dangerous pages. It may send some of the addresses you open to Microsoft for checking.
 
