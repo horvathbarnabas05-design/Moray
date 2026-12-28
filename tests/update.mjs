@@ -3,7 +3,7 @@
 // Usage: node tests/update.mjs [path to moray.exe]
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -33,14 +33,20 @@ const server = createServer((request, response) => {
 })
 await new Promise(done => server.listen(0, '127.0.0.1', done))
 const base = `http://127.0.0.1:${server.address().port}`
-const offer = (setup, sig) => { files = { '/moray-setup.exe': setup, '/moray-setup.exe.sig': sig } }
+const offer = (setup, sig) => { files = { '/latest': '{"tag_name":"v99.1.0"}', '/moray-setup.exe': setup, '/moray-setup.exe.sig': sig } }
 
 const env = { LOCALAPPDATA: home, APPDATA: home, MORAY_UPDATE: base }
 let browser, quiet
 try {
-  browser = await launch(`${base}/page`, { port: 9544, exe, release: 'v99.1.0', env })
-  const { ui, pid, profile } = browser
+  offer()
+  const profile = mkdtempSync(join(tmpdir(), 'moray-test-'))
+  const asked = join(profile, 'release.json'), hoursAgo = Date.now() / 1000 - 2 * 60 * 60
+  writeFileSync(asked, '{"tag_name":"v0.0.1"}')
+  utimesSync(asked, hoursAgo, hoursAgo)
+  browser = await launch(`${base}/page`, { port: 9544, exe, release: null, env, profile })
+  const { ui, pid } = browser
   await until('page', () => ui.run(`document.querySelector('.tab .name')?.textContent === 'Kept page' && !$('update').hidden`))
+  step('a version that came out since the last answer is offered at the next start')
   const notice = () => ui.run(`$('update').textContent`)
   const refused = async () => {
     await ui.run(`$('update').click()`)

@@ -144,7 +144,7 @@ The other tests in the `tests` folder run the same way. They drive the real brow
 
 ## Your data
 
-Everything stays on your computer, in `%LOCALAPPDATA%\Moray`. On its own, the browser downloads the filter lists and asks GitHub once a day whether there is a new version. It also opens the pages you asked it to watch, once a day.
+Everything stays on your computer, in `%LOCALAPPDATA%\Moray`. On its own, the browser downloads the filter lists and asks GitHub at most once an hour whether there is a new version. It also opens the pages you asked it to watch, once a day.
 
 Microsoft SmartScreen guards against dangerous pages. It may send some of the addresses you open to Microsoft for checking.
 

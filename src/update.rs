@@ -24,19 +24,21 @@ pub const PAGE: &str = "https://github.com/horvathbarnabas05-design/moray/releas
 const FILES: &str = "https://github.com/horvathbarnabas05-design/moray/releases/download";
 /// The public half of the key that `sign.mjs` signs the installers with.
 const KEY: &[u8; 64] = include_bytes!("update.key");
-const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// A start asks too, unless the last answer is younger than this.
+const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Deserialize)]
 struct Release {
     tag_name: String,
 }
 
-/// Calls `ready` with the number of a newer version. `file` keeps the last answer for a day.
+/// Calls `ready` with the number of a newer version. `file` keeps the last answer.
 pub fn watch(file: PathBuf, ready: impl Fn(String) + Send + 'static) {
+    let latest = env::var("MORAY_UPDATE").map_or(LATEST.into(), |from| format!("{from}/latest")); // for the tests
     thread::spawn(move || {
         loop {
-            if !is_fresh(&file)
-                && let Err(error) = download(LATEST, &file, |bytes| version(bytes).is_some())
+            if !is_fresh(&file, CHECK_EVERY)
+                && let Err(error) = download(&latest, &file, |bytes| version(bytes).is_some())
             {
                 eprintln!("update check: {error}"); // offline, or nothing is released yet
             }

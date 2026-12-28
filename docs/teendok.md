@@ -97,3 +97,4 @@ Nyitott: nincs digitális aláírás. Egy megnyitott helyi HTML-fájl képei és
 79. ~~Lehúzásra frissítés érintőpadon~~ ✔ (a motor nem jelzi az ujj felemelését, ezért rövid szünet számít annak; valódi érintőpadon még nem próbált)
 80. ~~Szólj, ha változik: egy oldal vagy egy része naponta megnézve~~ ✔ (csak amíg a Moray fut; a biztonsági mentésben nincs benne)
 81. ~~Egy felugró ablak elrejtése az oldal többi ablakát is eltüntette (Twitch: a belépés gombja nem csinált semmit)~~ ✔ (a szabály az ablak tartalmát is nézi; a régebben elrejtett elemeket vissza kell hozni)
+82. ~~Az „Új változat” gomb akár egy nappal a kiadás után jelent csak meg~~ ✔ (legfeljebb óránként kérdezi a GitHubot, indításkor is)

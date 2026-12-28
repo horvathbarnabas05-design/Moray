@@ -165,7 +165,7 @@ pub fn keep_updated(
             let mut changed = false;
             for (name, url) in lists(hide_notices) {
                 let file = dir.join(name);
-                if is_fresh(&file) {
+                if is_fresh(&file, MAX_AGE) {
                     continue;
                 }
                 match download(url, &file, |bytes| bytes.starts_with(b"[Adblock")) {
@@ -195,10 +195,10 @@ fn lists(hide_notices: bool) -> impl Iterator<Item = (&'static str, &'static str
     LISTS.into_iter().chain(hide_notices.then_some(COOKIE_LIST))
 }
 
-/// Downloaded within a day.
-pub fn is_fresh(file: &Path) -> bool {
+/// Downloaded within that time.
+pub fn is_fresh(file: &Path, max_age: Duration) -> bool {
     let modified = fs::metadata(file).and_then(|data| data.modified());
-    modified.is_ok_and(|time| time.elapsed().is_ok_and(|age| age < MAX_AGE))
+    modified.is_ok_and(|time| time.elapsed().is_ok_and(|age| age < max_age))
 }
 
 /// Replaces `file` if what arrives is `valid`.

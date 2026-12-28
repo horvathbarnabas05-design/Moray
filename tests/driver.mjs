@@ -263,7 +263,7 @@ export async function launch(url, { port, exe = process.argv[2] ?? 'target/debug
   if (filters !== null) mkdirSync(join(profile, 'filters'), { recursive: true }) // null: download the real lists
   for (const name of filters === null ? [] : ['easylist', 'easyprivacy', 'hufilter', 'cookies']) // fresh files, so nothing is downloaded
     writeFileSync(join(profile, 'filters', name + '.txt'), '[Adblock Plus 2.0]\n' + filters)
-  if (filters !== null) // a stored answer, so nobody asks GitHub
+  if (filters !== null && release) // a stored answer, so nobody asks GitHub
     writeFileSync(join(profile, 'release.json'), JSON.stringify({ tag_name: release }))
   const browser = spawn(exe, url ? [url] : [], {
     stdio: 'inherit',
