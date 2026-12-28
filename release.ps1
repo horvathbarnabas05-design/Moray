@@ -7,5 +7,8 @@ cargo build --release --locked --target-dir target\dist-build --config "target.x
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 New-Item -ItemType Directory -Force target\dist | Out-Null
 Copy-Item target\dist-build\release\moray.exe target\dist\moray-setup.exe
+# Without the signature, Moray does not accept it as an update.
+node sign.mjs target\dist\moray-setup.exe (Get-Item target\dist\moray-setup.exe).VersionInfo.ProductVersion
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
 Get-FileHash target\dist\moray-setup.exe | Format-List Hash, Path
 Pop-Location

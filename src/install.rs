@@ -19,12 +19,12 @@ use windows::{
                 CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
                 IPersistFile, StructuredStorage::PROPVARIANT,
             },
-            Registry::{HKEY_CURRENT_USER, RegDeleteTreeW},
+            Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegDeleteTreeW, RegGetValueW},
             Threading::CREATE_NO_WINDOW,
         },
         UI::Shell::{IShellLinkW, PropertiesSystem::IPropertyStore, ShellLink},
     },
-    core::{HSTRING, Interface},
+    core::{HSTRING, Interface, w},
 };
 
 use crate::{
@@ -43,6 +43,36 @@ fn folder(variable: &str, rest: &str) -> Result<PathBuf> {
 
 fn program_dir() -> Result<PathBuf> {
     folder("LOCALAPPDATA", r"Programs\Moray")
+}
+
+fn program() -> Result<PathBuf> {
+    Ok(program_dir()?.join("moray.exe"))
+}
+
+/// Whether this is the installed copy, which an update may replace.
+pub fn is_installed() -> bool {
+    let path = |file: Result<PathBuf>| file.ok().and_then(|file| file.canonicalize().ok());
+    let ours = path(program());
+    ours.is_some() && ours == path(env::current_exe().map_err(Into::into))
+}
+
+/// Whether Windows lists the copy in this folder, and not another one.
+fn is_listed(dir: &Path) -> bool {
+    let (mut buffer, mut size) = ([0u16; 1024], 2048);
+    // SAFETY: `size` is the length of `buffer` in bytes, and both outlive the call.
+    let result = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(LISTING),
+            w!("InstallLocation"),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buffer.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+    };
+    let text = buffer.split(|&unit| unit == 0).next().unwrap_or_default();
+    result.is_ok() && String::from_utf16_lossy(text) == dir.display().to_string()
 }
 
 fn shortcut() -> Result<PathBuf> {
@@ -75,15 +105,27 @@ pub fn is_running(data: &Path) -> bool {
 }
 
 /// Returns the installed program. Also serves as the update: it replaces an older one.
-pub fn install() -> Result<PathBuf> {
-    let (dir, from) = (program_dir()?, env::current_exe()?);
-    let exe = dir.join("moray.exe");
+/// With `update` it leaves the entries of a copy in another folder alone.
+pub fn install(update: bool) -> Result<PathBuf> {
+    let (dir, exe, from) = (program_dir()?, program()?, env::current_exe()?);
     fs::create_dir_all(&dir)?;
     if from != exe {
         // Whole or not at all: a half-written program would not start.
         let new = dir.join("moray.new");
         fs::write(&new, fs::read(from)?)?;
-        fs::rename(new, &exe)?;
+        // A private window or an app may still run the old one, which can be renamed, but not replaced.
+        let old = dir.join("moray.old");
+        if exe.exists() {
+            fs::rename(&exe, &old)?;
+        }
+        if let Err(error) = fs::rename(new, &exe) {
+            let _ = fs::rename(&old, &exe);
+            return Err(error.into());
+        }
+        let _ = fs::remove_file(old); // if it still runs, the next update removes it
+    }
+    if update && !is_listed(&dir) {
+        return Ok(exe);
     }
     create_shortcut(&shortcut()?, &exe, None)?;
     let path = exe.display();
@@ -158,7 +200,7 @@ pub fn uninstall() -> Result<()> {
     // waits two seconds. It removes our file, and the folder only if that is empty.
     let windows = folder("SystemRoot", "System32")?;
     Command::new(windows.join("cmd.exe"))
-        .raw_arg(r#"/d /c ping -n 3 127.0.0.1 >nul & del "%MORAY_DIR%\moray.exe" & rmdir "%MORAY_DIR%""#)
+        .raw_arg(r#"/d /c ping -n 3 127.0.0.1 >nul & del "%MORAY_DIR%\moray.exe" "%MORAY_DIR%\moray.old" & rmdir "%MORAY_DIR%""#)
         .env("MORAY_DIR", program_dir()?)
         .current_dir(windows)
         .creation_flags(CREATE_NO_WINDOW.0)

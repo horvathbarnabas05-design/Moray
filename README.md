@@ -106,7 +106,7 @@ This is a single measurement with shortened sleep times (25 and 50 seconds). Chr
 
 ## Install
 
-Download `moray-setup.exe` from the [releases](https://github.com/horvathbarnabas05-design/Moray/releases) and run it. It installs for your user only (`%LOCALAPPDATA%\Programs\Moray`), needs no administrator rights, and adds Moray to the Start menu. Update the same way.
+Download `moray-setup.exe` from the [releases](https://github.com/horvathbarnabas05-design/Moray/releases) and run it. It installs for your user only (`%LOCALAPPDATA%\Programs\Moray`), needs no administrator rights, and adds Moray to the Start menu. Later versions install with one click from the tab strip; versions up to 0.3.5 have to be updated by running the new file.
 
 The program is not digitally signed, so Windows may warn you about the downloaded file.
 
@@ -146,7 +146,7 @@ Passwords are encrypted by Windows for your user account (DPAPI). Anyone who can
 
 ## Limits
 
-- There is no sync, and no automatic updates. When a new version is out, a button in the tab strip leads to the download page.
+- There is no sync. Updates are never installed without asking: when a new version is out, a button in the tab strip downloads it, checks its signature, replaces the program and brings your tabs back. A copy that was not installed gets the download page instead.
 - Reader view finds the article by its paragraphs, so it may miss parts of an unusual page.
 - The media list shows the tabs of its own window. Previous and next work where the site supports them.
 - A highlight is found by its words, so it goes missing if the site rewrites that passage. Text inside embedded frames cannot be highlighted.

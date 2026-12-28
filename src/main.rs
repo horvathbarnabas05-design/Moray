@@ -188,6 +188,8 @@ const REGISTER: &str = "--register";
 const UNREGISTER: &str = "--unregister";
 /// Command line switch that Windows' Settings use to remove the program.
 const UNINSTALL: &str = "--uninstall";
+/// For the installer that the browser itself has fetched: asks nothing, and waits for it to close.
+const UPDATE: &str = "--update";
 const BLANK: &str = "about:blank";
 /// What `typed.js` says while a video of the page plays in its small window.
 const WATCHING: &str = "\"watching\"";
@@ -285,6 +287,8 @@ enum UserEvent {
     WholePage(String, Option<(Vec<u8>, bool)>),
     /// The number of a version newer than this one.
     Update(String),
+    /// The installer the user asked for, if it has arrived and is ours.
+    Updated(Option<PathBuf>),
     /// Classes and ids on a loaded page, or what `picker.js` found, as JSON.
     /// The tab, the address of the page that spoke, and what it said.
     PageNames(TabId, String, String),
@@ -713,6 +717,7 @@ struct UiState<'a> {
     shield: Option<Summary>,
     hiding: Option<HidingBar>,
     update: Option<&'a str>,
+    updating: bool,
     start: Option<StartPage>,
     overview: bool,
     history: bool,
@@ -820,6 +825,8 @@ struct Common {
     report: Rc<RefCell<Report>>,
     hidden: Rc<RefCell<Hidden>>,
     update: Option<String>,
+    /// That version is on its way.
+    updating: bool,
     password_file: PathBuf,
     sites: Rc<RefCell<Sites>>,
     store: Rc<Store>,
@@ -932,6 +939,9 @@ impl Browser {
         let blocker = Rc::new(Blocker::new(data.join("allowed-sites.txt"), !private));
         let filters = anywhere.clone();
         if !private && app.is_none() {
+            if session_lock.is_some() {
+                let _ = std::fs::remove_dir_all(data.join("update")); // the installer of this very version
+            }
             let news = anywhere;
             update::watch(data.join("release.json"), move |version| post(&news, UserEvent::Update(version)));
         }
@@ -963,6 +973,7 @@ impl Browser {
             report: Rc::default(),
             hidden: Rc::new(RefCell::new(hidden)),
             update: None,
+            updating: false,
             password_file,
             sites: Rc::new(RefCell::new(sites)),
             store: Rc::new(store),
@@ -1552,7 +1563,16 @@ impl Browser {
                 }
             }
             UserEvent::Update(version) => self.common.update = Some(version),
-            UserEvent::Ui(UiCommand::ShowUpdate) => self.open_tab(update::PAGE)?,
+            UserEvent::Ui(UiCommand::ShowUpdate) => self.update()?,
+            UserEvent::Updated(_) => {
+                self.common.updating = false;
+                self.inform(&tr!(
+                    "A frissítés nem sikerült: nem tudtam letölteni, vagy nem ment át az ellenőrzésen.\n\n\
+                     Semmi sem változott. Próbáld meg később.",
+                    "The update failed: it could not be downloaded, or it did not pass the check.\n\n\
+                     Nothing has changed. Try again later."
+                ));
+            }
             UserEvent::Ui(UiCommand::ToggleMemory) => {
                 self.toggle_bar(ExtraBar::Memory)?;
                 self.measure_memory()?;
@@ -3312,6 +3332,33 @@ impl Browser {
         HWND(self.window.hwnd() as *mut _)
     }
 
+    /// Fetches the new version; `Windows` puts it in place.
+    fn update(&mut self) -> Result<()> {
+        let Some(version) = self.common.update.clone().filter(|_| !self.common.updating) else {
+            return Ok(());
+        };
+        if !install::is_installed() {
+            return self.open_tab(update::PAGE);
+        }
+        let question = tr!(
+            "Telepíted a Moray {version} változatát?\n\n\
+             Letöltés után a Moray újraindul, és a lapjaid visszajönnek. Amit egy oldalon beírtál, \
+             de még nem küldtél el, elveszhet.",
+            "Install Moray {version}?\n\n\
+             After the download Moray restarts, and your tabs come back. What you have typed on a page \
+             and not sent yet may be lost."
+        );
+        if message(Some(self.hwnd()), &question, MB_YESNO | MB_ICONQUESTION) == IDYES {
+            self.common.updating = true;
+            let (proxy, dir) = (self.proxy.clone(), data_dir()?.join("update"));
+            std::thread::spawn(move || {
+                let setup = update::fetch(&version, &dir).inspect_err(|error| eprintln!("update: {error}"));
+                post(&proxy, UserEvent::Updated(setup.ok()));
+            });
+        }
+        Ok(())
+    }
+
     fn confirm(&self, text: &str) -> bool {
         message(Some(self.hwnd()), text, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES
     }
@@ -3560,6 +3607,7 @@ impl Browser {
                 picking: self.picking.is_some(),
             }),
             update: self.common.update.as_deref(),
+            updating: self.common.updating,
             blocking: self.common.blocker.is_on(&url),
             private: self.common.private,
             app: self.common.app,
@@ -4631,7 +4679,7 @@ fn data_in(base: &Path) -> Result<PathBuf> {
 }
 
 /// Installs or removes the program, after asking.
-fn set_up(remove: bool) -> Result<()> {
+fn set_up(remove: bool, update: bool) -> Result<()> {
     let question = if remove {
         tr!(
             "Eltávolítod a Moray böngészőt?\n\nA könyvjelzőid, a jelszavaid és a többi adatod a gépeden marad.",
@@ -4646,10 +4694,14 @@ fn set_up(remove: bool) -> Result<()> {
             env!("CARGO_PKG_VERSION")
         )
     };
-    if message(None, &question, MB_YESNO | MB_ICONQUESTION) != IDYES {
+    if !update && message(None, &question, MB_YESNO | MB_ICONQUESTION) != IDYES {
         return Ok(());
     }
     let data = data_dir()?;
+    let closed_by = Instant::now() + Duration::from_secs(20);
+    while update && install::is_running(&data) && Instant::now() < closed_by {
+        std::thread::sleep(Duration::from_millis(100));
+    }
     while install::is_running(&data) {
         let text = tr!(
             "A Moray most fut. Zárd be az ablakait, aztán kattints az Ismét gombra.",
@@ -4669,7 +4721,7 @@ fn set_up(remove: bool) -> Result<()> {
         );
         message(None, &text, MB_ICONINFORMATION);
     } else {
-        std::process::Command::new(install::install()?).spawn()?;
+        std::process::Command::new(install::install(update)?).spawn()?;
     }
     Ok(())
 }
@@ -4685,7 +4737,7 @@ fn run() -> Result<()> {
     }
     let remove = has(UNINSTALL);
     if remove || install::is_setup(&std::env::current_exe()?) {
-        return set_up(remove);
+        return set_up(remove, has(UPDATE));
     }
     language::set(Settings::load(&data_dir()?.join("settings.json")).language);
     keys::load(&data_dir()?.join("keys.json"));

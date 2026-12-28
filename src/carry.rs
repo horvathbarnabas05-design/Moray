@@ -1,6 +1,8 @@
 //! The windows of the program, and what goes on between them: a tab that is dragged out of its strip
 //! gets a window of its own, and joins another one when it is dropped on that strip.
 
+use std::{path::Path, process::Command};
+
 use tao::{
     dpi::PhysicalPosition, event::WindowEvent, event_loop::EventLoopWindowTarget,
     platform::windows::WindowExtWindows, window::WindowId,
@@ -11,8 +13,8 @@ use windows::Win32::{
 };
 
 use crate::{
-    ANY_WINDOW, Browser, Posted, Result, TabAction, UiCommand, UserEvent, language::tr, settings::Settings,
-    sites::same_zoom, store::Place, tabs::TabId,
+    ANY_WINDOW, Browser, Posted, Result, TabAction, UPDATE, UiCommand, UserEvent, language::tr,
+    settings::Settings, sites::same_zoom, store::Place, tabs::TabId,
 };
 
 /// Where the mouse holds a window that is carried by its only tab, from the left.
@@ -87,6 +89,7 @@ impl Windows {
             &UserEvent::Ui(UiCommand::CarryTab { id, x, y }) => return self.carry(target, at, id, (x, y)),
             UserEvent::Ui(UiCommand::PutTabDown) => return self.put_down(),
             UserEvent::Ui(UiCommand::Quit) => return self.quit(at),
+            UserEvent::Updated(Some(setup)) => return self.update(at, setup),
             &UserEvent::Ui(UiCommand::TabMenu { id }) => {
                 return self.list[at].tab_menu(id, self.list.len() > 1);
             }
@@ -184,9 +187,20 @@ impl Windows {
 
     /// Unlike closing them one by one, this keeps all windows for the next start.
     fn quit(&mut self, at: usize) -> Result<()> {
+        if self.may_quit(at) { self.leave(at) } else { Ok(()) }
+    }
+
+    /// The installer waits until this program has ended, and then starts the new one.
+    fn update(&mut self, at: usize, setup: &Path) -> Result<()> {
+        self.list[at].common.updating = false;
         if !self.may_quit(at) {
-            return Ok(());
+            return self.list[at].sync();
         }
+        Command::new(setup).arg(UPDATE).spawn()?;
+        self.leave(at)
+    }
+
+    fn leave(&mut self, at: usize) -> Result<()> {
         let saved = self.list.iter().try_for_each(Browser::save_session);
         self.list[at].save_report();
         self.list.clear();

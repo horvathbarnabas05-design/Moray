@@ -464,7 +464,7 @@
   </div>
   <button type="button" id="group" hidden></button>
   <div id="tabs"></div>
-  <button type="button" id="update" title="Megnyitja a letöltés oldalát" hidden></button>
+  <button type="button" id="update" title="Letölti és telepíti" hidden></button>
   <span id="private" title="Az előzmények, a sütik és a belépések a privát ablakok bezárásakor elvesznek" hidden>Privát</span>
   <div id="window">
     <button id="minimise" title="Kis méret" aria-label="Kis méret"><svg aria-hidden="true"><use href="#i-minimise"/></svg></button>
@@ -1094,7 +1094,7 @@
     }
 
     $('update').hidden = !state.update
-    $('update').textContent = t`Új változat: ` + state.update
+    $('update').textContent = state.updating ? t`Letöltés…` : t`Új változat: ` + state.update
     $('hiding').hidden = !state.hiding
     if (state.hiding) {
       const { count, picking } = state.hiding
