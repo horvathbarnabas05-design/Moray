@@ -54,6 +54,8 @@ pub struct Tab {
     pub lean: bool,
     /// Holds typed text that a reload would lose.
     pub typed: bool,
+    /// How far down the page was when it fell asleep; a released tab returns there.
+    pub scroll: f64,
     /// Where to go when a released tab is shown again.
     pub url: String,
     /// The site's icon as a `data:` address.
@@ -97,6 +99,7 @@ impl Tab {
             hidden_since: None,
             lean: false,
             typed: false,
+            scroll: 0.0,
             url: String::new(),
             icon: None,
             icon_unsure: false,

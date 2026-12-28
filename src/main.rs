@@ -8,6 +8,7 @@
 
 mod address;
 mod apps;
+mod backup;
 mod block;
 mod carry;
 mod chrome;
@@ -191,8 +192,8 @@ const UNINSTALL: &str = "--uninstall";
 /// For the installer that the browser itself has fetched: asks nothing, and waits for it to close.
 const UPDATE: &str = "--update";
 const BLANK: &str = "about:blank";
-/// What `typed.js` says while a video of the page plays in its small window.
-const WATCHING: &str = "\"watching\"";
+/// Asks a page about to sleep what `typed.js` knows, and how far down it is.
+const BEFORE_REST: &str = "[window.__morayTyped?.(), scrollY]";
 /// The engine draws pictures up to this many pixels; below that it would repeat the page.
 const MAX_PICTURE: &str = "16384";
 
@@ -257,8 +258,8 @@ enum UserEvent {
     LoginRead(String, String),
     /// Fresh filter lists.
     Filters(Engine),
-    /// Whether a page about to sleep holds typed text: "true" or "false".
-    Typed(TabId, String),
+    /// A page may sleep: whether it holds typed text, and how far down it is.
+    Rest(TabId, bool, f64),
     Asleep(TabId, bool),
     /// The icon of this page as a `data:` address.
     Icon(TabId, String, Option<String>),
@@ -277,8 +278,8 @@ enum UserEvent {
     /// A picture of the page the user just left, as a `data:` address.
     Shot(TabId, Option<String>),
     Memory(Vec<memory::Process>),
-    /// The user wants the memory of a tab back; and whether it holds typed text.
-    Free(TabId, bool),
+    /// The user wants the memory of a tab back; and the same two about it.
+    Free(TabId, bool, f64),
     NoArticle,
     NoVideo,
     /// What the page with this address and icon says about itself as an app.
@@ -466,6 +467,13 @@ enum UiCommand {
     ToggleLight,
     ImportBookmarks,
     DefaultBrowser,
+    /// Writes what the user would miss into one locked file.
+    SaveBackup {
+        password: Secret,
+    },
+    RestoreBackup {
+        password: Secret,
+    },
     ToggleSettings,
     ToggleMemory,
     /// The memory list is open and wants fresh numbers.
@@ -640,6 +648,16 @@ enum PasswordCommand {
     },
     Export,
     Import,
+}
+
+/// Never shows up in a message or a log.
+#[derive(Deserialize)]
+struct Secret(String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("Secret")
+    }
 }
 
 /// A part of our view.
@@ -1401,6 +1419,12 @@ impl Browser {
                         self.picking = None; // `picker.js` went with the old page
                     }
                     self.hide_ads(id)?;
+                    let scroll = self.tabs.get_mut(id).map(|tab| std::mem::take(&mut tab.scroll));
+                    if let (Some(scroll), Some(view)) =
+                        (scroll.filter(|scroll| *scroll > 0.0), self.views.get(&id))
+                    {
+                        view.evaluate_script(&format!("({})({scroll})", include_str!("../ui/scroll.js")))?;
+                    }
                 } else {
                     self.draw_marks(id, false)?;
                 }
@@ -1422,8 +1446,7 @@ impl Browser {
                     .unwrap_or_else(|error| tr!("Hiba: {error}", "Error: {error}"));
             }
             UserEvent::Filters(engine) => self.common.blocker.set_engine(engine),
-            UserEvent::Typed(_, typed) if typed == WATCHING => {}
-            UserEvent::Typed(id, typed) => self.suspend(id, typed != "false")?,
+            UserEvent::Rest(id, typed, scroll) => self.suspend(id, typed, scroll)?,
             UserEvent::Asleep(id, asleep) => {
                 if let Some(tab) = self.tabs.get_mut(id)
                     && tab.hidden_since.is_some()
@@ -1433,13 +1456,16 @@ impl Browser {
                 }
             }
             UserEvent::Memory(processes) => self.show_memory(&processes)?,
-            UserEvent::Free(id, typed) => {
+            UserEvent::Free(id, typed, scroll) => {
                 if self.tabs.get(id).is_some_and(|tab| tab.hidden_since.is_none()) {
                     return Ok(true); // shown again in the meantime
                 }
                 if typed {
-                    self.suspend(id, true)?
+                    self.suspend(id, true, scroll)?
                 } else {
+                    if let Some(tab) = self.tabs.get_mut(id) {
+                        tab.scroll = scroll;
+                    }
                     self.release(id)
                 }
                 self.measure_memory()?;
@@ -2035,6 +2061,24 @@ impl Browser {
                 }
                 self.send_background()?;
             }
+            UserEvent::Ui(UiCommand::SaveBackup { password }) => {
+                let name = tr!("moray-mentés.moray", "moray-backup.moray");
+                if let Some(file) = self.pick_file(Some(&name), BACKUP) {
+                    let common = &self.common;
+                    let saved =
+                        backup::save(self.data(), &common.password_file, &common.store, &password.0, &file);
+                    self.inform(&match saved {
+                        Ok(()) => tr!(
+                            "A mentés elkészült. Tedd biztonságos helyre, például egy pendrive-ra.\n\nA jelszava nélkül senki nem tudja megnyitni, te sem.",
+                            "The backup is ready. Keep it in a safe place, such as a USB stick.\n\nWithout its password nobody can open it, not even you."
+                        ),
+                        Err(error) => {
+                            tr!("Nem sikerült menteni.\n\n{error}", "The backup could not be saved.\n\n{error}")
+                        }
+                    });
+                }
+            }
+            UserEvent::Ui(UiCommand::RestoreBackup { password }) => self.restore_backup(&password.0)?,
             UserEvent::Ui(UiCommand::ClearHistory) => {
                 let question = tr!(
                     "Törlöd az összes előzményt?\n\nA könyvjelzők, az olvasólista, a kiemelések, a jegyzetek és a bejelentkezéseid megmaradnak.",
@@ -2748,12 +2792,12 @@ impl Browser {
         let proxy = self.proxy.clone();
         if tab.rest == Rest::Asleep {
             // A sleeping page cannot answer, but it did before it fell asleep.
-            post(&proxy, UserEvent::Free(id, tab.typed));
+            post(&proxy, UserEvent::Free(id, tab.typed, tab.scroll));
             return Ok(());
         }
-        Ok(view.evaluate_script_with_callback("window.__morayTyped?.()", move |typed| {
-            if typed != WATCHING {
-                post(&proxy, UserEvent::Free(id, typed != "false"));
+        Ok(view.evaluate_script_with_callback(BEFORE_REST, move |said| {
+            if let Some((typed, scroll)) = before_rest(&said) {
+                post(&proxy, UserEvent::Free(id, typed, scroll));
             }
         })?)
     }
@@ -2856,6 +2900,44 @@ impl Browser {
     }
 
     /// Returns what to tell the user, or `None` if they changed their mind.
+    fn restore_backup(&mut self, password: &str) -> Result<()> {
+        let Some(file) = self.pick_file(None, BACKUP) else { return Ok(()) };
+        let question = tr!(
+            "Visszatöltöd a mentést?\n\nA beállítások, a gyorsbillentyűk és a webhelyekhez tartozó választásaid a mentésben lévőkre cserélődnek. A könyvjelzők, az olvasólista, a kiemelések és a jelszavak a mostaniak mellé kerülnek, semmi nem törlődik közülük.",
+            "Restore the backup?\n\nYour settings, shortcuts and choices for single sites are replaced by those in the backup. Bookmarks, the reading list, highlights and passwords are added to those you have; none of them is deleted."
+        );
+        if !self.confirm(&question) {
+            return Ok(());
+        }
+        let data = self.data().to_owned();
+        let common = &self.common;
+        if let Err(error) = backup::restore(&data, &common.password_file, &common.store, password, &file) {
+            self.inform(&tr!(
+                "Nem sikerült visszatölteni.\n\n{error}",
+                "It could not be restored.\n\n{error}"
+            ));
+            return Ok(());
+        }
+        *common.sites.borrow_mut() = Sites::load(&data.join("sites.json"), true);
+        *common.hidden.borrow_mut() = Hidden::load(&data.join("hidden.json"), true);
+        common.blocker.reload();
+        keys::load(&data.join("keys.json"));
+        self.change_settings(Settings::load(&common.settings_file))?;
+        self.show_restored()?;
+        self.inform(&tr!("A mentés visszatöltve.", "The backup is restored."));
+        Ok(())
+    }
+
+    /// For every window, after the files of the profile were replaced.
+    fn show_restored(&mut self) -> Result<()> {
+        self.send_background()?;
+        self.send_keys("")?;
+        self.apply_zooms(None)?;
+        self.set_youtube_scripts()?;
+        self.darken_all()?;
+        self.sync()
+    }
+
     fn import_bookmarks(&mut self) -> Result<Option<String>> {
         let base = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?;
         let pages = chrome::bookmarks(&PathBuf::from(base).join("Google/Chrome/User Data"))?;
@@ -3435,8 +3517,10 @@ impl Browser {
             if step == Step::Sleep {
                 // A sleeping page cannot answer, so ask first; `suspend` follows.
                 let proxy = self.proxy.clone();
-                view.evaluate_script_with_callback("window.__morayTyped?.()", move |typed| {
-                    post(&proxy, UserEvent::Typed(id, typed));
+                view.evaluate_script_with_callback(BEFORE_REST, move |said| {
+                    if let Some((typed, scroll)) = before_rest(&said) {
+                        post(&proxy, UserEvent::Rest(id, typed, scroll));
+                    }
                 })?;
                 continue;
             }
@@ -3461,12 +3545,12 @@ impl Browser {
         Ok(playing.as_bool() || self.common.downloads.borrow().need(id))
     }
 
-    fn suspend(&mut self, id: TabId, typed: bool) -> Result<()> {
+    fn suspend(&mut self, id: TabId, typed: bool, scroll: f64) -> Result<()> {
         let (Some(view), Some(tab)) = (self.views.get(&id), self.tabs.get_mut(id)) else { return Ok(()) };
         if tab.hidden_since.is_none() {
             return Ok(()); // shown again in the meantime
         }
-        tab.typed = typed;
+        (tab.typed, tab.scroll) = (typed, scroll);
         view.set_visible(false)?; // a visible page cannot sleep; this one may still wait for its picture
         let proxy = self.proxy.clone();
         let done = TrySuspendCompletedHandler::create(Box::new(move |result, suspended| {
@@ -3516,6 +3600,7 @@ impl Browser {
                 let was_lean = std::mem::take(&mut tab.lean);
                 let url = tab.url.clone();
                 if let Some(view) = self.views.get(id) {
+                    tab.scroll = 0.0; // it is still there by itself
                     if was_lean {
                         set_lean(view, false)?;
                     }
@@ -3870,6 +3955,7 @@ fn is_colourful(colour: &[u8; 3]) -> bool {
 const CSV: (PCWSTR, PCWSTR) = (w!("CSV\0*.csv\0"), w!("csv"));
 const PACKAGE: (PCWSTR, PCWSTR) = (w!("*.zip;*.crx\0*.zip;*.crx\0"), PCWSTR::null());
 const ANY_FILE: (PCWSTR, PCWSTR) = (w!("*.*\0*.*\0"), PCWSTR::null());
+const BACKUP: (PCWSTR, PCWSTR) = (w!("Moray\0*.moray\0"), w!("moray"));
 const PNG: (PCWSTR, PCWSTR) = (w!("PNG\0*.png\0"), w!("png"));
 
 /// Turns a page's title into something Windows takes as the name of a file.
@@ -3966,6 +4052,13 @@ fn forget_site(ui: &ICoreWebView2, page: &str, proxy: Sender) -> Result<()> {
         }
     };
     Ok(devtools(ui, w!("Storage.getCookies"), &serde_json::json!({}), go_on)?)
+}
+
+/// The answer to `BEFORE_REST`; `None` while a video of the page plays in its small window.
+/// A page that says nothing sensible is kept, as if it held typed text.
+fn before_rest(said: &str) -> Option<(bool, f64)> {
+    let [typed, scroll]: [serde_json::Value; 2] = serde_json::from_str(said).unwrap_or_default();
+    (typed != "watching").then(|| (typed != false, scroll.as_f64().unwrap_or_default()))
 }
 
 /// Runs a script with the rights of a click, and waits for its promise.

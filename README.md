@@ -17,8 +17,8 @@ The interface speaks English and Hungarian. It follows the language of Windows, 
 
 **Tabs and windows**
 
-- **Sleeping tabs:** after a minute or two in the background a tab hands most of its memory back to Windows while it goes on running. It falls asleep after 5 minutes (adjustable). After 30 minutes it gives its memory back, and reloads when you click it. Tabs that play sound, run a download or hold typed text are left alone. Minimise the window and the visible tab sleeps too. On battery, or when the computer runs short of memory, tabs fall asleep sooner; a switch in the settings turns that off.
-- **Memory saver:** one switch in the … menu. Background tabs give their memory back after 3 minutes instead of 30, and reload when you click them. A reloaded tab loses its scroll position and the way back. Tabs that play sound, run a download or hold typed text are left alone.
+- **Sleeping tabs:** after a minute or two in the background a tab hands most of its memory back to Windows while it goes on running. It falls asleep after 5 minutes (adjustable). After 30 minutes it gives its memory back, and reloads when you click it, at the place where you left it. Tabs that play sound, run a download or hold typed text are left alone. Minimise the window and the visible tab sleeps too. On battery, or when the computer runs short of memory, tabs fall asleep sooner; a switch in the settings turns that off.
+- **Memory saver:** one switch in the … menu. Background tabs give their memory back after 3 minutes instead of 30, and reload when you click them. A reloaded tab returns to where you were on the page, but loses the way back. Tabs that play sound, run a download or hold typed text are left alone.
 - **Two layouts:** *Separate* keeps the tabs in a row of their own under the address. *Compact* puts everything in one row, where the active tab is the address bar.
 - **Several windows:** drag a tab out of the strip to give it its own window, or onto the strip of another window to move it there. The page does not reload.
 - **Windows come back:** after a restart each window has its tabs, place and size again. To close them all at once, choose Exit in the … menu; if you close them one by one, only the last one returns.
@@ -48,6 +48,7 @@ The interface speaks English and Hungarian. It follows the language of Windows, 
 **Everyday use**
 
 - **Passwords:** offers to save a login, and offers it again on the site's login page, also when the form is in an embedded frame; the bar then names the site that gets it. It fills in only when you click. All logins can be viewed, searched and deleted in the settings. Imports and exports the CSV format of Chrome, Edge and Firefox.
+- **Backup:** bookmarks, reading list, highlights, passwords and settings in one file that is locked with a password (AES-256). Restoring adds to what you have; only the settings are replaced. History, open tabs and site logins are not in it.
 - **Downloads:** a button with the progress, and a list to pause, resume, stop, open or show a file. Downloads go on after their tab is closed.
 - **Bookmarks and history:** searched from the address bar, each with a page of its own. Bookmarks go into folders, in the order and with the names you like. Chrome's bookmarks can be brought over with one click. History is kept for 90 days.
 - **Highlights and notes:** select text on a page, right-click and choose Highlight. The colour is there again when you return, and a page of its own lists every passage with your notes. They are stored on your computer only.
@@ -147,6 +148,7 @@ Passwords are encrypted by Windows for your user account (DPAPI). Anyone who can
 ## Limits
 
 - There is no sync. Updates are never installed without asking: when a new version is out, a button in the tab strip downloads it, checks its signature, replaces the program and brings your tabs back. A copy that was not installed gets the download page instead.
+- A reloaded tab finds its place again only if the page itself scrolls. A site that scrolls a box of its own, as many mail and chat pages do, starts at the top of it.
 - Reader view finds the article by its paragraphs, so it may miss parts of an unusual page.
 - The media list shows the tabs of its own window. Previous and next work where the site supports them.
 - A highlight is found by its words, so it goes missing if the site rewrites that passage. Text inside embedded frames cannot be highlighted.

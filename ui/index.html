@@ -264,7 +264,7 @@
   #extensions .shut svg { width: 11px; height: 11px }
   #extensions + .row { border-top: 1px solid color-mix(in srgb, var(--text) 10%, transparent) }
   #extension-note { color: var(--dim); font-size: 14px }
-  #outcome, #key-note { color: var(--dim) }
+  #outcome, #key-note, #backup-note { color: var(--dim) }
   #key-note { min-height: 1.4em; font-size: 14px }
   #key-rows .row { min-height: 52px; padding: 8px 0; gap: 8px }
   #key-rows .key { min-width: 150px; font-variant-numeric: tabular-nums }
@@ -576,7 +576,7 @@
       </section>
       <section id="topic-speed" hidden>
         <h2>Teljesítmény</h2>
-        <label class="row"><span>Takarékos mód<small>A háttérlapok 3 perc után elengedik a memóriát, és kattintásra újratöltenek; a görgetés helye és a „vissza” ilyenkor elvész. Ahol szól valami, letöltés fut, vagy elkezdtél írni, az a lap marad. Amíg be van kapcsolva, az alábbi két beállítás nem számít.</small></span><input type="checkbox" id="saver"></label>
+        <label class="row"><span>Takarékos mód<small>A háttérlapok 3 perc után elengedik a memóriát, és kattintásra újratöltenek; a „vissza” ilyenkor elvész. Ahol szól valami, letöltés fut, vagy elkezdtél írni, az a lap marad. Amíg be van kapcsolva, az alábbi két beállítás nem számít.</small></span><input type="checkbox" id="saver"></label>
         <label class="row"><span>Háttérlapok altatása<small>Az alvó lap nem terheli a gépet, és hatszor ennyi idő után a memóriát is elengedi. Kattintásra folytatódik.</small></span><select id="sleep">
           <option value="2">2 perc után</option>
           <option value="5">5 perc után</option>
@@ -607,6 +607,16 @@
         <div class="row" id="saved"><span>Mentett jelszavak<small id="saved-count"></small></span><input type="search" id="find-login" placeholder="Keresés" aria-label="Keresés a mentett jelszavak között"></div>
         <div id="saved-logins"></div>
         <p id="outcome" role="status"></p>
+      </section>
+      <section id="topic-backup" hidden>
+        <h2>Biztonsági mentés</h2>
+        <p>Könyvjelzők, olvasólista, kiemelések, jelszavak és beállítások egyetlen, jelszóval védett fájlban. Az előzmények, a nyitott lapok és a bejelentkezések nincsenek benne.</p>
+        <label class="row"><span>A mentés jelszava<small>Legalább 8 karakter. Jegyezd meg: nélküle a fájl nem nyitható meg.</small></span><input type="password" id="backup-word" autocomplete="off"></label>
+        <label class="row"><span>A jelszó még egyszer</span><input type="password" id="backup-again" autocomplete="off"></label>
+        <div class="row"><span>Mentés készítése</span><button id="save-backup">Mentés fájlba…</button></div>
+        <label class="row"><span>Egy korábbi mentés jelszava</span><input type="password" id="restore-word" autocomplete="off"></label>
+        <div class="row"><span>Visszatöltés<small>A beállításokat lecseréli, minden mást a mostaniak mellé tesz.</small></span><button id="restore-backup">Mentés kiválasztása…</button></div>
+        <p id="backup-note" role="status"></p>
       </section>
       <section id="topic-about" hidden>
         <h2>Névjegy</h2>
@@ -1043,7 +1053,7 @@
       const { start, ...rest } = state.settings, { version, engine, folder, notice } = state.about
       for (const [id, value] of Object.entries(rest)) if (isSettled(id, value)) setChoice(id, value)
       for (const box of $('parts').querySelectorAll('input')) if (isSettled(box.name, start[box.name])) box.checked = start[box.name]
-      for (const topic of ['topic-start', 'topic-extensions']) $('topics').querySelector(`[data-topic=${topic}]`).hidden = state.private
+      for (const topic of ['topic-start', 'topic-extensions', 'topic-backup']) $('topics').querySelector(`[data-topic=${topic}]`).hidden = state.private
       $('version').textContent = version
       $('engine').textContent = engine
       $('folder-path').textContent = folder
@@ -1525,6 +1535,8 @@
   // The saved logins. A password comes only when asked for, and goes when the list is left.
   const loginRows = new Map
   const askLogins = () => {
+    for (const id of ['backup-word', 'backup-again', 'restore-word']) $(id).value = ''
+    $('backup-note').textContent = ''
     if ($('settings').hidden || $('topic-passwords').hidden) { window.showLogins([]); $('find-login').value = '' }
     else passwords('list')
   }
@@ -1657,12 +1669,23 @@
   $('show-memory').onclick = () => send('toggle_memory')
   $('import-passwords').onclick = () => passwords('import')
   $('export-passwords').onclick = () => passwords('export')
+  $('save-backup').onclick = () => {
+    const password = $('backup-word').value
+    const wrong = password.length < 8 ? t`A jelszó legyen legalább 8 karakter.` : password !== $('backup-again').value ? t`A két jelszó nem egyezik.` : ''
+    $('backup-note').textContent = wrong
+    if (!wrong) send('save_backup', { password })
+  }
+  $('restore-backup').onclick = () => {
+    const password = $('restore-word').value
+    $('backup-note').textContent = password ? '' : t`Előbb írd be a mentés jelszavát.`
+    if (password) send('restore_backup', { password })
+  }
   $('more').onclick = () => {
     const { right, bottom } = $('more').getBoundingClientRect()
     send('menu', { right, bottom })
   }
   $('settings').onchange = event => {
-    if (event.target.id === 'picture') return
+    if (event.target.id === 'picture' || event.target.type === 'password') return
     const names = ['language', 'search', 'theme', 'layout', 'block_cookies', 'hide_notices', 'dark_pages', 'tint', 'ask_where', 'smart_sleep', 'saver', 'double_ctrl']
     const chosen = { ...Object.fromEntries(names.map(name => [name, choice(name)])), sleep: Number(choice('sleep')) }
     const id = event.target.id || event.target.name // a radio button has only the name

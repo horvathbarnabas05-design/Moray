@@ -8,7 +8,8 @@ const { base, hits, close } = await serve((request, response) => {
     response.writeHead(200, { 'content-disposition': 'attachment', 'content-length': 1e9 })
     return response.write(Buffer.alloc(100000))
   }
-  response.end(`<title>${request.url.slice(1)}</title><textarea id=draft></textarea><input type=search id=search>`)
+  response.end(`<title>${request.url.slice(1)}</title><textarea id=draft></textarea><input type=search id=search>${
+    request.url === '/plain' ? '<script>setTimeout(() => document.body.insertAdjacentHTML("beforeend", "<p style=height:5000px>"), 600)</script>' : ''}`)
 })
 const browser = await launch(`${base}/plain`, { port: 9334, env: { MORAY_REST: '2,5' } })
 const { ui, targets, connect } = browser
@@ -32,7 +33,9 @@ try {
     await tab.call('Input.insertText', { text })
   }
 
-  await page('plain')
+  const plain = await page('plain')
+  await until('scrolled', () => plain.run(`scrollTo(0, 2345); scrollY === 2345`))
+  plain.close()
   await until('plain title', () => state('plain')) // a page in the background may report it only later
   const draft = await open('draft')
   await type(draft, 'draft', 'unsent')
@@ -74,6 +77,17 @@ try {
   await until('address', async () => (await ui.run('address.value')) === `${base}/plain`)
   assert.equal(await state('plain'), 'plain')
   step('a released tab loads again when shown')
+
+  const again = await page('plain')
+  await until('same place', () => again.run(`scrollY === 2345`))
+  await again.call('Input.dispatchMouseEvent', { type: 'mousePressed', x: 300, y: 300, button: 'left', clickCount: 1 })
+  await again.run(`scrollTo(0, 100); 1`)
+  await sleep(300)
+  assert.equal(await again.run('scrollY'), 100)
+  await again.run(`location.reload(); 1`)
+  await sleep(1500)
+  assert.notEqual(await again.run('scrollY'), 2345)
+  step('it returns to where the user was, once, even if the page grows late')
 } finally {
   await browser.stop()
   close()

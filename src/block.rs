@@ -37,9 +37,16 @@ pub struct Blocker {
 
 impl Blocker {
     pub fn new(allowed_file: PathBuf, remember: bool) -> Self {
-        let allowed = fs::read_to_string(&allowed_file).unwrap_or_default();
-        let allowed = RefCell::new(allowed.lines().map(str::to_owned).collect());
-        Self { engine: RefCell::new(None), allowed, allowed_file, remember }
+        let blocker =
+            Self { engine: RefCell::new(None), allowed: RefCell::default(), allowed_file, remember };
+        blocker.reload();
+        blocker
+    }
+
+    /// Reads the file again, after a backup replaced it.
+    pub fn reload(&self) {
+        let allowed = fs::read_to_string(&self.allowed_file).unwrap_or_default();
+        *self.allowed.borrow_mut() = allowed.lines().map(str::to_owned).collect();
     }
 
     pub fn set_engine(&self, engine: Engine) {

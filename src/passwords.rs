@@ -121,13 +121,17 @@ pub fn export(path: &Path, csv: &Path) -> Result<usize> {
     Ok(logins.len())
 }
 
-/// Returns (added, skipped). Logins already here win: the CSV may be older.
+/// Any broken row aborts before anything is stored. Returns the same as [`add`].
 pub fn import(path: &Path, csv: &Path) -> Result<(usize, usize)> {
+    let logins = csv::Reader::from_path(csv)?.deserialize().collect::<std::result::Result<_, _>>()?;
+    add(path, logins)
+}
+
+/// Returns (added, skipped). Logins already here win: the others may be older.
+pub fn add(path: &Path, others: Vec<Login>) -> Result<(usize, usize)> {
     let mut logins = load(path)?;
-    let (before, mut rows) = (logins.len(), 0);
-    for login in csv::Reader::from_path(csv)?.deserialize() {
-        let login: Login = login?; // any broken row aborts before anything is stored
-        rows += 1;
+    let (before, rows) = (logins.len(), others.len());
+    for login in others {
         let site = site(&login.url);
         if !login.password.is_empty() && !logins.iter().any(|old| old.is_for(&site, &login.username)) {
             logins.push(login);

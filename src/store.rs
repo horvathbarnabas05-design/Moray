@@ -126,11 +126,23 @@ pub struct Bookmark {
 }
 
 /// A bookmark of another browser, with the names of the folders around it, the outermost first.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Imported {
     pub url: String,
     pub title: String,
     pub folders: Vec<String>,
+}
+
+/// What a backup holds of all this.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub struct Kept {
+    bookmarks: Vec<Imported>,
+    /// Of the bookmarks: address and icon.
+    icons: Vec<(String, String)>,
+    /// The reading list: address, title and when it was put there.
+    later: Vec<(String, String, f64)>,
+    /// Highlights: address, title, quote, exact, before, after and note.
+    marks: Vec<[String; 7]>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -418,6 +430,68 @@ impl Store {
             self.0.execute("INSERT INTO folder (parent, name) VALUES (?1, ?2)", params![parent, name])?;
             Ok(self.0.last_insert_rowid())
         })
+    }
+
+    pub fn kept(&self) -> Result<Kept> {
+        let (folders, bookmarks) = self.bookmarks()?;
+        let around = |mut id: i64| {
+            let mut names = Vec::new();
+            while let Some(folder) = folders.iter().find(|folder| folder.id == id) {
+                names.insert(0, folder.name.clone());
+                id = folder.parent;
+            }
+            names
+        };
+        let icons =
+            bookmarks.iter().filter_map(|page| Some((page.url.clone(), page.icon.clone()?))).collect();
+        let bookmarks = bookmarks
+            .into_iter()
+            .map(|page| Imported { folders: around(page.folder), url: page.url, title: page.title })
+            .collect();
+        let mut later = self.0.prepare("SELECT url, title, later FROM page WHERE later IS NOT NULL")?;
+        let later = later.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        let mut marks =
+            self.0.prepare("SELECT url, title, quote, exact, before, after, note FROM mark ORDER BY id")?;
+        let marks = marks.query_map([], |row| {
+            let mut mark = <[String; 7]>::default();
+            for (at, text) in mark.iter_mut().enumerate() {
+                *text = row.get(at)?;
+            }
+            Ok(mark)
+        })?;
+        Ok(Kept {
+            bookmarks,
+            icons,
+            later: later.collect::<Result<_>>()?,
+            marks: marks.collect::<Result<_>>()?,
+        })
+    }
+
+    /// Adds what a backup holds; what is here already stays as it is.
+    pub fn take_back(&self, kept: &Kept) -> Result<()> {
+        self.add_bookmarks(&kept.bookmarks)?;
+        let change = self.0.unchecked_transaction()?;
+        for icon in &kept.icons {
+            change.execute(
+                "UPDATE page SET icon = ?2 WHERE url = ?1 AND bookmark AND icon IS NULL",
+                [&icon.0, &icon.1],
+            )?;
+        }
+        for (url, title, when) in &kept.later {
+            change.execute(
+                "INSERT INTO page (url, title, text, later) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (url) DO UPDATE SET later = coalesce(later, excluded.later)",
+                params![url, title, searchable(title, url), when],
+            )?;
+        }
+        for mark in &kept.marks {
+            change.execute(
+                "INSERT INTO mark (url, title, quote, exact, before, after, note) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
+                 WHERE NOT EXISTS (SELECT 1 FROM mark WHERE (url, exact, before, after) = (?1, ?4, ?5, ?6))",
+                params_from_iter(mark),
+            )?;
+        }
+        change.commit()
     }
 
     pub fn is_bookmarked(&self, url: &str) -> Result<bool> {
@@ -736,6 +810,44 @@ mod tests {
 
         store.toggle_bookmark("https://saved.hu/", "Saved").unwrap();
         assert_eq!(urls(&store, ""), [""; 0]);
+    }
+
+    #[test]
+    fn a_backup_brings_everything_to_another_computer_once() {
+        let store = Store::in_memory().unwrap();
+        let inside = |url: &str, folders: &[&str]| Imported {
+            url: url.into(),
+            title: format!("name of {url}"),
+            folders: folders.iter().map(|name| (*name).into()).collect(),
+        };
+        store
+            .add_bookmarks(&[inside("https://a.hu/", &["Work", "Deep"]), inside("https://b.hu/", &[])])
+            .unwrap();
+        store.set_icon("https://a.hu/", Some("data:x")).unwrap();
+        store.visit("https://seen.hu/").unwrap();
+        store.save_later("https://later.hu/", "Later").unwrap();
+        let passage = |exact: &str| Passage {
+            quote: "q".into(),
+            exact: exact.into(),
+            before: String::new(),
+            after: String::new(),
+        };
+        let id = store.mark("https://m.hu/", "M", &passage("one")).unwrap();
+        store.set_note(id, "note").unwrap();
+        let kept: Kept =
+            serde_json::from_str(&serde_json::to_string(&store.kept().unwrap()).unwrap()).unwrap();
+
+        let other = Store::in_memory().unwrap();
+        other.mark("https://m.hu/", "M", &passage("two")).unwrap();
+        for _ in 0..2 {
+            other.take_back(&kept).unwrap();
+            assert_eq!(other.marks().unwrap().len(), 2);
+        }
+        let now = other.kept().unwrap();
+        assert_eq!((now.bookmarks, now.icons, now.later), (kept.bookmarks, kept.icons, kept.later));
+        assert_eq!(now.marks[1], kept.marks[0]);
+        assert!(other.history("", 9).unwrap().is_empty(), "the history stays at home");
+        assert_eq!(urls(&other, "name of"), ["https://a.hu/", "https://b.hu/"]);
     }
 
     #[test]

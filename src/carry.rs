@@ -121,6 +121,7 @@ impl Windows {
                 other.return_to_site();
                 other.sync()
             })),
+            UserEvent::Ui(UiCommand::RestoreBackup { .. }) => Some(Box::new(Browser::show_restored)),
             UserEvent::Ui(UiCommand::ToggleBlocking) => Some(Box::new(|other| other.set_youtube_scripts())),
             UserEvent::Ui(UiCommand::ToggleLight) => Some(Box::new(|other| other.darken_all())),
             UserEvent::KeyCaught(_) | UserEvent::Ui(UiCommand::DropKey { .. } | UiCommand::ResetKeys) => {
