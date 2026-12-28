@@ -89,3 +89,4 @@ Nyitott: nincs digitális aláírás. Egy megnyitott helyi HTML-fájl képei és
 71. ~~Egykattintásos frissítés~~ ✔ (az „Új változat” gomb letölti, P-256 aláírással ellenőrzi, kicseréli a programot, és visszahozza a lapokat; az aláírás a verziószámra is szól. A 0.3.5-öt és a régebbieket még kézzel kell frissíteni)
 72. ~~A memóriáját elengedő lap újratöltéskor ott folytatódik, ahol abbahagytad~~ ✔ (csak ha maga az oldal görög; a program újraindítása után a lap tetejéről indul)
 73. ~~Biztonsági mentés egyetlen, jelszóval védett fájlba, és visszatöltés (Beállítások → Biztonsági mentés)~~ ✔ (AES-256-GCM, PBKDF2; az előzmények, a nyitott lapok és a sütik nincsenek benne; üres könyvjelzőmappa kimarad)
+74. ~~Hiba jelentése (Beállítások → Névjegy): kitölthető, kimásolható szöveg a verziókkal~~ ✔ (magától semmit nem küld; statisztika szándékosan nincs)

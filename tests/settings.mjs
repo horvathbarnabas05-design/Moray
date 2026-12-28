@@ -39,6 +39,21 @@ try {
   assert.equal(await ui.run(`$('version').textContent`), '0.3.7')
   step('every topic opens, and the page fills the window')
 
+  const report = () => ui.run(`$('report').value`)
+  assert.match(await report(), /^Mi történt\?[^]*\nMoray \d+\.\d+\.\d+, WebView2 \d+[\d.]+, Windows 1[01] \(\d{5}\)$/)
+  assert.doesNotMatch(await report(), /http|127\.0|\\|@/)
+  await ui.run(`$('report').value = 'Kifagyott. ' + $('report').value; $('report').dispatchEvent(new Event('change', { bubbles: true }))`)
+  await ui.run(`send('toggle_settings')`)
+  await until('closed', () => ui.run(`$('settings').hidden`))
+  await ui.run(`send('toggle_settings')`)
+  await until('opened', () => ui.run(`!$('settings').hidden`))
+  assert.match(await report(), /^Kifagyott\. Mi történt/)
+  // The clipboard is the user's own, so only see that the copy would work and what it would take.
+  assert.equal(await ui.run(`{ document.execCommand = what => { window.copied = document.queryCommandEnabled(what) && String(getSelection()); return true }
+    $('copy-report').click(); window.copied === $('report').value && $('report-note').textContent.startsWith('A vágólapra') }`), true)
+  await ui.run(`openTopic('topic-look')`)
+  step('a report names the versions and nothing else, and what was written stays')
+
   const open = () => ui.run(`!$('settings').hidden`)
   await ui.run(`document.querySelector('.tab.active').click()`)
   await until('the tab brings the page back', async () => !await open())

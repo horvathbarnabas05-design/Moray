@@ -695,6 +695,7 @@ static STARTED: OnceLock<Instant> = OnceLock::new();
 struct About<'a> {
     version: &'static str,
     engine: &'static str,
+    windows: String,
     /// Where downloads go.
     folder: String,
     /// The outcome of the last action with the passwords.
@@ -3680,6 +3681,7 @@ impl Browser {
             about: (self.extra_bar == Some(ExtraBar::Settings)).then(|| About {
                 version: env!("CARGO_PKG_VERSION"),
                 engine: ENGINE.get_or_init(|| wry::webview_version().unwrap_or_default()),
+                windows: install::windows_build(),
                 folder: downloads::folder(&self.ui).unwrap_or_default(),
                 notice: &self.notice,
             }),

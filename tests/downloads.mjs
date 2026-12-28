@@ -69,7 +69,7 @@ try {
   await newest('slow-one.bin', 'running')
   await press('Leállítás')
   assert.equal((await newest('slow-one.bin', 'failed')).reason, 'leállítva')
-  assert.ok(!existsSync(join(folder, 'slow-one.bin')))
+  await until('the rest of it is gone', () => !existsSync(join(folder, 'slow-one.bin'))) // the engine deletes it a moment later
   step('pause, go on, stop')
 
   await open('two')

@@ -49,6 +49,7 @@ The interface speaks English and Hungarian. It follows the language of Windows, 
 
 - **Passwords:** offers to save a login, and offers it again on the site's login page, also when the form is in an embedded frame; the bar then names the site that gets it. It fills in only when you click. All logins can be viewed, searched and deleted in the settings. Imports and exports the CSV format of Chrome, Edge and Firefox.
 - **Backup:** bookmarks, reading list, highlights, passwords and settings in one file that is locked with a password (AES-256). Restoring adds to what you have; only the settings are replaced. History, open tabs and site logins are not in it.
+- **Report a problem:** Settings → About puts the versions of Moray, the engine and Windows into a text that you can complete, copy and send to whoever you like. Moray itself sends nothing.
 - **Downloads:** a button with the progress, and a list to pause, resume, stop, open or show a file. Downloads go on after their tab is closed.
 - **Bookmarks and history:** searched from the address bar, each with a page of its own. Bookmarks go into folders, in the order and with the names you like. Chrome's bookmarks can be brought over with one click. History is kept for 90 days.
 - **Highlights and notes:** select text on a page, right-click and choose Highlight. The colour is there again when you return, and a page of its own lists every passage with your notes. They are stored on your computer only.

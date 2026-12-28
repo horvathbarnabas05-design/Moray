@@ -19,12 +19,14 @@ use windows::{
                 CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
                 IPersistFile, StructuredStorage::PROPVARIANT,
             },
-            Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegDeleteTreeW, RegGetValueW},
+            Registry::{
+                HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegDeleteTreeW, RegGetValueW,
+            },
             Threading::CREATE_NO_WINDOW,
         },
         UI::Shell::{IShellLinkW, PropertiesSystem::IPropertyStore, ShellLink},
     },
-    core::{HSTRING, Interface, w},
+    core::{HSTRING, Interface, PCWSTR, w},
 };
 
 use crate::{
@@ -58,13 +60,23 @@ pub fn is_installed() -> bool {
 
 /// Whether Windows lists the copy in this folder, and not another one.
 fn is_listed(dir: &Path) -> bool {
+    registry(HKEY_CURRENT_USER, LISTING, w!("InstallLocation")) == dir.display().to_string()
+}
+
+/// The build number tells the versions of Windows apart; 11 begins at 22000. Empty if it is unknown.
+pub fn windows_build() -> String {
+    registry(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", w!("CurrentBuildNumber"))
+}
+
+/// A text there, empty if there is none.
+fn registry(root: HKEY, key: &str, name: PCWSTR) -> String {
     let (mut buffer, mut size) = ([0u16; 1024], 2048);
     // SAFETY: `size` is the length of `buffer` in bytes, and both outlive the call.
     let result = unsafe {
         RegGetValueW(
-            HKEY_CURRENT_USER,
-            &HSTRING::from(LISTING),
-            w!("InstallLocation"),
+            root,
+            &HSTRING::from(key),
+            name,
             RRF_RT_REG_SZ,
             None,
             Some(buffer.as_mut_ptr().cast()),
@@ -72,7 +84,7 @@ fn is_listed(dir: &Path) -> bool {
         )
     };
     let text = buffer.split(|&unit| unit == 0).next().unwrap_or_default();
-    result.is_ok() && String::from_utf16_lossy(text) == dir.display().to_string()
+    if result.is_ok() { String::from_utf16_lossy(text) } else { String::new() }
 }
 
 fn shortcut() -> Result<PathBuf> {

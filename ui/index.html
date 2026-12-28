@@ -248,7 +248,7 @@
   #marks .passage > div { flex: 1; min-width: 0 }
   #marks .quote { display: block; width: 100%; padding: 2px 0 2px 12px; border: 0; border-left: 3px solid #ffd75e; background: none; color: inherit; font: inherit; font-size: 14px; line-height: 1.5; text-align: left; white-space: pre-line; overflow-wrap: anywhere }
   #marks .quote span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden }
-  #marks textarea { display: block; box-sizing: border-box; width: 100%; min-height: 38px; margin-top: 8px; padding: 8px 12px; field-sizing: content; resize: none; background: var(--field); border: 1px solid var(--edge); border-radius: 8px; color: inherit; font: inherit }
+  #marks textarea, #report { display: block; box-sizing: border-box; width: 100%; min-height: 38px; margin-top: 8px; padding: 8px 12px; field-sizing: content; resize: none; background: var(--field); border: 1px solid var(--edge); border-radius: 8px; color: inherit; font: inherit }
   #older { display: block; margin: 20px auto 0 }
   @media (max-width: 720px) {
     #library { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) }
@@ -264,7 +264,7 @@
   #extensions .shut svg { width: 11px; height: 11px }
   #extensions + .row { border-top: 1px solid color-mix(in srgb, var(--text) 10%, transparent) }
   #extension-note { color: var(--dim); font-size: 14px }
-  #outcome, #key-note, #backup-note { color: var(--dim) }
+  #outcome, #key-note, #backup-note, #report-note { color: var(--dim) }
   #key-note { min-height: 1.4em; font-size: 14px }
   #key-rows .row { min-height: 52px; padding: 8px 0; gap: 8px }
   #key-rows .key { min-width: 150px; font-variant-numeric: tabular-nums }
@@ -622,6 +622,9 @@
         <h2>Névjegy</h2>
         <div class="row"><span>Moray <span id="version"></span><small>Motor: Microsoft WebView2 <span id="engine"></span>. A Windows frissíti.</small></span></div>
         <div class="row"><span>Alapértelmezett böngésző<small>Felveszi a Morayt a Windows böngészőlistájára, ahol kiválaszthatod.</small></span><button id="make-default">Beállítás…</button></div>
+        <div class="row"><span>Hiba jelentése<small>Írd le, mi történt, másold ki, és küldd el annak, akitől a Morayt kaptad. Magától semmi nem megy el.</small></span><button id="copy-report">Másolás</button></div>
+        <textarea id="report" aria-label="Hiba jelentése"></textarea>
+        <p id="report-note" role="status"></p>
       </section>
     </div>
   </div>
@@ -1050,7 +1053,7 @@
     if (opened) $('topics').querySelector('[aria-current=true]').focus()
     if (state.settings) {
       $('forget-site').disabled = !/^https?:/.test(state.url)
-      const { start, ...rest } = state.settings, { version, engine, folder, notice } = state.about
+      const { start, ...rest } = state.settings, { version, engine, windows, folder, notice } = state.about
       for (const [id, value] of Object.entries(rest)) if (isSettled(id, value)) setChoice(id, value)
       for (const box of $('parts').querySelectorAll('input')) if (isSettled(box.name, start[box.name])) box.checked = start[box.name]
       for (const topic of ['topic-start', 'topic-extensions', 'topic-backup']) $('topics').querySelector(`[data-topic=${topic}]`).hidden = state.private
@@ -1058,6 +1061,12 @@
       $('engine').textContent = engine
       $('folder-path').textContent = folder
       $('outcome').textContent = notice
+      if (opened) {
+        $('report-note').textContent = ''
+        // What the user has begun to write stays.
+        if ($('report').value === blankReport) $('report').value = blankReport = [t`Mi történt?`, t`Mit csináltál előtte?`, t`Melyik webhelyen? (Csak ha szívesen megírod.)`,
+          `Moray ${version}, WebView2 ${engine}, Windows ${windows >= 22000 ? 11 : 10} (${windows})`].join('\n\n\n')
+      }
     }
 
     const floats = Boolean(state.quick), fresh = $('quick').hidden && floats
@@ -1669,6 +1678,11 @@
   $('show-memory').onclick = () => send('toggle_memory')
   $('import-passwords').onclick = () => passwords('import')
   $('export-passwords').onclick = () => passwords('export')
+  let blankReport = ''
+  $('copy-report').onclick = () => {
+    $('report').select()
+    $('report-note').textContent = document.execCommand('copy') ? t`A vágólapra került. Most már beillesztheted egy üzenetbe.` : t`Nem sikerült. Jelöld ki a szöveget, és nyomj Ctrl+C-t.`
+  }
   $('save-backup').onclick = () => {
     const password = $('backup-word').value
     const wrong = password.length < 8 ? t`A jelszó legyen legalább 8 karakter.` : password !== $('backup-again').value ? t`A két jelszó nem egyezik.` : ''
@@ -1685,10 +1699,10 @@
     send('menu', { right, bottom })
   }
   $('settings').onchange = event => {
-    if (event.target.id === 'picture' || event.target.type === 'password') return
     const names = ['language', 'search', 'theme', 'layout', 'block_cookies', 'hide_notices', 'dark_pages', 'tint', 'ask_where', 'smart_sleep', 'saver', 'double_ctrl']
     const chosen = { ...Object.fromEntries(names.map(name => [name, choice(name)])), sleep: Number(choice('sleep')) }
     const id = event.target.id || event.target.name // a radio button has only the name
+    if (!(id in chosen)) return
     wanted.set(id, chosen[id])
     send('settings', chosen)
   }
