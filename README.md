@@ -42,7 +42,7 @@ The interface speaks English and Hungarian. It follows the language of Windows, 
 - **Global Privacy Control:** tells every site not to sell or share your data. Not every site obeys.
 - **Private window:** keeps no history, and forgets cookies and logins when closed. Ad blocking works there too.
 - **Forget one site:** if a page stays empty or broken, delete what that site has stored. You stay logged in everywhere else.
-- **Element hiding:** click an annoying box and it stays away from that site. You can bring it back at any time.
+- **Element hiding:** click an annoying box and it stays away from that site. You can bring it back at any time. Hiding one of a site's windows leaves its other windows, such as the login, alone.
 - **Site permissions:** the settings list which sites may use the camera, the microphone, your location or notifications, and take it back with a click.
 - **No pop-ups:** a new window opens only after a click.
 

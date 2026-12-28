@@ -60,7 +60,7 @@ try {
   await ui.run(`send('toggle_settings')`)
   await ui.run(`send('open_tab', { url: '${base}/?off' })`)
   const off = await browser.connect(await until('new tab', async () => (await browser.targets()).find(t => t.url === `${base}/?off`)))
-  await until('loaded', () => off.run(`document.readyState === 'complete'`))
+  await until('loaded', () => off.run(`document.readyState === 'complete' && !!document.querySelector('textarea')`))
   await off.run('window.same = true')
   for (let i = 0; i < 50; i++) await off.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 600, y: 400, deltaX: 0, deltaY: -15 })
   await sleep(500)

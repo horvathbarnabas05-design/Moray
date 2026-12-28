@@ -34,6 +34,19 @@
     }
     return path.join(' > ')
   }
+  // Sites show all their windows in the same frame, so a rule for one would hide the login too.
+  // What the window holds tells it from the others.
+  // ponytail: a window without a single name inside is still hidden together with its likes.
+  const DIALOG = 'dialog, [role=dialog], [role=alertdialog], [aria-modal=true]'
+  const contents = element => {
+    if (!element.closest(DIALOG) && !element.querySelector(DIALOG)) return ''
+    const marks = new Set
+    for (const inside of element.querySelectorAll('*')) for (const name of ['aria-label', 'name', 'data-a-target', 'data-testid']) {
+      const value = inside.getAttribute(name)
+      if (value && value.length < 60 && !/[{}\d\n]/.test(value)) marks.add(`:has([${name}=${JSON.stringify(value)}])`)
+    }
+    return [...marks].slice(0, 8).join('')
+  }
   const stop = () => {
     cover.remove()
     removeEventListener('keydown', key, true)
@@ -52,7 +65,7 @@
   cover.onpointerup = event => {
     if (event.button !== 0) return
     aim(event)
-    if (target) setTimeout(finish, 0, selector(target))
+    if (target) setTimeout(finish, 0, selector(target) + contents(target))
   }
   addEventListener('keydown', key, true)
   Object.defineProperty(window, '__morayPick', { value: stop, configurable: true })

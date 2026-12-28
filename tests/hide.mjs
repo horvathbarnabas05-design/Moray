@@ -57,6 +57,22 @@ try {
   await until('visible again', () => shown(one, '.box'))
   step('it can be shown again without a reload')
 
+  // Sites put every window of theirs into the same frame, such as the login behind a button.
+  const open = body => one.run(`document.querySelector('.portal')?.remove(); document.body.insertAdjacentHTML('beforeend',
+    '<div class="portal"><div class="overlay" style="position:fixed;inset:0"><div role="dialog" aria-label="Modal" style="width:200px;height:200px">${body}<button aria-label="Close">x</button></div></div></div>'); 1`)
+  const advert = '<a href="#" aria-label="Subscribe now">Subscribe</a>', login = '<input name="user" aria-label="Your name">'
+  await open(advert)
+  await ui.run(`$('pick').click()`)
+  await until('picking a window', () => one.run(`!!window.__morayPick`))
+  await click(one, 500, 400)
+  await until('window hidden', async () => !(await shown(one, '.overlay')))
+  await open(login)
+  assert.ok(await shown(one, '.overlay'), 'another window in the same frame')
+  await open(advert)
+  assert.ok(!(await shown(one, '.overlay')), 'the same window again')
+  await ui.run(`$('all').click()`)
+  step('hiding one window of a site leaves its other windows alone')
+
   await until('notice', () => ui.run(`$('update').textContent === 'Új változat: 99.1.0' && !$('update').hidden`))
   step('a newer version is announced')
 } finally {
