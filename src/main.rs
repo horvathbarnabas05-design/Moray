@@ -192,6 +192,8 @@ const UNINSTALL: &str = "--uninstall";
 /// For the installer that the browser itself has fetched: asks nothing, and waits for it to close.
 const UPDATE: &str = "--update";
 const BLANK: &str = "about:blank";
+/// What a page can ask; its server reads the same in the header `Sec-GPC`.
+const NO_SALE: &str = "Object.defineProperty(Navigator.prototype, 'globalPrivacyControl', { get: () => true, configurable: true, enumerable: true })";
 /// Asks a page about to sleep what `typed.js` knows, and how far down it is.
 const BEFORE_REST: &str = "[window.__morayTyped?.(), scrollY]";
 /// The engine draws pictures up to this many pixels; below that it would repeat the page.
@@ -1307,6 +1309,7 @@ impl Browser {
         let (title, load) = (sender.clone(), sender.clone());
         let main_url = Rc::new(RefCell::new(String::new()));
         let navigating = main_url.clone();
+        let no_sale = self.common.settings.no_sale;
         // Nothing is offered in a private window.
         let offer_script = if self.common.private {
             String::new()
@@ -1329,6 +1332,7 @@ impl Browser {
             .with_initialization_script(include_str!("../ui/names.js"))
             .with_initialization_script(include_str!("../ui/media.js"))
             .with_initialization_script_for_main_only(offer_script, false)
+            .with_initialization_script(if no_sale { NO_SALE } else { "" })
             .with_visible(false)
             .with_focused(false)
             .with_hotkeys_zoom(true)
@@ -1355,7 +1359,14 @@ impl Browser {
         }
         let ask = self.common.ask_where.clone();
         downloads::attach(&view, id, self.common.downloads.clone(), sender.clone(), move || ask.get())?;
-        attach_blocker(&view, id, self.common.blocker.clone(), self.common.report.clone(), main_url)?;
+        attach_blocker(
+            &view,
+            id,
+            self.common.blocker.clone(),
+            self.common.report.clone(),
+            main_url,
+            no_sale,
+        )?;
         self.common.youtube_scripts.borrow_mut().remove(&id); // of an earlier view of this tab
         self.set_youtube_script(id, &view)?;
         self.apply_zoom(&view, url)?;
@@ -4676,6 +4687,7 @@ fn attach_blocker(
     blocker: Rc<Blocker>,
     report: Rc<RefCell<Report>>,
     main_url: Rc<RefCell<String>>,
+    no_sale: bool,
 ) -> Result<()> {
     let (webview, environment) = (view.webview(), view.environment());
     let handler = WebResourceRequestedEventHandler::create(Box::new(move |sender, args| {
@@ -4686,7 +4698,11 @@ fn attach_blocker(
         let (page, url) = unsafe {
             args.ResourceContext(&mut context)?;
             sender.Source(&mut page)?;
-            args.Request()?.Uri(&mut url)?;
+            let request = args.Request()?;
+            request.Uri(&mut url)?;
+            if no_sale {
+                request.Headers()?.SetHeader(w!("Sec-GPC"), w!("1"))?;
+            }
             (take_pwstr(page), take_pwstr(url))
         };
         let kind = match context {

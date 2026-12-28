@@ -563,6 +563,7 @@
         <h2>Adatvédelem</h2>
         <label class="row"><span>Más webhelyek sütijeinek tiltása<small>A következő indításkor lép életbe. Ha egy oldalon emiatt nem megy a belépés, ott elég a pajzsot kikapcsolni.</small></span><input type="checkbox" id="block_cookies"></label>
         <label class="row"><span>Sütiablakok elrejtése<small>Nem fogad el semmit, csak eltünteti a kérdést. Ha egy oldal emiatt nem működik, ott elég a pajzsot kikapcsolni.</small></span><input type="checkbox" id="hide_notices"></label>
+        <label class="row"><span>Ne adják el az adataimat<small>Minden webhelynek jelzi, hogy ne adja el és ne ossza meg az adataidat (Global Privacy Control). Nem mindegyik tartja be. Az ezután megnyitott lapokon érvényes.</small></span><input type="checkbox" id="no_sale"></label>
         <div class="row"><span>Előzmények<small>A könyvjelzők, az olvasólista és a bejelentkezéseid megmaradnak.</small></span><button id="clear-history">Összes törlése…</button></div>
         <div class="row"><span>A megnyitott webhely adatai<small>Ha egy oldal üres marad vagy hibás, ez segíthet. Csak erről a webhelyről jelentkeztet ki.</small></span><button id="forget-site">Törlés…</button></div>
         <h3>Webhelyek engedélyei</h3>
@@ -1699,7 +1700,7 @@
     send('menu', { right, bottom })
   }
   $('settings').onchange = event => {
-    const names = ['language', 'search', 'theme', 'layout', 'block_cookies', 'hide_notices', 'dark_pages', 'tint', 'ask_where', 'smart_sleep', 'saver', 'double_ctrl']
+    const names = ['language', 'search', 'theme', 'layout', 'block_cookies', 'hide_notices', 'no_sale', 'dark_pages', 'tint', 'ask_where', 'smart_sleep', 'saver', 'double_ctrl']
     const chosen = { ...Object.fromEntries(names.map(name => [name, choice(name)])), sleep: Number(choice('sleep')) }
     const id = event.target.id || event.target.name // a radio button has only the name
     if (!(id in chosen)) return

@@ -5,9 +5,10 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launch, serve, sleep, step, until } from './driver.mjs'
 
-const embedded = { cookies: {}, forms: [] } // what the server saw
+const embedded = { cookies: {}, forms: [], signals: {} } // what the server saw
 const { base, close } = await serve((request, response) => {
   const { url, headers, method } = request
+  embedded.signals[url] = headers['sec-gpc'] ?? ''
   const cookie = 'SameSite=None; Secure; Path=/'
   if (url === '/set') response.setHeader('set-cookie', `third=1; ${cookie}`)
   if (url.startsWith('/in-')) {
@@ -72,6 +73,22 @@ try {
   assert.deepEqual(await embed(), none)
   assert.equal(embedded.own, 'mine=1')
   step('a site gets its own cookies, those embedded in it get none')
+
+  const asks = async () => (await page('/embed')).run('String(navigator.globalPrivacyControl)')
+  const told = () => ['/embed', '/own', '/in-image', '/in-frame', '/in-fetch'].map(url => embedded.signals[url]).join()
+  assert.deepEqual([told(), await asks()], ['1,1,1,1,1', 'true'])
+  await browser.ui.run(`send('toggle_settings')`)
+  await until('settings', () => browser.ui.run(`!$('settings').hidden && $('no_sale').checked`))
+  await browser.ui.run(`$('no_sale').click()`)
+  await until('saved', () => JSON.parse(readFileSync(join(browser.profile, 'settings.json'))).no_sale === false)
+  await browser.ui.run(`send('new_tab')`)
+  await until('new tab', () => browser.ui.run(`document.querySelectorAll('.tab').length === 2 && !address.value`))
+  await go(`${first}/fresh`)
+  await browser.ui.run(`send('close', { id: Number(document.querySelector('.tab').dataset.id) })`)
+  await go(`${first}/embed`)
+  await until('all again', () => told() === ',,,,')
+  assert.equal(await asks(), 'undefined')
+  step('every site is told not to sell the data, until the user switches it off')
 
   await go(`${first}/other`)
   tab = await page('/other')

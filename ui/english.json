@@ -119,6 +119,8 @@
   "Motor: Microsoft WebView2": "Engine: Microsoft WebView2",
   ". A Windows frissíti.": ". Windows keeps it up to date.",
   "Alapértelmezett böngésző": "Default browser",
+  "Ne adják el az adataimat": "Do not sell my data",
+  "Minden webhelynek jelzi, hogy ne adja el és ne ossza meg az adataidat (Global Privacy Control). Nem mindegyik tartja be. Az ezután megnyitott lapokon érvényes.": "Tells every site not to sell or share your data (Global Privacy Control). Not every site complies. Applies to tabs opened from now on.",
   "Hiba jelentése": "Report a problem",
   "Írd le, mi történt, másold ki, és küldd el annak, akitől a Morayt kaptad. Magától semmi nem megy el.": "Describe what happened, copy it, and send it to the person who gave you Moray. Nothing is sent by itself.",
   "Másolás": "Copy",

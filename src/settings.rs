@@ -82,6 +82,8 @@ pub struct Settings {
     pub block_cookies: bool,
     /// The windows that ask about cookies stay out of sight.
     pub hide_notices: bool,
+    /// Every site is told not to sell or share what it learns: the Global Privacy Control.
+    pub no_sale: bool,
     /// Light pages are turned dark, except where the user does not want it; see `sites.rs`.
     pub dark_pages: bool,
     /// The bar takes the colour of the site.
@@ -105,6 +107,7 @@ impl Default for Settings {
             saver: false,
             block_cookies: true,
             hide_notices: true,
+            no_sale: true,
             dark_pages: false,
             tint: true,
             double_ctrl: true,
@@ -169,6 +172,7 @@ mod tests {
             saver: true,
             block_cookies: false,
             hide_notices: false,
+            no_sale: false,
             dark_pages: true,
             tint: false,
             double_ctrl: false,
