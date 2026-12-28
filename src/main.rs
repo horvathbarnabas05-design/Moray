@@ -85,7 +85,8 @@ use webview2_com::{
         COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, COREWEBVIEW2_KEY_EVENT_KIND,
         COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
-        COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+        COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER, COREWEBVIEW2_PROCESS_FAILED_KIND,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
         COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT,
@@ -94,8 +95,8 @@ use webview2_com::{
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
         COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, ICoreWebView2, ICoreWebView2_2, ICoreWebView2_3,
-        ICoreWebView2_4, ICoreWebView2_8, ICoreWebView2_11, ICoreWebView2_15, ICoreWebView2_19,
-        ICoreWebView2_20, ICoreWebView2_22, ICoreWebView2_28, ICoreWebView2Environment,
+        ICoreWebView2_4, ICoreWebView2_8, ICoreWebView2_11, ICoreWebView2_15, ICoreWebView2_16,
+        ICoreWebView2_19, ICoreWebView2_20, ICoreWebView2_22, ICoreWebView2_28, ICoreWebView2Environment,
         ICoreWebView2Environment9, ICoreWebView2Environment15, ICoreWebView2Frame2,
     },
     NewWindowRequestedEventHandler, ProcessFailedEventHandler, SourceChangedEventHandler,
@@ -531,6 +532,7 @@ enum UiCommand {
         icon: String,
     },
     SaveWholePage,
+    Print,
     ShowUpdate,
     Settings(Settings),
     /// The next key pressed goes to this action; without a name it goes on as usual.
@@ -1575,6 +1577,17 @@ impl Browser {
                 }
             }
             UserEvent::Ui(UiCommand::Menu { right, bottom }) => self.main_menu(right, bottom)?,
+            UserEvent::Ui(UiCommand::Print) | UserEvent::Shortcut(Shortcut::Print) => {
+                // Not a page that lies unseen below one of ours.
+                let hidden = self.start || self.overview || self.extra_bar.is_some_and(ExtraBar::is_page);
+                let quick = self.quick.as_ref().and_then(|tab| self.views.get(&tab.id));
+                if let Some(view) = quick.or(self.active_view()).filter(|_| !hidden) {
+                    view.focus()?;
+                    let webview = view.webview().cast::<ICoreWebView2_16>()?;
+                    // SAFETY: `view` is alive and we are on its thread.
+                    unsafe { webview.ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER)? };
+                }
+            }
             UserEvent::Ui(UiCommand::ToggleReader) | UserEvent::Shortcut(Shortcut::Reader) => {
                 if let Some(view) = self.active_view() {
                     let proxy = self.proxy.clone();
@@ -2551,6 +2564,7 @@ impl Browser {
                 if self.bare { MF_CHECKED } else { MF_STRING },
                 Some(UiCommand::ToggleBare),
             ),
+            row(&with_key(tr!("N&yomtatás…", "P&rint…"), Shortcut::Print), on_page, Some(UiCommand::Print)),
             line(),
             row(
                 &with_key(tr!("Előz&mények", "Hist&ory"), Shortcut::History),

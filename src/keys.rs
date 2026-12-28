@@ -24,6 +24,7 @@ pub enum Shortcut {
     Settings,
     Reader,
     Split,
+    Print,
     /// Only the page, without our bar.
     Bare,
     /// The quick search over the page.
@@ -38,7 +39,7 @@ pub enum Shortcut {
 }
 
 /// Those that can be changed: the name in the file and in `ui/index.html`, and our own choice.
-const ACTIONS: [(&str, Shortcut, &str); 15] = [
+const ACTIONS: [(&str, Shortcut, &str); 16] = [
     ("new_tab", Shortcut::NewTab, "Ctrl+T"),
     ("close_tab", Shortcut::CloseTab, "Ctrl+W"),
     ("reopen_tab", Shortcut::ReopenTab, "Ctrl+Shift+T"),
@@ -54,6 +55,7 @@ const ACTIONS: [(&str, Shortcut, &str); 15] = [
     ("bare", Shortcut::Bare, "F11"),
     ("palette", Shortcut::Palette, ""),
     ("settings", Shortcut::Settings, ""),
+    ("print", Shortcut::Print, "Ctrl+P"),
 ];
 
 type Table = [Option<Key>; ACTIONS.len()];
@@ -231,7 +233,7 @@ mod tests {
     #[test]
     fn keys_are_read_and_written_the_same() {
         assert!(ours().iter().flatten().all(|key| key.to_string().parse() == Ok(*key)));
-        assert_eq!(ours().iter().flatten().count(), 11);
+        assert_eq!(ours().iter().flatten().count(), 12);
         for key in ["F1", "Shift+F2", "Ctrl+Shift+F11", "Ctrl+Shift+C", "Ctrl+B"] {
             assert_eq!(key.parse::<Key>().map(|key| key.to_string()).as_deref(), Ok(key));
         }

@@ -73,6 +73,7 @@ The interface speaks English and Hungarian. It follows the language of Windows, 
 | Ctrl+D | bookmark |
 | Ctrl+H | history |
 | Ctrl+J | downloads |
+| Ctrl+P | print |
 | Ctrl+Shift+O | bookmarks |
 | Ctrl+F | find in page |
 | Ctrl twice | quick search |

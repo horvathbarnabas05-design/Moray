@@ -84,6 +84,16 @@ try {
   press(window, code('T'), CTRL)
   await until('Ctrl+T', async () => await tabs() === before + 1)
   step('the choice is remembered, and ours can be restored')
+
+  await browser.stop()
+  browser = await launch(`${base}/`, { port: 9489 })
+  await until('page', () => browser.ui.run(`document.querySelector('.tab .name')?.textContent === 'Page' && !!keys.print`))
+  window = windowOf(browser.pid)
+  press(window, code('L'), CTRL)
+  await until('Ctrl+L', () => browser.ui.run(`document.activeElement.id === 'address'`))
+  press(window, code('P'), CTRL)
+  await until('Ctrl+P', async () => (await browser.targets()).some(target => target.url.startsWith('edge://print')))
+  step('Ctrl+P prints the page from the address bar too')
 } finally {
   await browser.stop()
   close()

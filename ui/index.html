@@ -1575,7 +1575,7 @@
   const ACTIONS = {
     new_tab: t`Új lap`, close_tab: t`Lap bezárása`, reopen_tab: t`Bezárt lap visszahozása`, private_window: t`Privát ablak`,
     overview: t`Összes lap`, address: t`Ugrás a címsorba`, bookmark: t`Könyvjelző hozzáadása vagy törlése`, bookmarks: t`Könyvjelzők`,
-    history: t`Előzmények`, downloads: t`Letöltések`, reader: t`Olvasó nézet`, split: t`Osztott nézet`, bare: t`Zavartalan nézet`, palette: t`Gyorskeresés`, settings: t`Beállítások`,
+    history: t`Előzmények`, downloads: t`Letöltések`, reader: t`Olvasó nézet`, split: t`Osztott nézet`, bare: t`Zavartalan nézet`, palette: t`Gyorskeresés`, settings: t`Beállítások`, print: t`Nyomtatás`,
   }
   let catching = null
   window.showKeys = (list, action, outcome) => {
@@ -1916,6 +1916,7 @@
       [t`Összes lap`, 'toggle_overview', , 'overview'],
       [onPage && (wares.bookmarked ? t`Könyvjelző törlése` : t`Könyvjelző hozzáadása`), 'toggle_bookmark', , 'bookmark'],
       [onPage && t`Olvasó nézet`, 'toggle_reader', , 'reader'], [onPage && t`Osztott nézet`, 'toggle_split', , 'split'],
+      [onPage && t`Nyomtatás`, 'print', , 'print'],
       [onPage && t`Webhely adatainak törlése…`, 'forget_site'],
       [t`Zavartalan nézet`, 'toggle_bare', , 'bare'], [onPage && t`Kép a képben`, 'picture_in_picture'],
       [onPage && t`Képernyőkép az egész oldalról`, 'save_whole_page'], [onPage && t`Zavaró elem elrejtése`, 'toggle_hiding'],
