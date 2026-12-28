@@ -172,6 +172,7 @@ const SHIELD_ROWS: usize = 6;
 /// Bookmarks and recent pages on the start page.
 const START_FAVOURITES: usize = 12;
 const START_ROWS: usize = 8;
+const START_CLOSED: usize = 5;
 const START_REPORT_ROWS: usize = 5;
 /// Bytes of a site's icon, and of the picture of a page before the overview makes it small.
 const MAX_ICON: usize = 64 * 1024;
@@ -327,6 +328,7 @@ enum TabAction {
     /// Side by side with the active tab, or with the one before if it is that itself.
     Split,
     Unsplit,
+    Gather,
 }
 
 /// Two tabs side by side. They show while one of them is active.
@@ -351,6 +353,12 @@ enum UiCommand {
     Ready,
     NewTab,
     ReopenTab,
+    /// The start page opens this closed tab itself.
+    TakeClosed {
+        url: String,
+    },
+    /// Put the tabs of the same site next to each other.
+    Gather,
     PrivateWindow,
     Close {
         id: TabId,
@@ -766,6 +774,8 @@ struct StartPage {
     parts: StartParts,
     favourites: Vec<Favourite>,
     later: Vec<Page>,
+    /// Address and title, the latest first.
+    closed: Vec<(String, String)>,
     recent: Vec<Page>,
     report: Summary,
 }
@@ -854,8 +864,8 @@ struct Common {
     /// Held by the first process only: that one restores and saves the open tabs.
     session_lock: Rc<Option<File>>,
     session: Rc<RefCell<Session>>,
-    /// Addresses of closed tabs, the latest last. Forgotten on exit.
-    closed: Rc<RefCell<Vec<String>>>,
+    /// Address and title of closed tabs, the latest last. Forgotten on exit.
+    closed: Rc<RefCell<Vec<(String, String)>>>,
 }
 
 #[derive(Default)]
@@ -1247,7 +1257,8 @@ impl Browser {
 
     /// A window that is closed while others stay takes its tabs along, as if they were closed one by one.
     fn forget_session(&self) -> Result<()> {
-        let tabs = self.tabs.iter().filter(|tab| tab.url != BLANK).map(|tab| tab.url.clone());
+        let tabs =
+            self.tabs.iter().filter(|tab| tab.url != BLANK).map(|tab| (tab.url.clone(), tab.title.clone()));
         self.common.closed.borrow_mut().extend(tabs);
         self.common.session.borrow_mut().windows.remove(&self.number());
         self.write_session()
@@ -1907,7 +1918,7 @@ impl Browser {
             UserEvent::Ui(UiCommand::RemoveLater { url }) => self.common.store.remove_later(&url)?,
             UserEvent::Ui(UiCommand::Forget { url, text }) => {
                 self.common.store.forget(&url)?;
-                self.common.closed.borrow_mut().retain(|closed| *closed != url);
+                self.common.closed.borrow_mut().retain(|(closed, _)| *closed != url);
                 self.suggest(&text)?;
             }
             UserEvent::Ui(UiCommand::ImportBookmarks) => {
@@ -1985,7 +1996,7 @@ impl Browser {
             }
             UserEvent::Ui(UiCommand::ForgetVisit { url }) => {
                 self.common.store.forget_visit(&url)?;
-                self.common.closed.borrow_mut().retain(|closed| *closed != url);
+                self.common.closed.borrow_mut().retain(|(closed, _)| *closed != url);
             }
             UserEvent::Ui(UiCommand::OpenTab { url }) => {
                 if store::is_web(&url) {
@@ -2124,10 +2135,17 @@ impl Browser {
             }
             UserEvent::Ui(UiCommand::ReopenTab) | UserEvent::Shortcut(Shortcut::ReopenTab) => {
                 let last = self.common.closed.borrow_mut().pop();
-                if let Some(url) = last {
+                if let Some((url, _)) = last {
                     self.open_tab(&url)?;
                 }
             }
+            UserEvent::Ui(UiCommand::TakeClosed { url }) => {
+                let mut closed = self.common.closed.borrow_mut();
+                if let Some(at) = closed.iter().rposition(|(closed, _)| *closed == url) {
+                    closed.remove(at);
+                }
+            }
+            UserEvent::Ui(UiCommand::Gather) => self.gather(),
             UserEvent::Ui(UiCommand::PrivateWindow) | UserEvent::Shortcut(Shortcut::PrivateWindow) => {
                 std::process::Command::new(std::env::current_exe()?).arg(PRIVATE).spawn()?;
             }
@@ -2535,6 +2553,11 @@ impl Browser {
                 TabAction::Split,
             )
         });
+        rows.push(row(
+            &tr!("Lapok rendezése &webhely szerint", "&Arrange tabs by website"),
+            enabled(!self.tabs.others(id, false).is_empty()),
+            TabAction::Gather,
+        ));
         let mut at = POINT::default();
         // SAFETY: the pointers are valid locals and the window is ours. Windows keeps the place of
         // the mouse to itself on a desktop that is not in front; the corner of the window will do.
@@ -2545,6 +2568,10 @@ impl Browser {
         }
         self.choose(rows, at, TPM_LEFTALIGN);
         Ok(())
+    }
+
+    fn gather(&mut self) {
+        self.tabs.gather(|one, other| block::host(other).is_some_and(|host| block::same_site(one, &host)));
     }
 
     /// The tab may have gone or changed while its menu was open.
@@ -2574,6 +2601,7 @@ impl Browser {
                 self.show_active()?;
             }
             TabAction::Unsplit => self.split = None,
+            TabAction::Gather => self.gather(),
             TabAction::NewWindow | TabAction::OtherWindow => {} // in `carry.rs`
         }
         Ok(())
@@ -3115,7 +3143,7 @@ impl Browser {
             if let Some(tab) = self.tabs.get(id)
                 && tab.url != BLANK
             {
-                self.common.closed.borrow_mut().push(tab.url.clone());
+                self.common.closed.borrow_mut().push((tab.url.clone(), tab.title.clone()));
             }
             self.common.report.borrow_mut().new_page(id);
             self.tabs.close(id);
@@ -3756,6 +3784,12 @@ impl Browser {
         let mut recent = self.common.store.find("")?;
         recent.retain(|page| !page.bookmark);
         recent.truncate(START_ROWS);
+        let mut closed: Vec<(String, String)> = Vec::new();
+        for tab in self.common.closed.borrow().iter().rev() {
+            if closed.len() < START_CLOSED && !closed.iter().any(|(url, _)| *url == tab.0) {
+                closed.push(tab.clone());
+            }
+        }
         let favourites = self.common.store.favourites(START_FAVOURITES)?;
         self.save_report();
         let mut report = report::summary(&self.common.store.blocked()?);
@@ -3764,6 +3798,7 @@ impl Browser {
             parts: self.common.settings.start,
             favourites,
             later: self.common.store.later()?,
+            closed,
             recent,
             report,
         })

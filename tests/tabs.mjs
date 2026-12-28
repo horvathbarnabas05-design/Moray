@@ -98,6 +98,18 @@ try {
   await ui.run(`$('new').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); 1`)
   await until('one came back', async () => (await titles()) === 'b,c,d')
   step('duplicate, close the others, close those on the right')
+
+  // One site has two hosts, the other one lies between them.
+  const at = host => `http://${host}.localhost:${new URL(base).port}`
+  for (const [host, name] of [['one', 'e'], ['two', 'f'], ['m.one', 'g'], ['two', 'h']]) {
+    await ui.run(`send('open_tab', { url: '${at(host)}/${name}' })`)
+    await until(name, async () => (await active()) === name)
+  }
+  assert.equal(await titles(), 'b,c,d,e,f,g,h')
+  await menu('e', 11)
+  await until('side by side', async () => (await titles()) === 'b,c,d,e,g,f,h')
+  assert.equal(await active(), 'h')
+  step('tabs of the same site come together')
 } finally {
   await browser.stop()
   close()

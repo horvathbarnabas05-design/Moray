@@ -55,13 +55,14 @@ pub enum Layout {
 pub struct StartParts {
     pub favourites: bool,
     pub later: bool,
+    pub closed: bool,
     pub recent: bool,
     pub report: bool,
 }
 
 impl Default for StartParts {
     fn default() -> Self {
-        Self { favourites: true, later: true, recent: true, report: true }
+        Self { favourites: true, later: true, closed: true, recent: true, report: true }
     }
 }
 

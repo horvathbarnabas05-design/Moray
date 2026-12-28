@@ -285,6 +285,25 @@ impl Tabs {
         self.list.insert(at, tab);
     }
 
+    /// Puts the shown tabs whose addresses are of the `same` site next to each other, in the order in
+    /// which the sites come now. Pinned ones stay.
+    pub fn gather(&mut self, same: impl Fn(&str, &str) -> bool) {
+        let shown = |tab: &Tab| !tab.pinned && tab.group == self.group;
+        let places: Vec<_> = (0..self.list.len()).filter(|at| shown(&self.list[*at])).collect();
+        let mut left: Vec<TabId> = places.iter().map(|at| self.list[*at].id).collect();
+        for place in places {
+            // The next of the site before, else the first one left.
+            let before = place.checked_sub(1).map(|at| &self.list[at]).filter(|tab| shown(tab));
+            let next = before.and_then(|tab| {
+                left.iter().position(|id| self.get(*id).is_some_and(|other| same(&tab.url, &other.url)))
+            });
+            let id = left.remove(next.unwrap_or_default());
+            if let Some(from) = self.index(id) {
+                self.list.swap(place, from);
+            }
+        }
+    }
+
     pub fn toggle_pin(&mut self, id: TabId) {
         let group = self.group.clone();
         let Some(tab) = self.get_mut(id) else { return };
@@ -399,6 +418,26 @@ mod tests {
         assert_eq!(active(&tabs), Some(a));
         tabs.cycle(false);
         assert_eq!(active(&tabs), Some(c));
+    }
+
+    #[test]
+    fn tabs_of_a_site_come_together() {
+        let mut tabs = Tabs::default();
+        for url in ["b1", "a1", "b2", "x", "c1", "a2", "b3"] {
+            let id = tabs.open();
+            tabs.get_mut(id).unwrap().url = url.into();
+        }
+        let id_of = |tabs: &Tabs, url: &str| tabs.iter().find(|tab| tab.url == url).unwrap().id;
+        let (pinned, other) = (id_of(&tabs, "b2"), id_of(&tabs, "x"));
+        tabs.toggle_pin(pinned);
+        tabs.set_group(other, "Work");
+        tabs.gather(|one, other| one[..1] == other[..1]);
+        let urls = |tabs: &Tabs| tabs.iter().map(|tab| tab.url.clone()).collect::<Vec<_>>().join(" ");
+        // Of the shown ones; the one of another group has kept its place in the list.
+        assert_eq!(urls(&tabs), "b2 b1 b3 x a1 a2 c1");
+        assert_eq!(active(&tabs), Some(id_of(&tabs, "b3")));
+        tabs.gather(|_, _| false);
+        assert_eq!(urls(&tabs), "b2 b1 b3 x a1 a2 c1");
     }
 
     #[test]

@@ -39,8 +39,22 @@ try {
   await until('opened', async () => (await title()) === 'saved')
   step('bookmarks are tiles with the icon of the site or a letter')
 
+  for (const name of ['closed', 'twice', 'closed', 'twice']) {
+    await ui.run(`send('open_tab', { url: '${base}/${name}' })`)
+    await until(name, async () => (await title()) === name)
+    await ui.run(`send('close', { id: active })`)
+    await until('closed', async () => (await title()) !== name)
+  }
   await ui.run(`$('new').click()`)
-  await until('start page', parts)
+  const closed = () => ui.run(`[...document.querySelectorAll('#lists section')].filter(s => s.firstChild.textContent === 'Nemrég bezárt lapok').map(s => [...s.querySelectorAll('.page span:first-child')].map(e => e.textContent).join()).join()`)
+  await until('each once, the latest first', async () => (await closed()) === 'twice,closed')
+  await shoot('start-closed')
+  await ui.run(`[...document.querySelectorAll('#lists section')].find(s => s.firstChild.textContent === 'Nemrég bezárt lapok').querySelectorAll('.page')[1].click()`)
+  await until('opened again', async () => (await title()) === 'closed')
+  await ui.run(`$('new').click()`)
+  await until('one of them is left in the list twice', async () => (await closed()) === 'twice,closed')
+  step('closed tabs are listed and open again')
+
   const settings = async open => {
     await ui.run(`send('toggle_settings')`)
     await until('settings ' + open, () => ui.run(`$('settings').hidden === ${!open}`))
@@ -48,10 +62,10 @@ try {
   await ui.run(`$('to-customise').click()`)
   await until('its settings', () => ui.run(`!$('settings').hidden && !$('topic-start').hidden`))
   await shoot('start-settings')
-  for (const name of ['recent', 'report']) {
+  for (const name of ['closed', 'recent', 'report']) {
     await ui.run(`document.querySelector('#parts [name=${name}]').click()`)
   }
-  assert.equal(await ui.run(`[...$('parts').querySelectorAll('input')].map(box => box.checked).join()`), 'true,true,false,false') // quick clicks count too
+  assert.equal(await ui.run(`[...$('parts').querySelectorAll('input')].map(box => box.checked).join()`), 'true,true,false,false,false') // quick clicks count too
   await settings(false)
   await until('fewer parts', async () => (await parts()) === 'Könyvjelzők')
   step('parts can be switched off')
