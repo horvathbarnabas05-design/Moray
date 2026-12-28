@@ -1354,6 +1354,10 @@ impl Browser {
             .with_initialization_script(include_str!("../ui/media.js"))
             .with_initialization_script_for_main_only(offer_script, false)
             .with_initialization_script(if no_sale { NO_SALE } else { "" })
+            .with_initialization_script_for_main_only(
+                if self.common.settings.pull_refresh { include_str!("../ui/pull.js") } else { "" },
+                true,
+            )
             .with_visible(false)
             .with_focused(false)
             .with_hotkeys_zoom(true)

@@ -45,6 +45,8 @@
   "Külön": "Separate",
   "Egy sor: az aktív lap maga a címsor, több hely jut az oldalnak": "One row: the open tab is the address bar, which leaves more room for the page",
   "Tömör": "Compact",
+  "Lehúzásra frissítés": "Pull to refresh",
+  "Az oldal tetején az érintőpadon tovább húzva újratölti az oldalt. Az egér görgőjére nem figyel. Az ezután nyitott lapokra érvényes.": "Pulling on with the touchpad at the top of a page loads it again. The wheel of a mouse does nothing. For tabs you open from now on.",
   "Függőleges": "Vertical",
   "Bal oldalt a lapok, fent a cím. Az oszlop alján lévő gombbal szélesíthető": "The tabs on the left, the address on top. The button at the bottom of the column widens it",
   "Csak az ikonok látsszanak": "Show only the icons",

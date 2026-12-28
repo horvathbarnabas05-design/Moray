@@ -559,6 +559,7 @@
           </fieldset></div>
         <label class="row"><span>Sötét mód minden oldalra<small>A világos webhelyeket is sötétre váltja; a képek nem változnak. Ha egy oldal furcsa lesz tőle, a „…” menüben kivétel tehető.</small></span><input type="checkbox" id="dark_pages"></label>
         <label class="row"><span>A sáv vegye át a webhely színét<small>Fehér, szürke és fekete oldalaknál a saját színe marad.</small></span><input type="checkbox" id="tint"></label>
+        <label class="row"><span>Lehúzásra frissítés<small>Az oldal tetején az érintőpadon tovább húzva újratölti az oldalt. Az egér görgőjére nem figyel. Az ezután nyitott lapokra érvényes.</small></span><input type="checkbox" id="pull_refresh"></label>
         <label class="row"><span>Nyelv (Language)<small>A böngésző nyelve. A weboldalakat nem fordítja le.</small></span><select id="language">
           <option value="auto">Windows szerint</option>
           <option value="hungarian">Magyar</option>
@@ -1746,7 +1747,7 @@
     send('menu', { right, bottom })
   }
   $('settings').onchange = event => {
-    const names = ['language', 'search', 'theme', 'layout', 'block_cookies', 'hide_notices', 'no_sale', 'dark_pages', 'tint', 'ask_where', 'smart_sleep', 'saver', 'double_ctrl']
+    const names = ['language', 'search', 'theme', 'layout', 'block_cookies', 'hide_notices', 'no_sale', 'pull_refresh', 'dark_pages', 'tint', 'ask_where', 'smart_sleep', 'saver', 'double_ctrl']
     const chosen = { ...Object.fromEntries(names.map(name => [name, choice(name)])), sleep: Number(choice('sleep')) }
     const id = event.target.id || event.target.name // a radio button has only the name
     if (!(id in chosen)) return
