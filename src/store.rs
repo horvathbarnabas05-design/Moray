@@ -54,7 +54,18 @@ const SCHEMA: &str = "
         after TEXT NOT NULL,
         note TEXT NOT NULL DEFAULT ''
     );
-    CREATE INDEX IF NOT EXISTS mark_url ON mark (url);";
+    CREATE INDEX IF NOT EXISTS mark_url ON mark (url);
+    CREATE TABLE IF NOT EXISTS watch (
+        id INTEGER PRIMARY KEY,
+        url TEXT NOT NULL,
+        title TEXT NOT NULL,
+        part TEXT NOT NULL,
+        text TEXT,
+        old TEXT,
+        due INTEGER NOT NULL DEFAULT 0,
+        lost INTEGER NOT NULL DEFAULT 0,
+        UNIQUE (url, part)
+    );";
 
 /// The folders inside of the folder `?1`, and itself. A folder of the bookmarks has a number from 1;
 /// 0 stands for the bookmarks outside of any.
@@ -108,6 +119,22 @@ pub struct Mark {
     pub title: String,
     pub quote: String,
     pub note: String,
+}
+
+/// A page, or a part of it, that is looked at every day.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Watch {
+    pub id: i64,
+    pub url: String,
+    pub title: String,
+    /// Of only a part. A whole page is too long to show.
+    pub is_part: bool,
+    /// The beginning of what it says; nothing before the first look.
+    pub text: Option<String>,
+    /// What it said before, until the user has seen that it changed.
+    pub old: Option<String>,
+    /// It was not there the last time.
+    pub lost: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -640,6 +667,68 @@ impl Store {
     }
 
     /// Bookmarks and the reading list stay.
+    /// `part` is a selector; without one it is the whole page.
+    pub fn watch(&self, url: &str, title: &str, part: &str) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO watch (url, title, part) VALUES (?1, ?2, ?3)
+             ON CONFLICT (url, part) DO UPDATE SET text = NULL, old = NULL, due = 0, lost = 0",
+            [url, title, part],
+        )?;
+        Ok(())
+    }
+
+    pub fn unwatch(&self, id: i64) -> Result<()> {
+        self.0.execute("DELETE FROM watch WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Those that changed come first.
+    pub fn watched(&self) -> Result<Vec<Watch>> {
+        let mut statement = self.0.prepare(
+            "SELECT id, url, title, part <> '', substr(text, 1, 80), substr(old, 1, 80), lost FROM watch
+             ORDER BY old IS NULL, title, id",
+        )?;
+        let read = |row: &Row| {
+            Ok(Watch {
+                id: row.get(0)?,
+                url: row.get(1)?,
+                title: row.get(2)?,
+                is_part: row.get(3)?,
+                text: row.get(4)?,
+                old: row.get(5)?,
+                lost: row.get(6)?,
+            })
+        };
+        statement.query_map([], read)?.collect()
+    }
+
+    /// The number, address and part of the next one to look at. If nothing comes of it, it is due again in an hour.
+    pub fn next_watch(&self) -> Result<Option<(i64, String, String)>> {
+        let query = "UPDATE watch SET due = unixepoch() + 3600
+             WHERE id = (SELECT id FROM watch WHERE due <= unixepoch() ORDER BY due, id LIMIT 1)
+             RETURNING id, url, part";
+        self.0.query_row(query, [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).optional()
+    }
+
+    /// Notes what a page says today, and returns whether that is a change.
+    pub fn looked(&self, id: i64, text: Option<&str>) -> Result<bool> {
+        let Some(text) = text else {
+            self.0.execute("UPDATE watch SET lost = 1 WHERE id = ?1", [id])?;
+            return Ok(false);
+        };
+        let changed = "UPDATE watch SET old = coalesce(old, text) WHERE id = ?1 AND text <> ?2";
+        let changed = self.0.execute(changed, params![id, text])? > 0;
+        let now = "UPDATE watch SET text = ?2, lost = 0, due = unixepoch() + 86400 WHERE id = ?1";
+        self.0.execute(now, params![id, text])?;
+        Ok(changed)
+    }
+
+    /// The user knows of the change.
+    pub fn calm(&self, id: i64) -> Result<()> {
+        self.0.execute("UPDATE watch SET old = NULL WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
     pub fn clear_history(&self) -> Result<()> {
         self.0.execute_batch(
             "DELETE FROM page WHERE NOT bookmark AND later IS NULL; UPDATE page SET visits = 0, last = 0;
@@ -728,6 +817,28 @@ mod tests {
 
     fn urls(store: &Store, query: &str) -> Vec<String> {
         store.find(query).unwrap().into_iter().map(|page| page.url).collect()
+    }
+
+    #[test]
+    fn a_watched_page_tells_of_a_change_once() {
+        let store = Store::prepare(Connection::open_in_memory().unwrap()).unwrap();
+        store.watch("https://a.hu/", "A", "#price").unwrap();
+        let (id, url, part) = store.next_watch().unwrap().unwrap();
+        assert_eq!((url.as_str(), part.as_str()), ("https://a.hu/", "#price"));
+        assert_eq!(store.next_watch().unwrap(), None);
+        assert!(!store.looked(id, Some("100 Ft")).unwrap());
+        assert!(!store.looked(id, Some("100 Ft")).unwrap());
+        assert!(!store.looked(id, None).unwrap());
+        assert!(store.watched().unwrap()[0].lost);
+        assert!(store.looked(id, Some("90 Ft")).unwrap());
+        assert!(store.looked(id, Some("80 Ft")).unwrap());
+        let found = store.watched().unwrap().remove(0);
+        assert_eq!((found.old.as_deref(), found.text.as_deref()), (Some("100 Ft"), Some("80 Ft")));
+        assert!(!found.lost);
+        store.calm(id).unwrap();
+        assert_eq!(store.watched().unwrap()[0].old, None);
+        store.unwatch(id).unwrap();
+        assert_eq!(store.watched().unwrap(), []);
     }
 
     #[test]

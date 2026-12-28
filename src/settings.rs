@@ -100,6 +100,7 @@ impl Reader {
 pub struct StartParts {
     pub favourites: bool,
     pub later: bool,
+    pub watched: bool,
     pub closed: bool,
     pub recent: bool,
     pub report: bool,
@@ -107,7 +108,7 @@ pub struct StartParts {
 
 impl Default for StartParts {
     fn default() -> Self {
-        Self { favourites: true, later: true, closed: true, recent: true, report: true }
+        Self { favourites: true, later: true, watched: true, closed: true, recent: true, report: true }
     }
 }
 

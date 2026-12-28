@@ -64,14 +64,14 @@ use report::{Report, Summary};
 use serde::{Deserialize, Serialize};
 use settings::{Layout, Reader, Settings, StartParts, Theme};
 use sites::{Sites, same_zoom};
-use store::{Favourite, Page, Place, SavedTab, SavedWindow, Store};
+use store::{Favourite, Page, Place, SavedTab, SavedWindow, Store, Watch};
 use tabs::{Media, Rest, Step, Tab, TabId, Tabs};
 use tao::{
     dpi::LogicalSize,
     event::{Event, StartCause},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget},
     platform::windows::{IconExtWindows, WindowExtWindows},
-    window::{Fullscreen, Icon, ResizeDirection, Window, WindowBuilder},
+    window::{Fullscreen, Icon, ResizeDirection, UserAttentionType, Window, WindowBuilder},
 };
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
@@ -86,8 +86,8 @@ use webview2_com::{
         COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, COREWEBVIEW2_KEY_EVENT_KIND,
         COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
-        COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER, COREWEBVIEW2_PROCESS_FAILED_KIND,
-        COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+        COREWEBVIEW2_PERMISSION_STATE_DENY, COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER,
+        COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
         COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT,
@@ -99,10 +99,11 @@ use webview2_com::{
         ICoreWebView2_4, ICoreWebView2_8, ICoreWebView2_11, ICoreWebView2_15, ICoreWebView2_16,
         ICoreWebView2_19, ICoreWebView2_20, ICoreWebView2_22, ICoreWebView2_28, ICoreWebView2Environment,
         ICoreWebView2Environment9, ICoreWebView2Environment15, ICoreWebView2Frame2,
+        ICoreWebView2PermissionRequestedEventArgs3,
     },
-    NewWindowRequestedEventHandler, ProcessFailedEventHandler, SourceChangedEventHandler,
-    TrySuspendCompletedHandler, WebMessageReceivedEventHandler, WebResourceRequestedEventHandler,
-    ZoomFactorChangedEventHandler, take_pwstr,
+    NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
+    SourceChangedEventHandler, TrySuspendCompletedHandler, WebMessageReceivedEventHandler,
+    WebResourceRequestedEventHandler, ZoomFactorChangedEventHandler, take_pwstr,
 };
 use windows::{
     Win32::Foundation::HWND,
@@ -176,6 +177,8 @@ const SHIELD_ROWS: usize = 6;
 const START_FAVOURITES: usize = 12;
 const START_ROWS: usize = 8;
 const START_CLOSED: usize = 5;
+/// A watched page that has not answered by then is given up.
+const LONGEST_LOOK: Duration = Duration::from_secs(60);
 /// So many changes of its look a reader view can report; a page that makes them up gets no further.
 const READER_ANSWERS: u8 = 60;
 const START_REPORT_ROWS: usize = 5;
@@ -289,6 +292,9 @@ enum UserEvent {
     /// The user wants the memory of a tab back; and the same two about it.
     Free(TabId, bool, f64),
     NoArticle,
+    /// A watched page has loaded, or has said what stands there today.
+    WatchLoaded(i64),
+    Watched(i64, Option<String>),
     /// The look the user chose in the reader view of this tab, and how many more answers to wait for.
     ReaderLook(TabId, Option<Reader>, u8),
     NoVideo,
@@ -366,6 +372,16 @@ enum UiCommand {
     },
     /// Put the tabs of the same site next to each other.
     Gather,
+    ToggleWatch,
+    /// All of this page, not only a part of it.
+    WatchPage,
+    Unwatch {
+        id: i64,
+    },
+    /// The user knows that it changed.
+    Calm {
+        id: i64,
+    },
     PrivateWindow,
     Close {
         id: TabId,
@@ -629,6 +645,10 @@ enum ExtraBar {
     Settings,
     Memory,
     Hiding,
+    /// To choose what to watch.
+    Watch,
+    /// What changed since the user last looked.
+    Changed,
     Offer,
     Shield,
     Downloads,
@@ -755,6 +775,8 @@ struct UiState<'a> {
     downloads: bool,
     shield: Option<Summary>,
     hiding: Option<HidingBar>,
+    watch: Option<WatchBar>,
+    changed: Option<Watch>,
     update: Option<&'a str>,
     updating: bool,
     start: Option<StartPage>,
@@ -784,10 +806,27 @@ struct StartPage {
     parts: StartParts,
     favourites: Vec<Favourite>,
     later: Vec<Page>,
+    watched: Vec<Watch>,
     /// Address and title, the latest first.
     closed: Vec<(String, String)>,
     recent: Vec<Page>,
     report: Summary,
+}
+
+#[derive(Serialize)]
+struct WatchBar {
+    picking: bool,
+    /// This page is watched already.
+    watched: bool,
+}
+
+/// A page loaded only to see whether it changed.
+struct Look {
+    id: i64,
+    part: String,
+    site: String,
+    view: WebView,
+    since: Instant,
 }
 
 #[derive(Serialize)]
@@ -925,6 +964,7 @@ struct Browser {
     place: Cell<Place>,
     /// The tab where `picker.js` waits for a click.
     picking: Option<TabId>,
+    look: Option<Look>,
     /// The login the bar asks about, and whether the user is known there.
     offer: Option<(Login, bool)>,
     /// The tab for which the password bar opened by itself.
@@ -1100,6 +1140,7 @@ impl Browser {
             maximised: false,
             place: Cell::new(place.unwrap_or_default()),
             picking: None,
+            look: None,
             offer: None,
             suggested: None,
             suggested_frame: None,
@@ -1668,6 +1709,57 @@ impl Browser {
                     self.pick_element()?;
                 }
             }
+            UserEvent::Ui(UiCommand::ToggleWatch) if !self.common.private && !self.common.app => {
+                self.toggle_bar(ExtraBar::Watch)?;
+                if self.extra_bar == Some(ExtraBar::Watch) {
+                    self.pick_element()?;
+                }
+            }
+            UserEvent::Ui(UiCommand::ToggleWatch) => {}
+            UserEvent::Ui(UiCommand::WatchPage) => {
+                self.stop_picking()?;
+                self.watch("")?;
+            }
+            UserEvent::Ui(UiCommand::Unwatch { id }) => {
+                self.common.store.unwatch(id)?;
+                self.look.take_if(|look| look.id == id);
+            }
+            UserEvent::Ui(UiCommand::Calm { id }) => {
+                self.common.store.calm(id)?;
+                let more = self.common.store.watched()?.iter().any(|watch| watch.old.is_some());
+                if self.extra_bar == Some(ExtraBar::Changed) && !more {
+                    self.toggle_bar(ExtraBar::Changed)?;
+                }
+            }
+            UserEvent::WatchLoaded(id) => {
+                if let Some(look) = self.look.as_ref().filter(|look| look.id == id) {
+                    let (part, site) =
+                        (serde_json::to_string(&look.part)?, serde_json::to_string(&look.site)?);
+                    let script = format!("{}({part}, {site})", include_str!("../ui/watch.js").trim_end());
+                    let proxy = self.proxy.clone();
+                    // Without an answer the page went on to another, which will load in its turn.
+                    ask_page(&look.view.webview(), &script, move |said| {
+                        if let Some(said) = said {
+                            post(&proxy, UserEvent::Watched(id, said.as_str().map(str::to_owned)));
+                        }
+                    })?;
+                }
+                return Ok(true);
+            }
+            UserEvent::Watched(id, text) => {
+                if self.look.take_if(|look| look.id == id).is_none() {
+                    return Ok(true);
+                }
+                let changed = self.common.store.looked(id, text.as_deref())?;
+                // Nothing the user is busy with gives way; the start page tells of it too.
+                if changed && self.extra_bar.is_none() {
+                    self.toggle_bar(ExtraBar::Changed)?;
+                }
+                if changed {
+                    self.window.request_user_attention(Some(UserAttentionType::Informational));
+                }
+                self.look_at_pages()?;
+            }
             UserEvent::Ui(UiCommand::PickElement) => self.pick_element()?,
             UserEvent::Ui(UiCommand::RestoreHidden { all }) => {
                 if let Some(view) = self.active_view() {
@@ -1730,9 +1822,12 @@ impl Browser {
             }
             UserEvent::PageNames(id, _, text) if self.picking == Some(id) && text.starts_with('"') => {
                 self.picking = None;
-                if let Some(view) = self.views.get(&id) {
+                let part: String = serde_json::from_str(&text)?;
+                if self.extra_bar == Some(ExtraBar::Watch) {
+                    if part.is_empty() { self.toggle_bar(ExtraBar::Watch)? } else { self.watch(&part)? }
+                } else if let Some(view) = self.views.get(&id) {
                     let page = view.url()?;
-                    self.common.hidden.borrow_mut().add(&page, serde_json::from_str(&text)?)?;
+                    self.common.hidden.borrow_mut().add(&page, part)?;
                     self.apply_hidden(&page)?;
                 }
             }
@@ -2722,6 +2817,15 @@ impl Browser {
                 Some(UiCommand::ToggleBare),
             ),
             row(&with_key(tr!("N&yomtatás…", "P&rint…"), Shortcut::Print), on_page, Some(UiCommand::Print)),
+            row(
+                &tr!("Szólj, &ha változik…", "Tell me when it &changes…"),
+                if later.is_some() && !self.common.private {
+                    MF_STRING | bar(ExtraBar::Watch)
+                } else {
+                    MF_GRAYED
+                },
+                Some(UiCommand::ToggleWatch),
+            ),
             line(),
             row(
                 &with_key(tr!("Előz&mények", "Hist&ory"), Shortcut::History),
@@ -2951,6 +3055,59 @@ impl Browser {
             view.focus()?; // so that Esc reaches it
             self.picking = Some(id);
         }
+        Ok(())
+    }
+
+    /// Remembers this page, or a part of it, and looks at it for the first time.
+    fn watch(&mut self, part: &str) -> Result<()> {
+        if let Some(tab) = self.tabs.active().filter(|tab| store::is_web(&tab.url)) {
+            self.common.store.watch(&tab.url, &tab.title, part)?;
+        }
+        self.look_at_pages()
+    }
+
+    /// Loads the next watched page that is due, unseen and one at a time.
+    // ponytail: a whole page also changes when only its adverts or a clock do; choosing a part avoids that
+    fn look_at_pages(&mut self) -> Result<()> {
+        self.look.take_if(|look| look.since.elapsed() > LONGEST_LOOK);
+        if self.common.private || self.common.app || self.look.is_some() {
+            return Ok(());
+        }
+        let Some((id, url, part)) = self.common.store.next_watch()? else { return Ok(()) };
+        let Ok(address) = url::Url::parse(&url) else { return Ok(()) };
+        let site = address[url::Position::BeforeHost..url::Position::AfterPort].to_owned();
+        let (proxy, main_url) = (self.proxy.to(self.number()), Rc::new(RefCell::new(url.clone())));
+        let navigating = main_url.clone();
+        let view = WebViewBuilder::new()
+            .with_environment(self.environment.clone())
+            .with_visible(false)
+            .with_focused(false)
+            .with_autoplay(false)
+            .with_bounds(Rect {
+                position: PhysicalPosition::new(0, 0).into(),
+                size: PhysicalSize::new(1280, 900).into(),
+            })
+            .with_navigation_handler(move |url| {
+                let allowed = store::is_web(&url);
+                if allowed {
+                    *navigating.borrow_mut() = url;
+                }
+                allowed
+            })
+            .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+            .with_download_started_handler(|_, _| false)
+            .with_on_page_load_handler(move |event, _| {
+                if matches!(event, PageLoadEvent::Finished) {
+                    post(&proxy, UserEvent::WatchLoaded(id));
+                }
+            })
+            .build_as_child(&self.window)?;
+        keep_quiet(&view)?;
+        let (blocker, no_sale) = (self.common.blocker.clone(), self.common.settings.no_sale);
+        // Its numbers are of no tab, and so they are not kept.
+        attach_blocker(&view, Tab::new().id, blocker, Rc::default(), main_url, no_sale)?;
+        view.load_url(&url)?;
+        self.look = Some(Look { id, part, site, view, since: Instant::now() });
         Ok(())
     }
 
@@ -3589,6 +3746,9 @@ impl Browser {
     /// Runs now and then: puts background tabs to sleep, later releases them.
     fn rest_tabs(&mut self) -> Result<()> {
         self.save_report();
+        if self.common.session_lock.is_some() {
+            log(self.look_at_pages());
+        }
         let now = Instant::now();
         let limits = self.common.settings.limits(strain::is_strained());
         let steps: Vec<_> = self.tabs.iter().map(|tab| (tab.id, tab.next_step(now, limits))).collect();
@@ -3782,6 +3942,19 @@ impl Browser {
             media: self.extra_bar == Some(ExtraBar::Media),
             downloads: self.extra_bar == Some(ExtraBar::Downloads),
             shield: (self.extra_bar == Some(ExtraBar::Shield)).then(|| self.stopped_here()),
+            watch: match self.extra_bar {
+                Some(ExtraBar::Watch) => Some(WatchBar {
+                    picking: self.picking.is_some(),
+                    watched: self.common.store.watched()?.iter().any(|watch| watch.url == url),
+                }),
+                _ => None,
+            },
+            changed: match self.extra_bar {
+                Some(ExtraBar::Changed) => {
+                    self.common.store.watched()?.into_iter().find(|watch| watch.old.is_some())
+                }
+                _ => None,
+            },
             hiding: (self.extra_bar == Some(ExtraBar::Hiding)).then(|| HidingBar {
                 count: self.common.hidden.borrow().count(&url),
                 picking: self.picking.is_some(),
@@ -3852,6 +4025,7 @@ impl Browser {
             parts: self.common.settings.start,
             favourites,
             later: self.common.store.later()?,
+            watched: self.common.store.watched()?,
             closed,
             recent,
             report,
@@ -4769,6 +4943,26 @@ fn zoom_of(view: &WebView) -> Result<f64> {
     // SAFETY: the out-pointer is a valid local, and the controller is live on its thread.
     unsafe { view.controller().ZoomFactor(&mut zoom)? };
     Ok(zoom)
+}
+
+/// For a page that nobody sees: no sound, no dialogs and no questions.
+fn keep_quiet(view: &WebView) -> Result<()> {
+    set_muted(view, true)?;
+    let deny = PermissionRequestedEventHandler::create(Box::new(|_, args| {
+        let Some(args) = args else { return Ok(()) };
+        // SAFETY: the engine passes live arguments. A refusal for now must not be kept for the site.
+        unsafe {
+            args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
+            args.cast::<ICoreWebView2PermissionRequestedEventArgs3>()?.SetSavesInProfile(false)
+        }
+    }));
+    let webview = view.webview();
+    // SAFETY: the webview is live and we are on its thread.
+    unsafe {
+        webview.Settings()?.SetAreDefaultScriptDialogsEnabled(false)?;
+        webview.add_PermissionRequested(&deny, &mut 0)?;
+    }
+    Ok(())
 }
 
 fn set_muted(view: &WebView, muted: bool) -> Result<()> {

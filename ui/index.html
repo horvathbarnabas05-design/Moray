@@ -115,6 +115,7 @@
   .vertical:not(.wide) .sound { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px }
   .vertical:not(.wide) .sound svg { width: 12px; height: 12px }
   #widen { flex: none; height: 32px; padding: 0 }
+  .page.new > :last-child { color: var(--accent); font-weight: 600 }
 
   /* The address is in the middle of the window, whatever stands beside it. */
   #bar { flex: none; display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, 560px) minmax(max-content, 1fr);
@@ -510,6 +511,15 @@
   <button id="last">Utolsó visszahozása</button>
   <button id="all">Összes visszahozása</button>
 </div>
+<div id="watch" class="extra" hidden>
+  <span id="watch-hint" role="status"></span>
+  <button id="watch-page">Az egész oldalt</button>
+</div>
+<div id="changed" class="extra" role="status" hidden>
+  <span></span>
+  <button id="changed-open">Megnyitás</button>
+  <button id="changed-calm">Rendben</button>
+</div>
 <div id="stopped" role="region" aria-label="Védelem" hidden></div>
 <div id="memory" role="region" aria-label="Memóriahasználat" hidden></div>
 <div id="media" role="region" aria-label="Zene és videó" hidden></div>
@@ -571,6 +581,7 @@
         <div id="parts">
         <label class="row"><span>Könyvjelzők<small>Nagy ikonokkal, elöl a leggyakoribbak.</small></span><input type="checkbox" name="favourites"></label>
         <label class="row"><span>Olvasólista<small>Amit későbbre mentettél.</small></span><input type="checkbox" name="later"></label>
+        <label class="row"><span>Figyelt oldalak<small>Amelyekre a „…” menü „Szólj, ha változik” sorával figyelsz.</small></span><input type="checkbox" name="watched"></label>
         <label class="row"><span>Nemrég bezárt lapok<small>Egy kattintással visszanyithatók. Kilépéskor a lista kiürül.</small></span><input type="checkbox" name="closed"></label>
         <label class="row"><span>Legutóbbi oldalak<small>Ahol legutóbb jártál.</small></span><input type="checkbox" name="recent"></label>
         <label class="row"><span>Adatvédelem<small>Hány reklámot és követőt állított meg a böngésző 30 nap alatt.</small></span><input type="checkbox" name="report"></label>
@@ -962,6 +973,7 @@
   // Anybody on the way can read what goes to these.
   const isOpen = url => /^http:\/\/(?!localhost[:/]|127\.|\[::1\])/.test(url)
 
+  const change = ({ old, text }) => `„${old}” → „${text}”`
   window.render = state => {
     if (JSON.stringify(state.colour) !== painted) paint(state.colour)
     painted = JSON.stringify(state.colour)
@@ -1169,6 +1181,21 @@
         : count ? t`Elrejtve ezen az oldalon: ${count}` : t`Ezen az oldalon nincs elrejtett elem.`
       $('pick').disabled = picking || !state.url
       $('last').disabled = $('all').disabled = !count
+    }
+    $('watch').hidden = !state.watch
+    if (state.watch) {
+      const { picking, watched } = state.watch
+      $('watch-hint').textContent = !/^https?:/.test(state.url) ? t`Nyiss meg egy oldalt, amelyre figyeljek.`
+        : picking ? t`Kattints arra, aminek a változására figyeljek, például egy árra. Mégsem: Esc`
+        : watched ? t`Figyelem. Naponta egyszer megnézem, amíg a Moray fut, és szólok, ha más lett. A kezdőlapon megtalálod.`
+        : t`Válaszd ki, mire figyeljek.`
+      $('watch-page').hidden = !picking
+    }
+    $('changed').hidden = !state.changed
+    if (state.changed) {
+      $('changed').firstElementChild.textContent = t`Megváltozott: ` + (state.changed.title || state.changed.url) + (state.changed.is_part ? ' – ' + change(state.changed) : '')
+      $('changed-open').onclick = () => { send('open_tab', { url: state.changed.url }); send('calm', { id: state.changed.id }) }
+      $('changed-calm').onclick = () => send('calm', { id: state.changed.id })
     }
     if ($('stopped').hidden === Boolean(state.shield)) {
       $('stopped').hidden = !state.shield
@@ -1393,7 +1420,7 @@
       return box
     }
     const text = (name, words) => { const box = list(name, []); box.append(part('p', '', words)); return box }
-    const { parts, favourites, later, closed, recent, report } = state.start
+    const { parts, favourites, later, watched, closed, recent, report } = state.start
     $('to-customise').hidden = state.private
     const tiles = () => {
       const box = list(t`Könyvjelzők`, []), grid = part('div', '', '')
@@ -1422,18 +1449,27 @@
       box.className = 'report'
       return box
     }
-    const removable = (row, page) => {
+    const removable = (title, command) => (row, page) => {
       const box = part('div', 'later', ''), remove = icon('button', 'remove', 'close')
-      remove.title = t`Törlés az olvasólistáról`
+      remove.title = title
       remove.setAttribute('aria-label', remove.title + ': ' + (page.title || page.url))
-      remove.onclick = () => send('remove_later', { url: page.url })
+      remove.onclick = () => command(page)
       box.append(row, remove)
       return box
     }
+    const watching = () => list(t`Figyelt oldalak`, watched, (row, page) => {
+      const says = row.lastChild
+      says.textContent = page.old !== null ? (page.is_part ? change(page) : t`Megváltozott`)
+        : page.lost ? t`Most nem találom, amire figyelek` : page.text === null ? t`Most nézem meg először` : page.is_part ? page.text : t`Nem változott`
+      row.classList.toggle('new', page.old !== null)
+      row.onclick = () => { if (page.old !== null) send('calm', { id: page.id }); go(page.url) }
+      return removable(t`Ne figyeld tovább`, page => send('unwatch', { id: page.id }))(row, page)
+    })
     $('lists').replaceChildren(...state.private
       ? [text(t`Privát ablak`, t`Amit itt megnyitsz, nem kerül az előzmények közé. A sütik és a belépések az utolsó privát ablak bezárásakor törlődnek. A letöltött fájlok, a könyvjelzők és az elmentett jelszavak megmaradnak.`)]
       : [parts.favourites && (favourites.length ? tiles() : text(t`Könyvjelzők`, t`Amit a címsor melletti csillaggal megjelölsz, itt találod meg.`)),
-        parts.later && later.length && list(t`Olvasólista`, later, removable),
+        parts.later && later.length && list(t`Olvasólista`, later, removable(t`Törlés az olvasólistáról`, page => send('remove_later', { url: page.url }))),
+        parts.watched && watched.length && watching(),
         parts.closed && closed.length && list(t`Nemrég bezárt lapok`, closed.map(([url, title]) => ({ url, title })), row => row, url => { send('take_closed', { url }); go(url) }),
         parts.recent && (recent.length ? list(t`Legutóbbi oldalak`, recent) : text(t`Legutóbbi oldalak`, t`Kezdj el gépelni a címsorba: keres, vagy megnyitja a webcímet.`)),
         parts.report && privacy()].filter(Boolean))
@@ -1562,6 +1598,8 @@
   }
   $('passwords').append(shut('passwords', { action: 'toggle' }))
   $('hiding').append(shut('toggle_hiding'))
+  $('watch').append(shut('toggle_watch'))
+  $('watch-page').onclick = () => send('watch_page')
   // Settings. Each is a list, a switch or a set of radio buttons, under the name that Rust uses.
   const choice = id => $(id).type === 'checkbox' ? $(id).checked : $(id).querySelector('[type=radio]:checked')?.value ?? $(id).value
   const setChoice = (id, value) => {
@@ -2004,7 +2042,7 @@
       [onPage && t`Nyomtatás`, 'print', , 'print'],
       [onPage && t`Webhely adatainak törlése…`, 'forget_site'],
       [t`Zavartalan nézet`, 'toggle_bare', , 'bare'], [onPage && t`Kép a képben`, 'picture_in_picture'],
-      [onPage && t`Képernyőkép az egész oldalról`, 'save_whole_page'], [onPage && t`Zavaró elem elrejtése`, 'toggle_hiding'],
+      [onPage && t`Képernyőkép az egész oldalról`, 'save_whole_page'], [onPage && t`Zavaró elem elrejtése`, 'toggle_hiding'], [onPage && !wares.private && t`Szólj, ha változik`, 'toggle_watch'],
       [onPage && t`Mentés későbbre`, 'save_later', { id: wares.active }],
       [onPage && !wares.private && t`Kijelölt szöveg kiemelése`, 'mark', { note: false }],
       [t`Előzmények`, 'toggle_history', , 'history'], [t`Könyvjelzők`, 'toggle_bookmarks', , 'bookmarks'], [t`Kiemelések és jegyzetek`, 'toggle_marks'], [t`Letöltések`, 'toggle_downloads', , 'downloads'],

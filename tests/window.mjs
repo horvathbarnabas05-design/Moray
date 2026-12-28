@@ -96,7 +96,7 @@ try {
 
   await ui.run(`$('more').click()`)
   assert.equal(menuShares(browser.pid, window), false)
-  await choose(browser.pid, 18)
+  await choose(browser.pid, 19)
   await until('settings', () => ui.run(`!$('settings').hidden`))
   await ui.run(`$('settings').querySelector('.shut').click()`)
   step('the menu has a thread of its own')
@@ -107,8 +107,8 @@ try {
       try { return await choose(browser.pid, nth) } catch (error) { if (tries === 3) throw error }
     }
   }
-  for (const [nth, id] of [[4, 'hiding'], [12, 'visited'], [13, 'library'], [14, 'marks'], [15, 'passwords'], [16, 'memory'], [18, 'settings']]) {
-    if (id === 'settings') await menu(17) // the memory saver, which has no bar
+  for (const [nth, id] of [[4, 'hiding'], [12, 'watch'], [13, 'visited'], [14, 'library'], [15, 'marks'], [16, 'passwords'], [17, 'memory'], [19, 'settings']]) {
+    if (id === 'settings') await menu(18) // the memory saver, which has no bar
     await menu(nth)
     await until(id, () => ui.run(`!$('${id}').hidden`))
   }
